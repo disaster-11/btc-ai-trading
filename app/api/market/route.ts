@@ -4,8 +4,8 @@ import { NextResponse } from 'next/server';
 import {
   buildMarketSignaturePayload,
   MARKET_SIGNATURE_TTL_MS,
+  type MarketIntegrityPayload,
 } from '../../../lib/market-integrity';
-
 export const dynamic = 'force-dynamic';
 
 const intervals = [
