@@ -12,6 +12,8 @@ export const dynamic = 'force-dynamic';
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_REQUEST_SIZE = 1_000_000;
 const REQUEST_TIMEOUT_MS = 60_000;
+const MAX_RETRIES = 2;
+const RETRY_DELAYS_MS = [1500, 3000];
 
 type MarketData = {
   [key: string]: unknown;
@@ -62,10 +64,7 @@ function waitResult(message: string): AnalysisResult {
   };
 }
 
-function jsonResponse(
-  result: AnalysisResult,
-  status = 200,
-) {
+function jsonResponse(result: AnalysisResult, status = 200) {
   return NextResponse.json(result, { status });
 }
 
@@ -203,7 +202,7 @@ function extractJson(text: string): string | null {
     JSON.parse(cleaned);
     return cleaned;
   } catch {
-    // 응답 전체가 JSON이 아니면 JSON 객체 부분을 찾는다.
+    // JSON 객체 부분을 추가로 찾는다.
   }
 
   const start = cleaned.indexOf('{');
@@ -231,29 +230,30 @@ function toText(
     return value.trim().slice(0, 2000);
   }
 
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(value);
-  }
-
   return fallback;
 }
 
-function toStringArray(value: unknown): string[] {
+function toStringArray(value: unknown): string[] | null {
   if (!Array.isArray(value)) {
-    return [];
+    return null;
   }
 
-  return value
-    .filter(
-      (item): item is string =>
+  if (
+    !value.every(
+      (item) =>
         typeof item === 'string' &&
         item.trim().length > 0,
     )
+  ) {
+    return null;
+  }
+
+  return value
     .slice(0, 5)
-    .map((item) => item.trim().slice(0, 500));
+    .map((item: string) => item.trim().slice(0, 500));
 }
 
-// Gemini 분석 결과 정규화 및 검사
+// Gemini 분석 결과 정규화 및 필수 항목 검사
 function parseGeminiResult(
   text: string,
 ): AnalysisResult | null {
@@ -261,10 +261,7 @@ function parseGeminiResult(
     const jsonText = extractJson(text);
 
     if (!jsonText) {
-      console.error(
-        'Gemini response does not contain valid JSON:',
-        text.slice(0, 2000),
-      );
+      console.error('Gemini response does not contain valid JSON.');
       return null;
     }
 
@@ -289,54 +286,146 @@ function parseGeminiResult(
       return null;
     }
 
-    const rawConfidence = Number(data.confidence);
+    if (
+      typeof data.confidence !== 'number' ||
+      !Number.isFinite(data.confidence) ||
+      data.confidence < 0 ||
+      data.confidence > 100
+    ) {
+      console.error('Invalid Gemini confidence.');
+      return null;
+    }
 
-    const confidence = Number.isFinite(rawConfidence)
-      ? Math.max(0, Math.min(100, Math.round(rawConfidence)))
-      : 0;
-
-    const rawRisk = String(data.risk ?? 'HIGH')
+    const rawRisk = String(data.risk ?? '')
       .trim()
       .toUpperCase();
 
-    const risk: AnalysisResult['risk'] =
-      ['LOW', 'MEDIUM', 'HIGH'].includes(rawRisk)
-        ? rawRisk as AnalysisResult['risk']
-        : 'HIGH';
+    if (!['LOW', 'MEDIUM', 'HIGH'].includes(rawRisk)) {
+      console.error('Invalid Gemini risk:', data.risk);
+      return null;
+    }
 
     const timeframe =
       data.timeframeAnalysis &&
       typeof data.timeframeAnalysis === 'object' &&
       !Array.isArray(data.timeframeAnalysis)
         ? data.timeframeAnalysis as Record<string, unknown>
-        : {};
+        : null;
+
+    if (!timeframe) {
+      console.error('Missing Gemini timeframeAnalysis.');
+      return null;
+    }
+
+    const bullishReasons = toStringArray(data.bullishReasons);
+    const bearishReasons = toStringArray(data.bearishReasons);
+    const entryConditions = toStringArray(data.entryConditions);
+
+    if (
+      !bullishReasons ||
+      !bearishReasons ||
+      !entryConditions
+    ) {
+      console.error('Invalid Gemini reason or condition arrays.');
+      return null;
+    }
+
+    const requiredTexts = [
+      data.summary,
+      timeframe.weekly,
+      timeframe.daily,
+      timeframe.fourHour,
+      timeframe.oneHour,
+      data.stopLoss,
+      data.takeProfit,
+      data.invalidation,
+      data.alternativeScenario,
+    ];
+
+    if (
+      !requiredTexts.every(
+        (value) =>
+          typeof value === 'string' &&
+          value.trim().length > 0,
+      )
+    ) {
+      console.error('Gemini response is missing required text fields.');
+      return null;
+    }
 
     return {
       verdict: verdict as AnalysisResult['verdict'],
-      confidence,
-      risk,
+      confidence: Math.round(data.confidence),
+      risk: rawRisk as AnalysisResult['risk'],
       summary: toText(data.summary),
-      bullishReasons: toStringArray(data.bullishReasons),
-      bearishReasons: toStringArray(data.bearishReasons),
+      bullishReasons,
+      bearishReasons,
       timeframeAnalysis: {
         weekly: toText(timeframe.weekly),
         daily: toText(timeframe.daily),
         fourHour: toText(timeframe.fourHour),
         oneHour: toText(timeframe.oneHour),
       },
-      entryConditions: toStringArray(data.entryConditions),
-      stopLoss: toText(data.stopLoss, '제시하지 않음'),
-      takeProfit: toText(data.takeProfit, '제시하지 않음'),
+      entryConditions,
+      stopLoss: toText(data.stopLoss),
+      takeProfit: toText(data.takeProfit),
       invalidation: toText(data.invalidation),
-      alternativeScenario: toText(
-        data.alternativeScenario,
-      ),
+      alternativeScenario: toText(data.alternativeScenario),
     };
   } catch (error) {
     console.error('Gemini JSON parsing error:', error);
-    console.error('Gemini response:', text.slice(0, 2000));
     return null;
   }
+}
+
+// 재시도 대기: 전체 타임아웃이 발생하면 즉시 중단
+function waitBeforeRetry(
+  milliseconds: number,
+  signal: AbortSignal,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error('Analysis timeout'));
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, milliseconds);
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      reject(new Error('Analysis timeout'));
+    };
+
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+// Retry-After 응답이 있으면 대기 시간에 반영
+function getRetryDelay(
+  response: Response,
+  retryIndex: number,
+): number {
+  const retryAfter = response.headers.get('retry-after');
+
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(seconds * 1000, 5000);
+    }
+
+    const date = Date.parse(retryAfter);
+
+    if (Number.isFinite(date)) {
+      return Math.min(Math.max(date - Date.now(), 0), 5000);
+    }
+  }
+
+  return RETRY_DELAYS_MS[retryIndex] ?? 3000;
 }
 
 export async function POST(request: NextRequest) {
@@ -479,6 +568,29 @@ risk는 LOW, MEDIUM, HIGH 중 하나만 사용한다.
 confidence는 0부터 100 사이의 정수다.
 `;
 
+    const requestPayload = {
+      systemInstruction: {
+        parts: [{ text: systemInstruction }],
+      },
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text:
+                '다음은 서버에서 수집하고 서명 검증한 BTC 시장 데이터다. 이 데이터만 분석해라.\n\n' +
+                JSON.stringify(market),
+            },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+        maxOutputTokens: 3000,
+      },
+    };
+
     const controller = new AbortController();
 
     const timeout = setTimeout(
@@ -488,47 +600,58 @@ confidence는 0부터 100 사이의 정수다.
 
     let responseText = '';
     let responseStatus = 0;
+    let finalResponse: Response | null = null;
 
-    // Gemini 응답 본문을 모두 읽을 때까지 타임아웃 유지
     try {
-      const geminiResponse = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: systemInstruction }],
-            },
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text:
-                      '다음은 서버에서 수집하고 서명 검증한 BTC 시장 데이터다. 이 데이터만 분석해라.\n\n' +
-                      JSON.stringify(market),
-                  },
-                ],
-              },
-            ],
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: 'application/json',
-              maxOutputTokens: 3000,
-            },
-          }),
-          signal: controller.signal,
-        },
-      );
+      // 최초 요청 + 최대 2회 재시도
+      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+        if (controller.signal.aborted) {
+          throw new Error('Analysis timeout');
+        }
 
-      responseStatus = geminiResponse.status;
-      responseText = await geminiResponse.text();
+        const geminiResponse = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            body: JSON.stringify(requestPayload),
+            signal: controller.signal,
+          },
+        );
+
+        responseStatus = geminiResponse.status;
+        finalResponse = geminiResponse;
+
+        responseText = await geminiResponse.text();
+
+        const shouldRetry =
+          (responseStatus === 429 || responseStatus === 503) &&
+          attempt < MAX_RETRIES;
+
+        if (!shouldRetry) {
+          break;
+        }
+
+        const delay = getRetryDelay(geminiResponse, attempt);
+
+        console.warn(
+          `Gemini temporary error ${responseStatus}. Retry ${attempt + 1}/${MAX_RETRIES} after ${delay}ms.`,
+        );
+
+        await waitBeforeRetry(delay, controller.signal);
+      }
     } finally {
       clearTimeout(timeout);
+    }
+
+    if (!finalResponse) {
+      return jsonResponse(
+        waitResult('Gemini 분석 서버에 연결하지 못했습니다.'),
+        502,
+      );
     }
 
     if (responseStatus < 200 || responseStatus >= 300) {
@@ -538,11 +661,27 @@ confidence는 0부터 100 사이의 정수다.
         responseText.slice(0, 2000),
       );
 
+      if (responseStatus === 429) {
+        return jsonResponse(
+          waitResult(
+            'Gemini 요청 한도에 도달했습니다. 잠시 기다린 후 다시 시도해 주세요.',
+          ),
+          502,
+        );
+      }
+
+      if (responseStatus === 503) {
+        return jsonResponse(
+          waitResult(
+            'Gemini 분석 서버의 요청이 많아 응답하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+          ),
+          502,
+        );
+      }
+
       return jsonResponse(
         waitResult(
-          responseStatus === 429
-            ? 'Gemini 무료 사용량 한도에 도달했거나 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.'
-            : 'Gemini 분석 서버에서 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.',
+          'Gemini 분석 서버에서 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.',
         ),
         502,
       );
@@ -605,13 +744,12 @@ confidence는 0부터 100 사이의 정수다.
 
     if (!result) {
       console.error(
-        'Gemini analysis result could not be parsed.',
-        generatedText.slice(0, 2000),
+        'Gemini analysis result could not be parsed or validated.',
       );
 
       return jsonResponse(
         waitResult(
-          'AI 분석 결과를 해석하지 못했습니다. 다시 시도해 주세요.',
+          'AI 분석 결과의 형식이 올바르지 않습니다. 다시 시도해 주세요.',
         ),
         502,
       );
@@ -623,11 +761,12 @@ confidence는 0부터 100 사이의 정수다.
 
     if (
       error instanceof Error &&
-      error.name === 'AbortError'
+      (error.name === 'AbortError' ||
+        error.message === 'Analysis timeout')
     ) {
       return jsonResponse(
         waitResult(
-          'AI 분석 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.',
+          'AI 분석 시간이 초과되었습니다. Gemini 응답이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.',
         ),
         504,
       );
