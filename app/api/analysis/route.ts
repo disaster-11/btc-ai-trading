@@ -8,10 +8,11 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 180;
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_REQUEST_SIZE = 1_000_000;
-const REQUEST_TIMEOUT_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 150_000;
 const MAX_RETRIES = 2;
 const RETRY_DELAYS_MS = [1500, 3000];
 
@@ -68,7 +69,6 @@ function jsonResponse(result: AnalysisResult, status = 200) {
   return NextResponse.json(result, { status });
 }
 
-// 시장 데이터 서명 검증
 function verifySignature(
   market: MarketData,
   integrity: MarketIntegrityPayload | null,
@@ -133,7 +133,6 @@ function verifySignature(
   }
 }
 
-// 주봉, 일봉, 4시간봉, 1시간봉 데이터 검사
 function hasRequiredCandles(market: MarketData): boolean {
   if (
     !market.candles ||
@@ -191,7 +190,6 @@ function hasRequiredCandles(market: MarketData): boolean {
   });
 }
 
-// Gemini 응답에서 JSON 부분 추출
 function extractJson(text: string): string | null {
   const cleaned = text
     .replace(/```json/gi, '')
@@ -202,7 +200,7 @@ function extractJson(text: string): string | null {
     JSON.parse(cleaned);
     return cleaned;
   } catch {
-    // JSON 객체 부분을 추가로 찾는다.
+    // JSON 객체 부분을 추가로 확인한다.
   }
 
   const start = cleaned.indexOf('{');
@@ -253,7 +251,6 @@ function toStringArray(value: unknown): string[] | null {
     .map((item: string) => item.trim().slice(0, 500));
 }
 
-// Gemini 분석 결과 정규화 및 필수 항목 검사
 function parseGeminiResult(
   text: string,
 ): AnalysisResult | null {
@@ -378,7 +375,6 @@ function parseGeminiResult(
   }
 }
 
-// 재시도 대기: 전체 타임아웃이 발생하면 즉시 중단
 function waitBeforeRetry(
   milliseconds: number,
   signal: AbortSignal,
@@ -404,7 +400,6 @@ function waitBeforeRetry(
   });
 }
 
-// Retry-After 응답이 있으면 대기 시간에 반영
 function getRetryDelay(
   response: Response,
   retryIndex: number,
@@ -429,6 +424,10 @@ function getRetryDelay(
 }
 
 export async function POST(request: NextRequest) {
+  const controller = new AbortController();
+
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+
   try {
     const apiKey = process.env.GEMINI_API_KEY;
 
@@ -585,31 +584,34 @@ confidence는 0부터 100 사이의 정수다.
         },
       ],
       generationConfig: {
-        temperature: 0.1,
         responseMimeType: 'application/json',
-        maxOutputTokens: 3000,
+        maxOutputTokens: 2000,
+        thinkingConfig: {
+          thinkingLevel: 'LOW',
+        },
       },
     };
 
-    const controller = new AbortController();
-
-    const timeout = setTimeout(
-      () => controller.abort(),
-      REQUEST_TIMEOUT_MS,
-    );
+    timeout = setTimeout(() => {
+      console.error(
+        `Gemini request exceeded ${REQUEST_TIMEOUT_MS}ms.`,
+      );
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
 
     let responseText = '';
     let responseStatus = 0;
     let finalResponse: Response | null = null;
 
-    try {
-      // 최초 요청 + 최대 2회 재시도
-      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-        if (controller.signal.aborted) {
-          throw new Error('Analysis timeout');
-        }
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      if (controller.signal.aborted) {
+        throw new Error('Analysis timeout');
+      }
 
-        const geminiResponse = await fetch(
+      let geminiResponse: Response;
+
+      try {
+        geminiResponse = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
           {
             method: 'POST',
@@ -626,25 +628,30 @@ confidence는 0부터 100 사이의 정수다.
         finalResponse = geminiResponse;
 
         responseText = await geminiResponse.text();
-
-        const shouldRetry =
-          (responseStatus === 429 || responseStatus === 503) &&
-          attempt < MAX_RETRIES;
-
-        if (!shouldRetry) {
-          break;
+      } catch (error) {
+        if (controller.signal.aborted) {
+          throw new Error('Analysis timeout');
         }
 
-        const delay = getRetryDelay(geminiResponse, attempt);
-
-        console.warn(
-          `Gemini temporary error ${responseStatus}. Retry ${attempt + 1}/${MAX_RETRIES} after ${delay}ms.`,
-        );
-
-        await waitBeforeRetry(delay, controller.signal);
+        console.error('Gemini network request failed:', error);
+        throw error;
       }
-    } finally {
-      clearTimeout(timeout);
+
+      const shouldRetry =
+        (responseStatus === 429 || responseStatus === 503) &&
+        attempt < MAX_RETRIES;
+
+      if (!shouldRetry) {
+        break;
+      }
+
+      const delay = getRetryDelay(geminiResponse, attempt);
+
+      console.warn(
+        `Gemini temporary error ${responseStatus}. Retry ${attempt + 1}/${MAX_RETRIES} after ${delay}ms.`,
+      );
+
+      await waitBeforeRetry(delay, controller.signal);
     }
 
     if (!finalResponse) {
@@ -760,9 +767,10 @@ confidence는 0부터 100 사이의 정수다.
     console.error('Analysis route error:', error);
 
     if (
-      error instanceof Error &&
-      (error.name === 'AbortError' ||
-        error.message === 'Analysis timeout')
+      controller.signal.aborted ||
+      (error instanceof Error &&
+        (error.name === 'AbortError' ||
+          error.message === 'Analysis timeout'))
     ) {
       return jsonResponse(
         waitResult(
@@ -776,5 +784,9 @@ confidence는 0부터 100 사이의 정수다.
       waitResult('분석 중 서버 오류가 발생했습니다.'),
       500,
     );
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
   }
 }
