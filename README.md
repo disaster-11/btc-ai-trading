@@ -1,2 +1,1 @@
-# btc-ai-trading
-AI Bitcoin Trading Dashboard
+# BTC AI TRADING\n\nNext.js starter dashboard for BTC market data.\n\n## Run locally\n\n```bash\nnpm install\nnpm run dev\n```\n\nOpen http://localhost:3000. The dashboard reads public BTC/USDT market data from Binance. No exchange account or trading permissions are used.\n
