@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_REQUEST_SIZE = 1_000_000;
-const REQUEST_TIMEOUT_MS = 30_000;
+const REQUEST_TIMEOUT_MS = 60_000;
 
 type MarketData = {
   [key: string]: unknown;
