@@ -1,3 +1,4 @@
+
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import {
@@ -132,6 +133,7 @@ function verifySignature(
   );
 }
 
+// 수정된 시간봉 데이터 검사
 function hasRequiredCandles(market: MarketData): boolean {
   if (!market.candles || typeof market.candles !== 'object') {
     return false;
@@ -140,27 +142,48 @@ function hasRequiredCandles(market: MarketData): boolean {
   const candles = market.candles;
 
   const findTimeframe = (timeframe: string) => {
-  const key = Object.keys(candles).find(
-  (item) =>
-    item.toLowerCase() === timeframe ||
-    item.toLowerCase().startsWith(timeframe),
-);
+    const key = Object.keys(candles).find(
+      (item) =>
+        item.toLowerCase() === timeframe ||
+        item.toLowerCase().startsWith(timeframe),
+    );
 
     return key ? candles[key] : undefined;
   };
 
-  const daily = findTimeframe('1d');
-  const fourHour = findTimeframe('4h');
-  const oneHour = findTimeframe('1h');
+  const requiredTimeframes = [
+    findTimeframe('1d'),
+    findTimeframe('4h'),
+    findTimeframe('1h'),
+  ];
 
-  return (
-    Array.isArray(daily) &&
-    daily.length >= 2 &&
-    Array.isArray(fourHour) &&
-    fourHour.length >= 2 &&
-    Array.isArray(oneHour) &&
-    oneHour.length >= 2
-  );
+  return requiredTimeframes.every((data) => {
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      Array.isArray(data)
+    ) {
+      return false;
+    }
+
+    const candle = data as Record<string, unknown>;
+
+    return (
+      typeof candle.close === 'number' &&
+      Number.isFinite(candle.close) &&
+      candle.close > 0 &&
+      typeof candle.rsi === 'number' &&
+      Number.isFinite(candle.rsi) &&
+      candle.rsi >= 0 &&
+      candle.rsi <= 100 &&
+      typeof candle.ema20 === 'number' &&
+      Number.isFinite(candle.ema20) &&
+      candle.ema20 > 0 &&
+      typeof candle.ema50 === 'number' &&
+      Number.isFinite(candle.ema50) &&
+      candle.ema50 > 0
+    );
+  });
 }
 
 function parseGeminiResult(text: string): AnalysisResult | null {
