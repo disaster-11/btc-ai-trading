@@ -69,6 +69,7 @@ function jsonResponse(
   return NextResponse.json(result, { status });
 }
 
+// 시장 데이터 서명 검증
 function verifySignature(
   market: MarketData,
   integrity: MarketIntegrityPayload | null,
@@ -83,7 +84,8 @@ function verifySignature(
     integrity.algorithm !== 'HMAC-SHA256' ||
     typeof integrity.issuedAt !== 'string' ||
     typeof integrity.expiresAt !== 'string' ||
-    typeof integrity.signature !== 'string'
+    typeof integrity.signature !== 'string' ||
+    !/^[a-f0-9]{64}$/i.test(integrity.signature)
   ) {
     return false;
   }
@@ -106,8 +108,6 @@ function verifySignature(
 
   const { integrity: _ignored, ...marketData } = market;
 
-  let expectedSignature: string;
-
   try {
     const payload = buildMarketSignaturePayload(
       marketData,
@@ -115,25 +115,26 @@ function verifySignature(
       integrity.expiresAt,
     );
 
-    expectedSignature = crypto
+    const expectedSignature = crypto
       .createHmac('sha256', secret)
       .update(payload)
       .digest('hex');
-  } catch {
+
+    const expected = Buffer.from(expectedSignature, 'hex');
+    const received = Buffer.from(integrity.signature, 'hex');
+
+    return (
+      expected.length === received.length &&
+      expected.length > 0 &&
+      crypto.timingSafeEqual(expected, received)
+    );
+  } catch (error) {
+    console.error('Market signature verification error:', error);
     return false;
   }
-
-  const expected = Buffer.from(expectedSignature, 'hex');
-  const received = Buffer.from(integrity.signature, 'hex');
-
-  return (
-    expected.length === received.length &&
-    expected.length > 0 &&
-    crypto.timingSafeEqual(expected, received)
-  );
 }
 
-// 주봉, 일봉, 4시간봉, 1시간봉 모두 검사
+// 주봉, 일봉, 4시간봉, 1시간봉 데이터 검사
 function hasRequiredCandles(market: MarketData): boolean {
   if (
     !market.candles ||
@@ -191,32 +192,83 @@ function hasRequiredCandles(market: MarketData): boolean {
   });
 }
 
-function isStringArray(
-  value: unknown,
-): value is string[] {
-  return (
-    Array.isArray(value) &&
-    value.length <= 5 &&
-    value.every(
-      (item) =>
-        typeof item === 'string' &&
-        item.trim().length > 0 &&
-        item.length <= 500,
-    )
-  );
+// Gemini 응답에서 JSON 부분 추출
+function extractJson(text: string): string | null {
+  const cleaned = text
+    .replace(/```json/gi, '')
+    .replace(/```/g, '')
+    .trim();
+
+  try {
+    JSON.parse(cleaned);
+    return cleaned;
+  } catch {
+    // 응답 전체가 JSON이 아니면 JSON 객체 부분을 찾는다.
+  }
+
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+
+  if (start === -1 || end <= start) {
+    return null;
+  }
+
+  const candidate = cleaned.slice(start, end + 1);
+
+  try {
+    JSON.parse(candidate);
+    return candidate;
+  } catch {
+    return null;
+  }
 }
 
+function toText(
+  value: unknown,
+  fallback = '분석 자료 부족',
+): string {
+  if (typeof value === 'string' && value.trim()) {
+    return value.trim().slice(0, 2000);
+  }
+
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+
+  return fallback;
+}
+
+function toStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .filter(
+      (item): item is string =>
+        typeof item === 'string' &&
+        item.trim().length > 0,
+    )
+    .slice(0, 5)
+    .map((item) => item.trim().slice(0, 500));
+}
+
+// Gemini 분석 결과 정규화 및 검사
 function parseGeminiResult(
   text: string,
 ): AnalysisResult | null {
   try {
-    const cleaned = text
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/\s*```$/, '')
-      .trim();
+    const jsonText = extractJson(text);
 
-    const parsed: unknown = JSON.parse(cleaned);
+    if (!jsonText) {
+      console.error(
+        'Gemini response does not contain valid JSON:',
+        text.slice(0, 2000),
+      );
+      return null;
+    }
+
+    const parsed: unknown = JSON.parse(jsonText);
 
     if (
       !parsed ||
@@ -228,90 +280,61 @@ function parseGeminiResult(
 
     const data = parsed as Record<string, unknown>;
 
-    if (
-      !['LONG', 'SHORT', 'WAIT'].includes(
-        String(data.verdict),
-      ) ||
-      !['LOW', 'MEDIUM', 'HIGH'].includes(
-        String(data.risk),
-      )
-    ) {
+    const verdict = String(data.verdict ?? '')
+      .trim()
+      .toUpperCase();
+
+    if (!['LONG', 'SHORT', 'WAIT'].includes(verdict)) {
+      console.error('Invalid Gemini verdict:', data.verdict);
       return null;
     }
 
-    if (
-      typeof data.confidence !== 'number' ||
-      !Number.isInteger(data.confidence) ||
-      data.confidence < 0 ||
-      data.confidence > 100
-    ) {
-      return null;
-    }
+    const rawConfidence = Number(data.confidence);
 
-    const timeframe = data.timeframeAnalysis;
+    const confidence = Number.isFinite(rawConfidence)
+      ? Math.max(0, Math.min(100, Math.round(rawConfidence)))
+      : 0;
 
-    if (
-      !timeframe ||
-      typeof timeframe !== 'object' ||
-      Array.isArray(timeframe)
-    ) {
-      return null;
-    }
+    const rawRisk = String(data.risk ?? 'HIGH')
+      .trim()
+      .toUpperCase();
 
-    const timeframeData =
-      timeframe as Record<string, unknown>;
+    const risk: AnalysisResult['risk'] =
+      ['LOW', 'MEDIUM', 'HIGH'].includes(rawRisk)
+        ? rawRisk as AnalysisResult['risk']
+        : 'HIGH';
 
-    const requiredStrings = [
-      data.summary,
-      timeframeData.weekly,
-      timeframeData.daily,
-      timeframeData.fourHour,
-      timeframeData.oneHour,
-      data.stopLoss,
-      data.takeProfit,
-      data.invalidation,
-      data.alternativeScenario,
-    ];
-
-    if (
-      !requiredStrings.every(
-        (value) =>
-          typeof value === 'string' &&
-          value.trim().length > 0 &&
-          value.length <= 2000,
-      )
-    ) {
-      return null;
-    }
-
-    if (
-      !isStringArray(data.bullishReasons) ||
-      !isStringArray(data.bearishReasons) ||
-      !isStringArray(data.entryConditions)
-    ) {
-      return null;
-    }
+    const timeframe =
+      data.timeframeAnalysis &&
+      typeof data.timeframeAnalysis === 'object' &&
+      !Array.isArray(data.timeframeAnalysis)
+        ? data.timeframeAnalysis as Record<string, unknown>
+        : {};
 
     return {
-      verdict: data.verdict as AnalysisResult['verdict'],
-      confidence: data.confidence,
-      risk: data.risk as AnalysisResult['risk'],
-      summary: data.summary as string,
-      bullishReasons: data.bullishReasons,
-      bearishReasons: data.bearishReasons,
+      verdict: verdict as AnalysisResult['verdict'],
+      confidence,
+      risk,
+      summary: toText(data.summary),
+      bullishReasons: toStringArray(data.bullishReasons),
+      bearishReasons: toStringArray(data.bearishReasons),
       timeframeAnalysis: {
-        weekly: timeframeData.weekly as string,
-        daily: timeframeData.daily as string,
-        fourHour: timeframeData.fourHour as string,
-        oneHour: timeframeData.oneHour as string,
+        weekly: toText(timeframe.weekly),
+        daily: toText(timeframe.daily),
+        fourHour: toText(timeframe.fourHour),
+        oneHour: toText(timeframe.oneHour),
       },
-      entryConditions: data.entryConditions,
-      stopLoss: data.stopLoss as string,
-      takeProfit: data.takeProfit as string,
-      invalidation: data.invalidation as string,
-      alternativeScenario: data.alternativeScenario as string,
+      entryConditions: toStringArray(data.entryConditions),
+      stopLoss: toText(data.stopLoss, '제시하지 않음'),
+      takeProfit: toText(data.takeProfit, '제시하지 않음'),
+      invalidation: toText(data.invalidation),
+      alternativeScenario: toText(
+        data.alternativeScenario,
+      ),
     };
-  } catch {
+  } catch (error) {
+    console.error('Gemini JSON parsing error:', error);
+    console.error('Gemini response:', text.slice(0, 2000));
     return null;
   }
 }
@@ -405,32 +428,36 @@ export async function POST(request: NextRequest) {
 
     const systemInstruction = `
 너는 암호화폐 시장을 분석하는 보조 AI다.
-분석 대상은 BTC-USDT-SWAP이며, 전달된 시장 데이터만 사용한다.
+분석 대상은 BTC-USDT-SWAP이다.
+전달된 시장 데이터만 사용한다.
 
 반드시 지켜야 할 규칙:
 
 1. 데이터에 없는 가격, 지표, 거래량, 지지선, 저항선을 절대 만들어내지 않는다.
 2. 주봉, 일봉, 4시간봉, 1시간봉을 모두 분석한다.
-3. 전달된 각 시간봉의 종가, RSI, EMA20, EMA50을 정확히 구분한다.
-4. 파생상품 데이터가 있다면 펀딩비, 미결제약정, 롱숏 비율을 참고하되 단독 근거로 판단하지 않는다.
-5. 데이터가 부족하거나 서로 충돌하면 verdict는 WAIT로 한다.
-6. 확실한 근거가 부족하면 LONG 또는 SHORT를 억지로 선택하지 않는다.
-7. 진입 조건은 확인해야 할 조건으로 제시하고 즉시 매수·매도를 지시하지 않는다.
+3. 각 시간봉의 종가, RSI, EMA20, EMA50을 정확히 구분한다.
+4. 파생상품 데이터가 있다면 펀딩비, 미결제약정, 롱숏 비율을 참고한다.
+5. 파생상품 지표 하나만으로 LONG 또는 SHORT를 결정하지 않는다.
+6. 시간봉 간 방향이 충돌하거나 근거가 부족하면 WAIT를 선택한다.
+7. 진입 조건은 확인해야 할 조건으로 제시한다.
 8. 손절과 익절 가격을 데이터로 계산할 수 없으면 "제시하지 않음"이라고 쓴다.
 9. 수익을 보장하거나 확정적으로 표현하지 않는다.
 10. 실제 주문을 실행하거나 주문 API를 호출하지 않는다.
 11. 실제 데이터에 없는 다이버전스, 거래량 급증, 지지선, 저항선을 관측했다고 주장하지 않는다.
-12. 숫자를 언급할 때는 전달된 데이터에 존재하는 값만 사용한다. 계산할 근거가 없는 숫자는 언급하지 않는다.
-13. 신뢰도는 실제 수익 확률이나 승률이 아니다. 시간봉 간 방향 일치도와 데이터 근거의 충실도를 나타내는 정성적 점수로 평가한다.
-14. 데이터가 불완전하거나 지표 간 충돌이 크면 신뢰도를 낮추고 WAIT를 선택한다.
-15. 반드시 한국어로 작성한다.
+12. 가격이나 지표를 언급할 때는 전달된 데이터에 존재하는 값만 사용한다.
+13. 신뢰도는 실제 승률이나 수익 확률이 아니다.
+14. 신뢰도는 시간봉 간 방향 일치도와 근거의 충실도를 나타내는 참고 점수다.
+15. 데이터가 불완전하거나 지표 간 충돌이 크면 신뢰도를 낮춘다.
+16. 반드시 한국어로 작성한다.
+17. JSON 이외의 설명이나 마크다운을 반환하지 않는다.
+18. 모든 필수 JSON 항목을 빠뜨리지 않는다.
 
-반드시 아래 JSON 형식만 반환한다.
+반드시 아래 JSON 구조를 사용한다.
 
 {
-  "verdict": "LONG 또는 SHORT 또는 WAIT",
-  "confidence": 0,
-  "risk": "LOW 또는 MEDIUM 또는 HIGH",
+  "verdict": "LONG",
+  "confidence": 50,
+  "risk": "HIGH",
   "summary": "종합 분석",
   "bullishReasons": ["상승 근거"],
   "bearishReasons": ["하락 근거"],
@@ -441,13 +468,15 @@ export async function POST(request: NextRequest) {
     "oneHour": "1시간봉 분석"
   },
   "entryConditions": ["진입 전 확인 조건"],
-  "stopLoss": "손절 후보 또는 제시하지 않음",
-  "takeProfit": "익절 후보 또는 제시하지 않음",
+  "stopLoss": "제시하지 않음",
+  "takeProfit": "제시하지 않음",
   "invalidation": "분석 무효화 조건",
   "alternativeScenario": "반대 시나리오"
 }
 
-confidence는 0부터 100 사이의 정수로 작성한다.
+verdict는 LONG, SHORT, WAIT 중 하나만 사용한다.
+risk는 LOW, MEDIUM, HIGH 중 하나만 사용한다.
+confidence는 0부터 100 사이의 정수다.
 `;
 
     const controller = new AbortController();
@@ -457,23 +486,12 @@ confidence는 0부터 100 사이의 정수로 작성한다.
       REQUEST_TIMEOUT_MS,
     );
 
-    let geminiResponse: Response;
-    let geminiData: {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{
-            text?: string;
-          }>;
-        };
-      }>;
-    } | null = null;
+    let responseText = '';
+    let responseStatus = 0;
 
-    let errorBody = '';
-
-    // 응답 헤더뿐 아니라 응답 본문을 읽을 때까지
-    // 타임아웃을 유지한다.
+    // Gemini 응답 본문을 모두 읽을 때까지 타임아웃 유지
     try {
-      geminiResponse = await fetch(
+      const geminiResponse = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
         {
           method: 'POST',
@@ -507,25 +525,22 @@ confidence는 0부터 100 사이의 정수로 작성한다.
         },
       );
 
-      if (!geminiResponse.ok) {
-        errorBody = await geminiResponse.text();
-      } else {
-        geminiData = await geminiResponse.json();
-      }
+      responseStatus = geminiResponse.status;
+      responseText = await geminiResponse.text();
     } finally {
       clearTimeout(timeout);
     }
 
-    if (!geminiResponse.ok) {
+    if (responseStatus < 200 || responseStatus >= 300) {
       console.error(
         'Gemini API error:',
-        geminiResponse.status,
-        errorBody.slice(0, 1000),
+        responseStatus,
+        responseText.slice(0, 2000),
       );
 
       return jsonResponse(
         waitResult(
-          geminiResponse.status === 429
+          responseStatus === 429
             ? 'Gemini 무료 사용량 한도에 도달했거나 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.'
             : 'Gemini 분석 서버에서 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.',
         ),
@@ -533,14 +548,55 @@ confidence는 0부터 100 사이의 정수로 작성한다.
       );
     }
 
+    let geminiData: {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{
+            text?: string;
+          }>;
+        };
+        finishReason?: string;
+      }>;
+      promptFeedback?: {
+        blockReason?: string;
+      };
+    };
+
+    try {
+      geminiData = JSON.parse(responseText);
+    } catch {
+      console.error(
+        'Gemini API returned invalid response JSON:',
+        responseText.slice(0, 2000),
+      );
+
+      return jsonResponse(
+        waitResult('Gemini 서버 응답을 해석할 수 없습니다.'),
+        502,
+      );
+    }
+
+    const candidate = geminiData.candidates?.[0];
+
     const generatedText =
-      geminiData?.candidates?.[0]?.content?.parts
+      candidate?.content?.parts
         ?.map((part) => part.text ?? '')
-        .join('') ?? '';
+        .join('')
+        .trim() ?? '';
 
     if (!generatedText) {
+      console.error(
+        'Gemini returned empty content.',
+        {
+          finishReason: candidate?.finishReason,
+          promptFeedback: geminiData.promptFeedback,
+        },
+      );
+
       return jsonResponse(
-        waitResult('AI가 분석 결과를 반환하지 않았습니다.'),
+        waitResult(
+          'AI가 분석 결과를 반환하지 않았습니다. 다시 시도해 주세요.',
+        ),
         502,
       );
     }
@@ -549,12 +605,13 @@ confidence는 0부터 100 사이의 정수로 작성한다.
 
     if (!result) {
       console.error(
-        'Gemini response format validation failed.',
+        'Gemini analysis result could not be parsed.',
+        generatedText.slice(0, 2000),
       );
 
       return jsonResponse(
         waitResult(
-          'AI 분석 결과의 형식 또는 필수 데이터가 올바르지 않습니다. 다시 시도해 주세요.',
+          'AI 분석 결과를 해석하지 못했습니다. 다시 시도해 주세요.',
         ),
         502,
       );
