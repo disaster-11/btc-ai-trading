@@ -1,7 +1,7 @@
 
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 interface ImportResult {
   success: boolean;
@@ -19,9 +19,14 @@ interface ImportResult {
 
 export default function HistoryPage() {
   const [secret, setSecret] = useState('');
-  const [pages, setPages] = useState('3');
+  const [pages, setPages] = useState('5');
   const [loading, setLoading] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
+  const [batchCount, setBatchCount] = useState(0);
+  const [totalFetched, setTotalFetched] = useState(0);
+  const [totalInserted, setTotalInserted] = useState(0);
+  const stopRef = useRef(false);
 
   async function startImport() {
     if (!secret.trim()) {
@@ -29,27 +34,67 @@ export default function HistoryPage() {
       return;
     }
 
+    stopRef.current = false;
     setLoading(true);
+    setStopping(false);
     setResult(null);
+    setBatchCount(0);
+    setTotalFetched(0);
+    setTotalInserted(0);
+
+    let previousOldest: number | null = null;
+    let batches = 0;
+    let fetchedTotal = 0;
+    let insertedTotal = 0;
 
     try {
-      const response = await fetch('/api/history/import', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          secret,
-          pages: Number(pages),
-        }),
-      });
+      while (!stopRef.current) {
+        const response = await fetch('/api/history/import', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            secret,
+            pages: Number(pages),
+          }),
+        });
 
-      const data = await response.json();
+        const data = (await response.json()) as ImportResult;
 
-      setResult(data);
+        if (!response.ok || !data.success) {
+          throw new Error(
+            data.message || '데이터 수집에 실패했습니다.'
+          );
+        }
 
-      if (!response.ok) {
-        throw new Error(data.message || '데이터 수집에 실패했습니다.');
+        batches += 1;
+        fetchedTotal += data.fetched ?? 0;
+        insertedTotal += data.inserted ?? 0;
+
+        setBatchCount(batches);
+        setTotalFetched(fetchedTotal);
+        setTotalInserted(insertedTotal);
+        setResult(data);
+
+        const currentOldest = data.oldestCandle
+          ? Number(data.oldestCandle)
+          : null;
+
+        if (
+          !currentOldest ||
+          !Number.isFinite(currentOldest) ||
+          (previousOldest !== null &&
+            currentOldest >= previousOldest) ||
+          (data.pagesProcessed ?? 0) === 0 ||
+          (data.inserted ?? 0) === 0
+        ) {
+          break;
+        }
+
+        previousOldest = currentOldest;
+
+        await new Promise((resolve) => setTimeout(resolve, 700));
       }
     } catch (error) {
       setResult({
@@ -61,7 +106,13 @@ export default function HistoryPage() {
       });
     } finally {
       setLoading(false);
+      setStopping(false);
     }
+  }
+
+  function stopImport() {
+    stopRef.current = true;
+    setStopping(true);
   }
 
   return (
@@ -105,6 +156,7 @@ export default function HistoryPage() {
           onChange={(event) => setSecret(event.target.value)}
           placeholder="HISTORY_IMPORT_SECRET"
           autoComplete="off"
+          disabled={loading}
           style={{
             width: '100%',
             padding: '13px',
@@ -118,12 +170,13 @@ export default function HistoryPage() {
         />
 
         <label style={{ display: 'block', marginBottom: '8px' }}>
-          수집 페이지 수 (1~5)
+          배치당 수집 페이지 수
         </label>
 
         <select
           value={pages}
           onChange={(event) => setPages(event.target.value)}
+          disabled={loading}
           style={{
             width: '100%',
             padding: '13px',
@@ -141,24 +194,71 @@ export default function HistoryPage() {
           <option value="5">5페이지 (최대 500개)</option>
         </select>
 
-        <button
-          onClick={startImport}
-          disabled={loading}
+        {!loading ? (
+          <button
+            onClick={startImport}
+            style={{
+              width: '100%',
+              padding: '15px',
+              borderRadius: '8px',
+              border: 'none',
+              background: '#2563eb',
+              color: 'white',
+              fontSize: '16px',
+              fontWeight: 'bold',
+              cursor: 'pointer',
+            }}
+          >
+            BTC 자동 수집 시작
+          </button>
+        ) : (
+          <button
+            onClick={stopImport}
+            disabled={stopping}
+            style={{
+              width: '100%',
+              padding: '15px',
+              borderRadius: '8px',
+              border: 'none',
+              background: stopping ? '#4b5563' : '#dc2626',
+              color: 'white',
+              fontSize: '16px',
+              fontWeight: 'bold',
+              cursor: stopping ? 'not-allowed' : 'pointer',
+            }}
+          >
+            {stopping ? '현재 배치 종료 대기 중...' : '수집 중지'}
+          </button>
+        )}
+      </section>
+
+      {loading && (
+        <section
           style={{
-            width: '100%',
-            padding: '15px',
-            borderRadius: '8px',
-            border: 'none',
-            background: loading ? '#4b5563' : '#2563eb',
-            color: 'white',
-            fontSize: '16px',
-            fontWeight: 'bold',
-            cursor: loading ? 'not-allowed' : 'pointer',
+            marginTop: '24px',
+            padding: '24px',
+            borderRadius: '12px',
+            border: '1px solid #2563eb',
+            background: '#111827',
           }}
         >
-          {loading ? '데이터 수집 중...' : 'BTC 데이터 수집 시작'}
-        </button>
-      </section>
+          <h2 style={{ color: '#60a5fa', fontSize: '20px' }}>
+            과거 데이터 자동 수집 중
+          </h2>
+          <p style={{ marginTop: '16px' }}>
+            완료된 배치: {batchCount}
+          </p>
+          <p style={{ marginTop: '10px' }}>
+            누적 가져온 캔들: {totalFetched.toLocaleString()}
+          </p>
+          <p style={{ marginTop: '10px' }}>
+            누적 신규 저장: {totalInserted.toLocaleString()}
+          </p>
+          <p style={{ marginTop: '16px', color: '#9ca3af' }}>
+            이 화면을 열어 두세요. 중지 버튼을 누르면 현재 요청이 끝난 뒤 멈춥니다.
+          </p>
+        </section>
+      )}
 
       {result && (
         <section
@@ -176,7 +276,7 @@ export default function HistoryPage() {
               color: result.success ? '#34d399' : '#f87171',
             }}
           >
-            {result.success ? '수집 성공' : '수집 실패'}
+            {result.success ? '최근 배치 처리 결과' : '수집 실패'}
           </h2>
 
           <p style={{ marginTop: '12px' }}>{result.message}</p>
@@ -185,9 +285,12 @@ export default function HistoryPage() {
             <div style={{ marginTop: '20px', lineHeight: '2' }}>
               <p>종목: {result.instrument}</p>
               <p>시간봉: {result.timeframe}</p>
-              <p>처리 페이지: {result.pagesProcessed}</p>
-              <p>가져온 캔들: {result.fetched}</p>
-              <p>새로 저장한 캔들: {result.inserted}</p>
+              <p>전체 처리 배치: {batchCount}</p>
+              <p>이번 배치 처리 페이지: {result.pagesProcessed}</p>
+              <p>이번 배치 가져온 캔들: {result.fetched}</p>
+              <p>이번 배치 신규 저장: {result.inserted}</p>
+              <p>누적 가져온 캔들: {totalFetched.toLocaleString()}</p>
+              <p>누적 신규 저장: {totalInserted.toLocaleString()}</p>
               <p>
                 데이터베이스 총 캔들:
                 {' '}
@@ -215,7 +318,8 @@ export default function HistoryPage() {
         }}
       >
         주의: 관리자 비밀키를 다른 사람과 공유하지 마세요.
-        데이터 수집은 여러 번 실행할 수 있으며 중복 캔들은 저장되지 않습니다.
+        자동 수집 중에는 브라우저 화면을 열어 두어야 합니다.
+        수집 중지 시 현재 진행 중인 요청이 끝난 뒤 중단됩니다.
       </p>
     </main>
   );
