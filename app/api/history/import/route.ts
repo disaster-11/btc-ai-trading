@@ -12,18 +12,6 @@ const TIMEFRAME = '1H';
 const PAGE_SIZE = 100;
 const MAX_PAGES = 5;
 
-interface OKXCandle {
-  ts: string;
-  open: string;
-  high: string;
-  low: string;
-  close: string;
-  volume: string;
-  volumeCurrency: string;
-  volumeQuote: string;
-  confirmed: string;
-}
-
 interface OKXResponse {
   code: string;
   msg: string;
@@ -54,7 +42,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const requestedPages = Number(body.pages ?? 3);
+    const requestedPages = Number(body.pages ?? 5);
 
     if (
       !Number.isInteger(requestedPages) ||
@@ -73,19 +61,22 @@ export async function POST(request: NextRequest) {
     const sql = getDatabase();
 
     const oldestResult = await sql`
-      SELECT MIN(candle_time) AS oldest_time
+      SELECT MIN(candle_time)::text AS oldest_time
       FROM market_candles
       WHERE instrument = ${INSTRUMENT}
         AND timeframe = ${TIMEFRAME}
     `;
 
-    let cursor = oldestResult[0].oldest_time
-      ? String(oldestResult[0].oldest_time)
-      : null;
+    let cursor: string | null =
+      oldestResult[0].oldest_time
+        ? String(oldestResult[0].oldest_time)
+        : null;
 
     let totalFetched = 0;
     let totalInserted = 0;
     let completedPages = 0;
+    let lastPageCount = 0;
+    let canContinue = true;
 
     for (let page = 0; page < requestedPages; page++) {
       const params = new URLSearchParams({
@@ -118,10 +109,11 @@ export async function POST(request: NextRequest) {
       }
 
       if (!Array.isArray(result.data) || result.data.length === 0) {
+        canContinue = false;
         break;
       }
 
-      const candles: OKXCandle[] = result.data.map((row) => ({
+      const candles = result.data.map((row) => ({
         ts: row[0],
         open: row[1],
         high: row[2],
@@ -133,6 +125,7 @@ export async function POST(request: NextRequest) {
         confirmed: row[8],
       }));
 
+      lastPageCount = candles.length;
       totalFetched += candles.length;
 
       const validCandles = candles.filter((candle) => {
@@ -231,12 +224,14 @@ export async function POST(request: NextRequest) {
         .filter(Number.isFinite);
 
       if (timestamps.length === 0) {
+        canContinue = false;
         break;
       }
 
       const nextCursor = Math.min(...timestamps).toString();
 
       if (cursor && BigInt(nextCursor) >= BigInt(cursor)) {
+        canContinue = false;
         break;
       }
 
@@ -244,6 +239,7 @@ export async function POST(request: NextRequest) {
       completedPages += 1;
 
       if (candles.length < PAGE_SIZE) {
+        canContinue = false;
         break;
       }
     }
@@ -258,6 +254,11 @@ export async function POST(request: NextRequest) {
         AND timeframe = ${TIMEFRAME}
     `;
 
+    const hasMore =
+      canContinue &&
+      completedPages === requestedPages &&
+      lastPageCount === PAGE_SIZE;
+
     return NextResponse.json({
       success: true,
       message: 'Historical candle import completed.',
@@ -270,6 +271,7 @@ export async function POST(request: NextRequest) {
       oldestCandle: stats[0].oldest_time,
       newestCandle: stats[0].newest_time,
       nextCursor: cursor,
+      hasMore,
     });
   } catch (error) {
     console.error(
