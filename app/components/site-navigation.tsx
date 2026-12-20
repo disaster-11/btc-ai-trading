@@ -1,4 +1,4 @@
-
+```tsx
 'use client';
 
 import Link from 'next/link';
@@ -6,11 +6,46 @@ import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 
 const navigation = [
-  { href: '/', label: '지표 계산', description: '기술적 지표 계산' },
-  { href: '/history', label: '과거 데이터', description: 'BTC 캔들 데이터 수집' },
-  { href: '/indicators', label: '지표 계산 (기본)', description: '기본 계산 화면' },
-  { href: '/regimes', label: '시장 국면', description: '상승·하락·횡보 분석' },
-  { href: '/backtest', label: '백테스트', description: '전략 성능 검증' },
+  {
+    href: '/',
+    label: '지표 계산',
+    description: '기술적 지표 계산',
+  },
+  {
+    href: '/history',
+    label: '과거 데이터',
+    description: 'BTC 캔들 데이터 수집',
+  },
+  {
+    href: '/indicators',
+    label: '지표 계산 (기본)',
+    description: '기본 계산 화면',
+  },
+  {
+    href: '/regimes',
+    label: '시장 국면',
+    description: '상승·하락·횡보 분석',
+  },
+  {
+    href: '/backtest',
+    label: '백테스트',
+    description: '전략 성능 검증',
+  },
+  {
+    href: '/ai-research/test',
+    label: 'AI 연구 사이클',
+    description: '새로운 연구 시작',
+  },
+  {
+    href: '/ai-research/generate-test',
+    label: 'AI 전략 생성',
+    description: 'AI 전략 후보 생성',
+  },
+  {
+    href: '/ai-research/evaluate-test',
+    label: 'AI 전략 평가',
+    description: '전략 백테스트 및 검증',
+  },
 ];
 
 export default function SiteNavigation() {
@@ -20,7 +55,11 @@ export default function SiteNavigation() {
   return (
     <>
       <aside className="site-sidebar">
-        <Link href="/" className="site-brand" onClick={() => setMobileOpen(false)}>
+        <Link
+          href="/"
+          className="site-brand"
+          onClick={() => setMobileOpen(false)}
+        >
           <span className="site-brand-mark">₿</span>
           <span>
             <strong>BTC AI TRADING</strong>
@@ -32,22 +71,27 @@ export default function SiteNavigation() {
 
         <nav className="site-nav" aria-label="주요 메뉴">
           {navigation.map((item) => {
-            const active = item.href === '/'
-              ? pathname === '/'
-              : pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const active =
+              item.href === '/'
+                ? pathname === '/'
+                : pathname === item.href ||
+                  pathname.startsWith(`${item.href}/`);
 
             return (
               <Link
                 key={item.href}
                 href={item.href}
                 className={`site-nav-link${active ? ' active' : ''}`}
+                onClick={() => setMobileOpen(false)}
               >
                 <span className="site-nav-indicator" />
                 <span className="site-nav-copy">
                   <strong>{item.label}</strong>
                   <small>{item.description}</small>
                 </span>
-                {active && <span className="site-nav-current">현재</span>}
+                {active && (
+                  <span className="site-nav-current">현재</span>
+                )}
               </Link>
             );
           })}
@@ -77,12 +121,21 @@ export default function SiteNavigation() {
       </div>
 
       {mobileOpen && (
-        <nav className="mobile-site-menu" aria-label="모바일 주요 메뉴">
+        <nav
+          className="mobile-site-menu"
+          aria-label="모바일 주요 메뉴"
+        >
           {navigation.map((item) => (
             <Link
               key={item.href}
               href={item.href}
-              className={pathname === item.href ? 'active' : ''}
+              className={
+                pathname === item.href ||
+                (item.href !== '/' &&
+                  pathname.startsWith(`${item.href}/`))
+                  ? 'active'
+                  : ''
+              }
               onClick={() => setMobileOpen(false)}
             >
               {item.label}
@@ -94,3 +147,4 @@ export default function SiteNavigation() {
     </>
   );
 }
+```
