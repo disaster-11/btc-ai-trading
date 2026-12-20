@@ -3,9 +3,53 @@
 
 import { useState } from 'react';
 
+type AnyObject = Record<string, any>;
+
+function formatNumber(value: any, digits = 2) {
+  const number = Number(value);
+  return Number.isFinite(number)
+    ? number.toLocaleString('en-US', {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits
+      })
+    : '-';
+}
+
+function Metric({
+  label,
+  value,
+  suffix = '',
+  negative = false
+}: {
+  label: string;
+  value: string;
+  suffix?: string;
+  negative?: boolean;
+}) {
+  return (
+    <div style={{
+      background: '#1e293b',
+      padding: 18,
+      borderRadius: 12
+    }}>
+      <div style={{ color: '#94a3b8', fontSize: 13 }}>
+        {label}
+      </div>
+      <div style={{
+        color: negative ? '#f87171' : '#f8fafc',
+        fontSize: 25,
+        fontWeight: 700,
+        marginTop: 8
+      }}>
+        {value}{suffix}
+      </div>
+    </div>
+  );
+}
+
 export default function StrategyBacktestTestPage() {
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<unknown>(null);
+  const [result, setResult] = useState<AnyObject | null>(null);
   const [error, setError] = useState('');
 
   async function runTest() {
@@ -63,68 +107,73 @@ export default function StrategyBacktestTestPage() {
       const data = await response.json();
       setResult(data);
 
-      if (!response.ok) {
+      if (!response.ok || data.success === false) {
         setError(
           data.error ||
           data.message ||
-          `서버 오류: ${response.status}`
+          '백테스트 실행에 실패했습니다.'
         );
       }
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : '요청 중 알 수 없는 오류가 발생했습니다.'
+          : '요청 중 오류가 발생했습니다.'
       );
     } finally {
       setLoading(false);
     }
   }
 
+  const stats = result?.result ?? {};
+  const isSuccessful = result?.success === true && stats?.success !== false;
+
   return (
     <main style={{
-      maxWidth: 900,
+      maxWidth: 1000,
       margin: '40px auto',
       padding: 24,
+      background: '#0f172a',
+      color: '#f8fafc',
+      minHeight: '100vh',
       fontFamily: 'Arial, sans-serif'
     }}>
-      <h1>AI Strategy Engine Test</h1>
+      <h1 style={{ fontSize: 28 }}>
+        AI Strategy Engine
+      </h1>
 
-      <p>
-        BTC-USDT 일봉 데이터를 사용하여 새로운 전략 엔진의
-        백테스트 API를 검증합니다.
+      <p style={{ color: '#94a3b8' }}>
+        BTC-USDT 실제 시장 데이터 백테스트
       </p>
 
-      <div style={{
-        background: '#f3f4f6',
-        color: '#111827',
+      <section style={{
+        background: '#1e293b',
         padding: 20,
-        borderRadius: 10,
+        borderRadius: 12,
         marginTop: 24
       }}>
         <h3>테스트 전략</h3>
-        <p>전략: EMA20 Trend Test</p>
+        <p>전략명: EMA20 Trend Test</p>
         <p>종목: BTC-USDT</p>
         <p>시간봉: 1D</p>
         <p>방향: LONG ONLY</p>
         <p>진입: 종가가 EMA20 위에 있을 때</p>
-        <p>손절: 2%</p>
-        <p>익절: 4%</p>
-        <p>포지션 크기: 자산의 10%</p>
-        <p>초기 자본: 10,000 USDT</p>
-      </div>
+        <p>손절 2% / 익절 4%</p>
+        <p>포지션 크기: 10%</p>
+      </section>
 
       <button
         onClick={runTest}
         disabled={loading}
         style={{
           marginTop: 24,
-          padding: '14px 24px',
-          background: loading ? '#888' : '#2563eb',
-          color: '#fff',
+          padding: '15px 26px',
+          background: loading ? '#64748b' : '#2563eb',
+          color: 'white',
           border: 'none',
           borderRadius: 8,
           fontSize: 16,
+          fontWeight: 700,
           cursor: loading ? 'wait' : 'pointer'
         }}
       >
@@ -133,32 +182,100 @@ export default function StrategyBacktestTestPage() {
 
       {error && (
         <div style={{
-          marginTop: 24,
+          marginTop: 20,
           padding: 16,
-          background: '#fee2e2',
-          color: '#991b1b',
+          background: '#7f1d1d',
           borderRadius: 8
         }}>
-          <strong>오류 발생</strong>
-          <p>{error}</p>
+          {error}
         </div>
       )}
 
-      {result !== null && (
-        <section style={{ marginTop: 32 }}>
-          <h2>백테스트 응답 결과</h2>
-          <pre style={{
-            background: '#111827',
-            color: '#d1fae5',
-            padding: 20,
+      {result && (
+        <section style={{ marginTop: 36 }}>
+          <h2>백테스트 결과 요약</h2>
+
+          {isSuccessful ? (
+            <>
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                gap: 14,
+                marginTop: 20
+              }}>
+                <Metric
+                  label="총수익률"
+                  value={formatNumber(stats.totalReturnPct)}
+                  suffix="%"
+                  negative={Number(stats.totalReturnPct) < 0}
+                />
+                <Metric
+                  label="최대 낙폭 (MDD)"
+                  value={formatNumber(stats.maxDrawdownPct)}
+                  suffix="%"
+                  negative={Number(stats.maxDrawdownPct) > 0}
+                />
+                <Metric
+                  label="승률"
+                  value={formatNumber(stats.winRate)}
+                  suffix="%"
+                />
+                <Metric
+                  label="손익비 (PF)"
+                  value={formatNumber(stats.profitFactor)}
+                  negative={Number(stats.profitFactor) < 1}
+                />
+                <Metric
+                  label="총 거래 횟수"
+                  value={formatNumber(stats.totalTrades, 0)}
+                />
+                <Metric
+                  label="최종 자산"
+                  value={formatNumber(stats.finalCapital)}
+                  suffix=" USDT"
+                />
+              </div>
+
+              <div style={{
+                background: '#1e293b',
+                borderRadius: 12,
+                padding: 20,
+                marginTop: 20
+              }}>
+                <h3>거래 및 비용 정보</h3>
+                <p>수익 거래: {formatNumber(stats.winningTrades, 0)}회</p>
+                <p>손실 거래: {formatNumber(stats.losingTrades, 0)}회</p>
+                <p>총 수수료: {formatNumber(stats.totalFees)} USDT</p>
+                <p>총 슬리피지 비용: {formatNumber(stats.totalSlippageCost)} USDT</p>
+                <p>초기 자산: {formatNumber(stats.initialCapital)} USDT</p>
+              </div>
+            </>
+          ) : (
+            <p style={{ color: '#f87171' }}>
+              백테스트 결과를 정상적으로 확인하지 못했습니다.
+            </p>
+          )}
+
+          <details style={{
+            marginTop: 24,
+            background: '#1e293b',
             borderRadius: 10,
-            overflowX: 'auto',
-            whiteSpace: 'pre-wrap',
-            overflowWrap: 'anywhere',
-            fontSize: 13
+            padding: 18
           }}>
-            {JSON.stringify(result, null, 2)}
-          </pre>
+            <summary style={{ cursor: 'pointer', fontWeight: 700 }}>
+              상세 원본 데이터 보기
+            </summary>
+            <pre style={{
+              marginTop: 16,
+              overflowX: 'auto',
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
+              fontSize: 12,
+              color: '#a7f3d0'
+            }}>
+              {JSON.stringify(result, null, 2)}
+            </pre>
+          </details>
         </section>
       )}
     </main>
