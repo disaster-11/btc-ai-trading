@@ -1,15 +1,15 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
+import { validateStrategySpec } from '../../../../lib/strategy-spec';
 import {
-  validateStrategySpec,
+  runStrategyBacktest,
   type StrategyBacktestConfig,
-} from '../../../../lib/strategy-spec';
+} from '../../../../lib/strategy-backtest-engine';
 import {
   parseStrategyCandleRow,
   type StrategyCandleSnapshot,
 } from '../../../../lib/strategy-market-data';
-import { runStrategyBacktest } from '../../../../lib/strategy-backtest-engine';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,11 +17,6 @@ export const maxDuration = 60;
 
 const BATCH_SIZE = 5000;
 const MAX_CANDLES = 100000;
-
-interface BacktestRequest {
-  strategy: unknown;
-  config?: Partial<StrategyBacktestConfig>;
-}
 
 function isRecord(
   value: unknown,
@@ -44,7 +39,6 @@ function isAllowedKeys(
 
 export async function POST(request: NextRequest) {
   try {
-    // 1. 요청 JSON 검증
     let body: unknown;
 
     try {
@@ -59,31 +53,26 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!isRecord(body)) {
+    if (
+      !isRecord(body) ||
+      !isAllowedKeys(body, ['strategy', 'config'])
+    ) {
       return NextResponse.json(
         {
           success: false,
-          message: '요청 데이터는 JSON 객체여야 합니다.',
+          message: '요청 데이터 구조가 올바르지 않습니다.',
         },
         { status: 400 },
       );
     }
 
-    if (!isAllowedKeys(body, ['strategy', 'config'])) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: '허용되지 않은 요청 속성이 있습니다.',
-        },
-        { status: 400 },
-      );
-    }
-
-    // 2. 전략 DSL 검증
     const strategyValidation =
       validateStrategySpec(body.strategy);
 
-    if (!strategyValidation.valid || !strategyValidation.strategy) {
+    if (
+      !strategyValidation.valid ||
+      !strategyValidation.strategy
+    ) {
       return NextResponse.json(
         {
           success: false,
@@ -96,7 +85,6 @@ export async function POST(request: NextRequest) {
 
     const strategy = strategyValidation.strategy;
 
-    // 3. 백테스트 설정 검증
     const config: Partial<StrategyBacktestConfig> = {};
 
     if (body.config !== undefined) {
@@ -133,19 +121,21 @@ export async function POST(request: NextRequest) {
       }
 
       if (body.config.initialCapital !== undefined) {
-        config.initialCapital = body.config.initialCapital as number;
+        config.initialCapital =
+          body.config.initialCapital as number;
       }
 
       if (body.config.feeRatePct !== undefined) {
-        config.feeRatePct = body.config.feeRatePct as number;
+        config.feeRatePct =
+          body.config.feeRatePct as number;
       }
 
       if (body.config.slippagePct !== undefined) {
-        config.slippagePct = body.config.slippagePct as number;
+        config.slippagePct =
+          body.config.slippagePct as number;
       }
     }
 
-    // 4. 실제 DB 데이터 개수 확인
     const sql = getDatabase();
 
     const countResult = await sql`
@@ -188,7 +178,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 5. DB에서 실제 캔들 및 기술지표를 페이지 단위로 조회
     const candles: StrategyCandleSnapshot[] = [];
 
     let offset = 0;
@@ -262,7 +251,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 6. 실제 데이터 개수 및 무결성 확인
     if (candles.length !== totalRecords) {
       return NextResponse.json(
         {
@@ -275,7 +263,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 7. 실제 백테스트 실행
     const result = runStrategyBacktest(
       strategy,
       candles,
@@ -298,7 +285,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 8. 결과 반환
     return NextResponse.json({
       success: true,
 
