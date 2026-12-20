@@ -1,0 +1,129 @@
+
+import { NextRequest, NextResponse } from 'next/server';
+import { getDatabase } from '../../../../lib/db';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const ALLOWED_TIMEFRAMES = ['1H', '4H', '1D'];
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+
+    const cycleName =
+      typeof body.cycleName === 'string'
+        ? body.cycleName.trim()
+        : '';
+
+    const instrument =
+      typeof body.instrument === 'string'
+        ? body.instrument.trim().toUpperCase()
+        : 'BTC-USDT';
+
+    const timeframe =
+      typeof body.timeframe === 'string'
+        ? body.timeframe.trim().toUpperCase()
+        : '1H';
+
+    const researchConfig =
+      body.researchConfig &&
+      typeof body.researchConfig === 'object' &&
+      !Array.isArray(body.researchConfig)
+        ? body.researchConfig
+        : {};
+
+    if (!cycleName || cycleName.length > 100) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: '연구 이름은 1~100자로 입력해야 합니다.',
+        },
+        { status: 400 }
+      );
+    }
+
+    if (instrument !== 'BTC-USDT') {
+      return NextResponse.json(
+        {
+          success: false,
+          message: '현재는 BTC-USDT만 지원합니다.',
+        },
+        { status: 400 }
+      );
+    }
+
+    if (!ALLOWED_TIMEFRAMES.includes(timeframe)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: '지원하지 않는 시간봉입니다. 1H, 4H, 1D 중 선택하세요.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const sql = getDatabase();
+
+    const rows = await sql`
+      INSERT INTO ai_research_cycles (
+        cycle_name,
+        instrument,
+        timeframe,
+        status,
+        research_config,
+        total_candidates,
+        completed_candidates,
+        started_at,
+        completed_at,
+        created_at
+      )
+      VALUES (
+        ${cycleName},
+        ${instrument},
+        ${timeframe},
+        'CREATED',
+        ${JSON.stringify(researchConfig)}::jsonb,
+        0,
+        0,
+        NULL,
+        NULL,
+        NOW()
+      )
+      RETURNING
+        id,
+        cycle_name,
+        instrument,
+        timeframe,
+        status,
+        research_config,
+        total_candidates,
+        completed_candidates,
+        created_at
+    `;
+
+    if (!rows || rows.length === 0) {
+      throw new Error('연구 사이클 생성 결과가 반환되지 않았습니다.');
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: 'AI 연구 사이클이 생성되었습니다.',
+      cycle: rows[0],
+    });
+  } catch (error) {
+    console.error('AI research cycle creation failed:', error);
+
+    return NextResponse.json(
+      {
+        success: false,
+        message: 'AI 연구 사이클 생성에 실패했습니다.',
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Unknown error',
+      },
+      { status: 500 }
+    );
+  }
+}
