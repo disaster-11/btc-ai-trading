@@ -52,6 +52,8 @@ type ApiResponse = {
     passed: number;
     rejected: number;
     pending: number;
+    testEvaluated?: number;
+    testPassed?: number;
   };
   candidates?: Candidate[];
   warnings?: string[];
@@ -64,6 +66,8 @@ type SortKey =
   | 'winRate'
   | 'trades';
 
+type DatasetRole = 'TRAIN' | 'VALIDATION' | 'TEST';
+
 function formatNumber(value: number | null, digits = 2) {
   if (value === null || !Number.isFinite(value)) {
     return '-';
@@ -74,7 +78,7 @@ function formatNumber(value: number | null, digits = 2) {
 
 function getEvaluation(
   candidate: Candidate,
-  role: 'TRAIN' | 'VALIDATION',
+  role: DatasetRole,
 ) {
   return candidate.evaluations.find(
     (evaluation) => evaluation.datasetRole === role,
@@ -138,6 +142,26 @@ function StatusBadge({ status }: { status: string }) {
       }`}
     >
       {labels[status] ?? status}
+    </span>
+  );
+}
+
+function EvaluationBadge({
+  passed,
+}: {
+  passed: boolean | null;
+}) {
+  if (passed === true) {
+    return <StatusBadge status="PASSED" />;
+  }
+
+  if (passed === false) {
+    return <StatusBadge status="REJECTED" />;
+  }
+
+  return (
+    <span className="inline-flex rounded-full bg-gray-100 px-3 py-1 text-xs font-bold text-gray-600">
+      미평가
     </span>
   );
 }
@@ -240,6 +264,29 @@ export default function StrategyComparisonPage() {
     return passed[0] ?? null;
   }, [sortedCandidates]);
 
+  const testStats = useMemo(() => {
+    const candidates = data?.candidates ?? [];
+
+    const evaluated = candidates.filter(
+      (candidate) => getEvaluation(candidate, 'TEST') !== undefined,
+    );
+
+    const passed = evaluated.filter(
+      (candidate) => getEvaluation(candidate, 'TEST')?.passed === true,
+    );
+
+    const rejected = evaluated.filter(
+      (candidate) => getEvaluation(candidate, 'TEST')?.passed === false,
+    );
+
+    return {
+      evaluated: evaluated.length,
+      passed: passed.length,
+      rejected: rejected.length,
+      pending: candidates.length - evaluated.length,
+    };
+  }, [data]);
+
   return (
     <main className="mx-auto max-w-7xl space-y-6 p-4 md:p-8">
       <header>
@@ -252,7 +299,7 @@ export default function StrategyComparisonPage() {
         </h1>
 
         <p className="mt-2 text-sm text-gray-500">
-          저장된 백테스트 평가 결과를 비교하고 우수 전략을 확인합니다.
+          TRAIN, VALIDATION, FINAL TEST의 독립적인 평가 결과를 비교합니다.
         </p>
       </header>
 
@@ -328,28 +375,77 @@ export default function StrategyComparisonPage() {
             />
 
             <SummaryCard
-              title="통과"
+              title="검증 통과"
               value={data.summary.passed}
               description="TRAIN + VALIDATION 통과"
             />
 
             <SummaryCard
-              title="탈락"
+              title="검증 탈락"
               value={data.summary.rejected}
               description="평가 기준 미달"
             />
 
             <SummaryCard
-              title="대기"
+              title="검증 대기"
               value={data.summary.pending}
               description="평가 미완료"
             />
           </section>
 
+          <section className="rounded-xl border bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-bold">
+                  최종 TEST 평가 현황
+                </h2>
+
+                <p className="mt-1 text-sm text-gray-500">
+                  TRAIN과 VALIDATION을 통과한 전략의 미사용 데이터 평가입니다.
+                </p>
+              </div>
+
+              <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold text-blue-700">
+                독립 평가 구간
+              </span>
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4">
+              <SummaryCard
+                title="TEST 평가 완료"
+                value={testStats.evaluated}
+                description="최종 평가를 실행한 전략"
+              />
+
+              <SummaryCard
+                title="TEST 통과"
+                value={testStats.passed}
+                description="최종 평가 기준 통과"
+              />
+
+              <SummaryCard
+                title="TEST 탈락"
+                value={testStats.rejected}
+                description="최종 평가 기준 미달"
+              />
+
+              <SummaryCard
+                title="TEST 미평가"
+                value={testStats.pending}
+                description="아직 최종 평가하지 않음"
+              />
+            </div>
+
+            <p className="mt-4 text-xs leading-5 text-gray-500">
+              TEST 통과 여부는 최종 평가 결과이며, 기존 후보의 TRAIN 및 VALIDATION 통과 상태를 변경하지 않습니다.
+              TEST 결과를 확인한 뒤 해당 데이터에 맞춰 전략을 수정하면 독립 평가의 의미가 사라집니다.
+            </p>
+          </section>
+
           {bestCandidate && (
             <section className="rounded-xl border border-green-300 bg-green-50 p-5">
               <p className="text-sm font-semibold text-green-700">
-                현재 통과 전략 중 비교 우선순위 1위
+                TRAIN + VALIDATION 통과 전략 중 비교 우선순위 1위
               </p>
 
               <h2 className="mt-2 text-xl font-bold text-green-900">
@@ -396,6 +492,39 @@ export default function StrategyComparisonPage() {
                   </div>
                 );
               })()}
+
+              <div className="mt-4 border-t border-green-200 pt-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-sm font-semibold text-green-900">
+                    최종 TEST 결과
+                  </span>
+
+                  <EvaluationBadge
+                    passed={
+                      getEvaluation(bestCandidate, 'TEST')?.passed ?? null
+                    }
+                  />
+                </div>
+
+                {getEvaluation(bestCandidate, 'TEST') && (
+                  <p className="mt-2 text-sm text-green-900">
+                    TEST 수익률:{' '}
+                    {formatNumber(
+                      getEvaluation(bestCandidate, 'TEST')?.metrics.totalReturnPct ?? null,
+                    )}%
+                    {' · '}
+                    PF:{' '}
+                    {formatNumber(
+                      getEvaluation(bestCandidate, 'TEST')?.metrics.profitFactor ?? null,
+                    )}
+                    {' · '}
+                    MDD:{' '}
+                    {formatNumber(
+                      getEvaluation(bestCandidate, 'TEST')?.metrics.maxDrawdownPct ?? null,
+                    )}%
+                  </p>
+                )}
+              </div>
             </section>
           )}
 
@@ -407,7 +536,8 @@ export default function StrategyComparisonPage() {
                 </h2>
 
                 <p className="mt-1 text-sm text-gray-500">
-                  정렬 기준에 따라 전략 목록을 비교합니다.
+                  각 전략의 TRAIN, VALIDATION, TEST 성과를 나란히 확인합니다.
+                  정렬은 VALIDATION 성과를 기준으로 합니다.
                 </p>
               </div>
 
@@ -419,21 +549,22 @@ export default function StrategyComparisonPage() {
                 className="rounded-lg border px-3 py-2 text-sm"
                 aria-label="정렬 기준"
               >
-                <option value="return">수익률 높은 순</option>
-                <option value="profitFactor">Profit Factor 높은 순</option>
-                <option value="drawdown">낙폭이 낮은 순</option>
-                <option value="winRate">승률 높은 순</option>
-                <option value="trades">거래 횟수 많은 순</option>
+                <option value="return">검증 수익률 높은 순</option>
+                <option value="profitFactor">검증 Profit Factor 높은 순</option>
+                <option value="drawdown">검증 낙폭이 낮은 순</option>
+                <option value="winRate">검증 승률 높은 순</option>
+                <option value="trades">검증 거래 횟수 많은 순</option>
               </select>
             </div>
 
             <div className="mt-5 overflow-x-auto">
-              <table className="w-full min-w-[1100px] border-collapse text-left text-sm">
+              <table className="w-full min-w-[1250px] border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b bg-gray-50 text-xs text-gray-500">
                     <th className="p-3">전략</th>
-                    <th className="p-3">상태</th>
-                    <th className="p-3">구간</th>
+                    <th className="p-3">후보 상태</th>
+                    <th className="p-3">평가 구간</th>
+                    <th className="p-3">평가 결과</th>
                     <th className="p-3">수익률</th>
                     <th className="p-3">승률</th>
                     <th className="p-3">PF</th>
@@ -445,24 +576,22 @@ export default function StrategyComparisonPage() {
 
                 <tbody>
                   {sortedCandidates.map((candidate) => {
-                    const train = getEvaluation(candidate, 'TRAIN');
-                    const validation = getEvaluation(
-                      candidate,
+                    const evaluations: DatasetRole[] = [
+                      'TRAIN',
                       'VALIDATION',
-                    );
-
-                    const evaluations = [
-                      { role: 'TRAIN', evaluation: train },
-                      { role: 'VALIDATION', evaluation: validation },
+                      'TEST',
                     ];
 
-                    return evaluations.map(({ role, evaluation }) => {
+                    return evaluations.map((role) => {
+                      const evaluation = getEvaluation(candidate, role);
                       const metrics = evaluation?.metrics;
 
                       return (
                         <tr
                           key={`${candidate.candidateId}-${role}`}
-                          className="border-b last:border-0 hover:bg-gray-50"
+                          className={`border-b last:border-0 hover:bg-gray-50 ${
+                            role === 'TEST' ? 'bg-blue-50/40' : ''
+                          }`}
                         >
                           <td className="p-3">
                             <p className="font-semibold">
@@ -477,8 +606,14 @@ export default function StrategyComparisonPage() {
                             <StatusBadge status={candidate.status} />
                           </td>
 
-                          <td className="p-3 font-medium">
+                          <td className="p-3 font-semibold">
                             {role}
+                          </td>
+
+                          <td className="p-3">
+                            <EvaluationBadge
+                              passed={evaluation?.passed ?? null}
+                            />
                           </td>
 
                           <td className="p-3">
@@ -579,71 +714,100 @@ export default function StrategyComparisonPage() {
                     </p>
                   )}
 
-                  {candidate.evaluations.map((evaluation, index) => (
-                    <div
-                      key={`${evaluation.datasetRole}-${index}`}
-                      className="mb-3 rounded-lg border p-4 last:mb-0"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="font-semibold">
-                          {evaluation.datasetRole} 평가
-                        </p>
+                  {(['TRAIN', 'VALIDATION', 'TEST'] as DatasetRole[]).map(
+                    (role) => {
+                      const evaluation = getEvaluation(candidate, role);
 
-                        <StatusBadge
-                          status={
-                            evaluation.passed === true
-                              ? 'PASSED'
-                              : evaluation.passed === false
-                                ? 'REJECTED'
-                                : 'GENERATED'
-                          }
-                        />
-                      </div>
+                      if (!evaluation) {
+                        return (
+                          <div
+                            key={role}
+                            className="mb-3 rounded-lg border border-dashed p-4"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="font-semibold">
+                                {role} 평가
+                              </p>
+                              <EvaluationBadge passed={null} />
+                            </div>
+                            <p className="mt-2 text-sm text-gray-500">
+                              아직 이 구간의 평가 결과가 없습니다.
+                            </p>
+                          </div>
+                        );
+                      }
 
-                      <div className="mt-3 grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
-                        <DetailMetric
-                          label="수익률"
-                          value={`${formatNumber(evaluation.metrics.totalReturnPct)}%`}
-                        />
+                      return (
+                        <div
+                          key={role}
+                          className={`mb-3 rounded-lg border p-4 last:mb-0 ${
+                            role === 'TEST' ? 'border-blue-200 bg-blue-50/30' : ''
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold">
+                              {role} 평가
+                            </p>
 
-                        <DetailMetric
-                          label="승률"
-                          value={`${formatNumber(evaluation.metrics.winRate)}%`}
-                        />
+                            <EvaluationBadge passed={evaluation.passed} />
+                          </div>
 
-                        <DetailMetric
-                          label="Profit Factor"
-                          value={formatNumber(evaluation.metrics.profitFactor)}
-                        />
+                          <div className="mt-3 grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
+                            <DetailMetric
+                              label="수익률"
+                              value={`${formatNumber(evaluation.metrics.totalReturnPct)}%`}
+                            />
 
-                        <DetailMetric
-                          label="MDD"
-                          value={`${formatNumber(evaluation.metrics.maxDrawdownPct)}%`}
-                        />
+                            <DetailMetric
+                              label="승률"
+                              value={`${formatNumber(evaluation.metrics.winRate)}%`}
+                            />
 
-                        <DetailMetric
-                          label="거래 횟수"
-                          value={formatNumber(evaluation.metrics.totalTrades, 0)}
-                        />
+                            <DetailMetric
+                              label="Profit Factor"
+                              value={formatNumber(evaluation.metrics.profitFactor)}
+                            />
 
-                        <DetailMetric
-                          label="수수료"
-                          value={formatNumber(evaluation.metrics.totalFees)}
-                        />
+                            <DetailMetric
+                              label="MDD"
+                              value={`${formatNumber(evaluation.metrics.maxDrawdownPct)}%`}
+                            />
 
-                        <DetailMetric
-                          label="슬리피지 비용"
-                          value={formatNumber(evaluation.metrics.slippageCost)}
-                        />
-                      </div>
+                            <DetailMetric
+                              label="거래 횟수"
+                              value={formatNumber(evaluation.metrics.totalTrades, 0)}
+                            />
 
-                      {evaluation.rejectionReason && (
-                        <p className="mt-3 text-sm text-red-600">
-                          {evaluation.rejectionReason}
-                        </p>
-                      )}
-                    </div>
-                  ))}
+                            <DetailMetric
+                              label="수수료"
+                              value={formatNumber(evaluation.metrics.totalFees)}
+                            />
+
+                            <DetailMetric
+                              label="슬리피지 비용"
+                              value={formatNumber(evaluation.metrics.slippageCost)}
+                            />
+                          </div>
+
+                          <p className="mt-3 text-xs text-gray-500">
+                            평가 기간: {evaluation.startTime
+                              ? new Date(evaluation.startTime).toLocaleDateString()
+                              : '-'}
+                            {' ~ '}
+                            {evaluation.endTime
+                              ? new Date(evaluation.endTime).toLocaleDateString()
+                              : '-'}
+                          </p>
+
+                          {evaluation.rejectionReason && (
+                            <p className="mt-3 text-sm text-red-600">
+                              {evaluation.rejectionReason}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    },
+                  )}
                 </div>
               </details>
             ))}
