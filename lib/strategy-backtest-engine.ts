@@ -14,11 +14,7 @@ import {
 
 export interface StrategyBacktestConfig {
   initialCapital: number;
-
-  // 백분율 단위: 0.05 = 0.05%
   feeRatePct: number;
-
-  // 백분율 단위: 0.02 = 0.02%
   slippagePct: number;
 }
 
@@ -40,7 +36,6 @@ export interface StrategyBacktestTrade {
   slippageCost: number;
 
   pnlPct: number;
-
   holdingBars: number;
 
   exitReason:
@@ -66,7 +61,9 @@ export interface StrategyBacktestResult {
   losingTrades: number;
   winRate: number;
 
-  profitFactor: number;
+  // 손실 거래가 없는 경우 null
+  // 수익 거래만 있다면 PF는 사실상 무한대다.
+  profitFactor: number | null;
 
   totalFees: number;
   totalSlippageCost: number;
@@ -76,14 +73,20 @@ export interface StrategyBacktestResult {
 
 interface OpenPosition {
   side: 'LONG' | 'SHORT';
+
   entryTime: number;
+  rawEntryPrice: number;
   entryPrice: number;
+
   quantity: number;
+
   stopPrice: number;
   targetPrice: number;
+
   holdingBars: number;
-  entrySlippageCost: number;
+
   entryFee: number;
+  entrySlippageCost: number;
 }
 
 const DEFAULT_CONFIG: StrategyBacktestConfig = {
@@ -127,40 +130,34 @@ function calculateFee(
   quantity: number,
   feeRatePct: number,
 ): number {
-  return (
-    price *
-    quantity *
-    (feeRatePct / 100)
-  );
+  return price * quantity * (feeRatePct / 100);
 }
 
-function calculateGrossPnl(
+function calculateRawGrossPnl(
   position: OpenPosition,
-  exitPrice: number,
+  rawExitPrice: number,
 ): number {
   if (position.side === 'LONG') {
     return (
-      (exitPrice - position.entryPrice) *
+      (rawExitPrice - position.rawEntryPrice) *
       position.quantity
     );
   }
 
   return (
-    (position.entryPrice - exitPrice) *
+    (position.rawEntryPrice - rawExitPrice) *
     position.quantity
   );
 }
 
-function getExitPrice(
-  position: OpenPosition,
-  rawPrice: number,
-  slippagePct: number,
+function calculateExitSlippage(
+  rawExitPrice: number,
+  executionExitPrice: number,
+  quantity: number,
 ): number {
-  return getExecutionPrice(
-    rawPrice,
-    position.side,
-    false,
-    slippagePct,
+  return (
+    Math.abs(executionExitPrice - rawExitPrice) *
+    quantity
   );
 }
 
@@ -179,11 +176,60 @@ function createEmptyResult(
     winningTrades: 0,
     losingTrades: 0,
     winRate: 0,
-    profitFactor: 0,
+    profitFactor: null,
     totalFees: 0,
     totalSlippageCost: 0,
     trades: [],
   };
+}
+
+function validateMarketCandles(
+  candles: StrategyCandleSnapshot[],
+): string[] {
+  const errors: string[] = [];
+
+  for (let i = 0; i < candles.length; i++) {
+    const market = candles[i].marketData;
+
+    const open = getNumber(market.open);
+    const high = getNumber(market.high);
+    const low = getNumber(market.low);
+    const close = getNumber(market.close);
+    const volume = getNumber(market.volume);
+
+    if (
+      open === null ||
+      high === null ||
+      low === null ||
+      close === null ||
+      volume === null
+    ) {
+      errors.push(
+        `${i}번째 캔들에 필수 가격 또는 거래량 데이터가 없습니다.`,
+      );
+      break;
+    }
+
+    if (
+      open <= 0 ||
+      high <= 0 ||
+      low <= 0 ||
+      close <= 0 ||
+      volume < 0 ||
+      high < low ||
+      high < open ||
+      high < close ||
+      low > open ||
+      low > close
+    ) {
+      errors.push(
+        `${i}번째 캔들의 OHLCV 데이터가 비정상적입니다.`,
+      );
+      break;
+    }
+  }
+
+  return errors;
 }
 
 export function runStrategyBacktest(
@@ -239,13 +285,22 @@ export function runStrategyBacktest(
     );
   }
 
-  const candleValidation =
+  const sequenceValidation =
     validateStrategyCandleSequence(candles);
 
-  if (!candleValidation.valid) {
+  if (!sequenceValidation.valid) {
     return createEmptyResult(
       initialCapital,
-      candleValidation.errors,
+      sequenceValidation.errors,
+    );
+  }
+
+  const marketErrors = validateMarketCandles(candles);
+
+  if (marketErrors.length > 0) {
+    return createEmptyResult(
+      initialCapital,
+      marketErrors,
     );
   }
 
@@ -256,7 +311,10 @@ export function runStrategyBacktest(
     );
   }
 
+  // 실제 확정 자본
   let equity = initialCapital;
+
+  // 미실현 손익을 포함한 최고 자산
   let peakEquity = initialCapital;
   let maxDrawdownPct = 0;
 
@@ -269,8 +327,70 @@ export function runStrategyBacktest(
   const trades: StrategyBacktestTrade[] = [];
 
   let position: OpenPosition | null = null;
-
   let pendingSignal: StrategySignal = null;
+
+  function updateDrawdown(
+    markedEquity: number,
+  ): void {
+    if (!Number.isFinite(markedEquity)) return;
+
+    peakEquity = Math.max(
+      peakEquity,
+      markedEquity,
+    );
+
+    if (peakEquity <= 0) return;
+
+    const drawdown =
+      ((peakEquity - markedEquity) / peakEquity) * 100;
+
+    maxDrawdownPct = Math.max(
+      maxDrawdownPct,
+      drawdown,
+    );
+  }
+
+  // 현재 종가에 청산한다고 가정한 평가 자산.
+  // 미실현 손익, 진입 수수료, 예상 청산 수수료,
+  // 진입 및 청산 슬리피지를 모두 반영한다.
+  function calculateMarkedEquity(
+    rawClose: number,
+  ): number {
+    if (!position) return equity;
+
+    const estimatedExitPrice = getExecutionPrice(
+      rawClose,
+      position.side,
+      false,
+      settings.slippagePct,
+    );
+
+    const rawGrossPnl = calculateRawGrossPnl(
+      position,
+      rawClose,
+    );
+
+    const estimatedExitFee = calculateFee(
+      estimatedExitPrice,
+      position.quantity,
+      settings.feeRatePct,
+    );
+
+    const estimatedExitSlippage = calculateExitSlippage(
+      rawClose,
+      estimatedExitPrice,
+      position.quantity,
+    );
+
+    return (
+      equity +
+      rawGrossPnl -
+      position.entryFee -
+      estimatedExitFee -
+      position.entrySlippageCost -
+      estimatedExitSlippage
+    );
+  }
 
   function closePosition(
     rawExitPrice: number,
@@ -279,39 +399,49 @@ export function runStrategyBacktest(
   ): void {
     if (!position) return;
 
-    const exitPrice = getExitPrice(
-      position,
+    const currentPosition = position;
+
+    const executionExitPrice = getExecutionPrice(
       rawExitPrice,
+      currentPosition.side,
+      false,
       settings.slippagePct,
     );
 
-    const grossPnl = calculateGrossPnl(
-      position,
-      exitPrice,
+    // 시장 가격 자체의 손익
+    const grossPnl = calculateRawGrossPnl(
+      currentPosition,
+      rawExitPrice,
     );
 
     const exitFee = calculateFee(
-      exitPrice,
-      position.quantity,
+      executionExitPrice,
+      currentPosition.quantity,
       settings.feeRatePct,
     );
 
-    const totalTradeFees =
-      position.entryFee + exitFee;
+    const tradeFees =
+      currentPosition.entryFee + exitFee;
 
-    const exitSlippageCost =
-      Math.abs(exitPrice - rawExitPrice) *
-      position.quantity;
+    const exitSlippageCost = calculateExitSlippage(
+      rawExitPrice,
+      executionExitPrice,
+      currentPosition.quantity,
+    );
 
     const tradeSlippageCost =
-      position.entrySlippageCost +
+      currentPosition.entrySlippageCost +
       exitSlippageCost;
 
+    // 슬리피지와 수수료를 각각 한 번만 차감
     const netPnl =
-      grossPnl - totalTradeFees;
+      grossPnl -
+      tradeFees -
+      tradeSlippageCost;
 
     const entryNotional =
-      position.entryPrice * position.quantity;
+      currentPosition.entryPrice *
+      currentPosition.quantity;
 
     const pnlPct =
       entryNotional > 0
@@ -320,7 +450,7 @@ export function runStrategyBacktest(
 
     equity += netPnl;
 
-    totalFees += totalTradeFees;
+    totalFees += tradeFees;
     totalSlippageCost += tradeSlippageCost;
 
     if (netPnl > 0) {
@@ -331,61 +461,37 @@ export function runStrategyBacktest(
 
     trades.push({
       tradeNumber: trades.length + 1,
-      side: position.side,
-      entryTime: position.entryTime,
+      side: currentPosition.side,
+      entryTime: currentPosition.entryTime,
       exitTime,
-      entryPrice: position.entryPrice,
-      exitPrice,
-      quantity: position.quantity,
+      entryPrice: currentPosition.entryPrice,
+      exitPrice: executionExitPrice,
+      quantity: currentPosition.quantity,
       grossPnl,
       netPnl,
-      fees: totalTradeFees,
+      fees: tradeFees,
       slippageCost: tradeSlippageCost,
       pnlPct,
-      holdingBars: position.holdingBars,
+      holdingBars: currentPosition.holdingBars,
       exitReason,
     });
 
     position = null;
   }
 
-  function updateDrawdown(): void {
-    peakEquity = Math.max(peakEquity, equity);
-
-    if (peakEquity <= 0) return;
-
-    const drawdown =
-      ((peakEquity - equity) / peakEquity) * 100;
-
-    maxDrawdownPct = Math.max(
-      maxDrawdownPct,
-      drawdown,
-    );
-  }
-
   for (let i = 1; i < candles.length; i++) {
     const candle = candles[i];
+    const previousCandle = candles[i - 1];
+
     const market = candle.marketData;
 
-    const open = getNumber(market.open);
-    const high = getNumber(market.high);
-    const low = getNumber(market.low);
-    const close = getNumber(market.close);
+    const open = market.open as number;
+    const high = market.high as number;
+    const low = market.low as number;
+    const close = market.close as number;
 
-    if (
-      open === null ||
-      high === null ||
-      low === null ||
-      close === null
-    ) {
-      return createEmptyResult(
-        initialCapital,
-        [`${i}번째 캔들의 가격 데이터가 유효하지 않습니다.`],
-      );
-    }
-
-    // 1. 이전 봉 종가에서 발생한 신호를
-    // 다음 봉 시가에 진입한다.
+    // 1. 직전 봉에서 확정된 신호를
+    // 현재 봉 시가에 실행한다.
     if (!position && pendingSignal !== null) {
       const side = pendingSignal;
 
@@ -406,9 +512,10 @@ export function runStrategyBacktest(
         positionCapital / entryPrice;
 
       if (
+        equity > 0 &&
         Number.isFinite(quantity) &&
         quantity > 0 &&
-        equity > 0
+        Number.isFinite(entryPrice)
       ) {
         const stopLossPct =
           strategy.exit.stopLossPct;
@@ -439,166 +546,152 @@ export function runStrategyBacktest(
         position = {
           side,
           entryTime: candle.candleTime,
+          rawEntryPrice,
           entryPrice,
           quantity,
           stopPrice,
           targetPrice,
           holdingBars: 0,
-          entrySlippageCost,
           entryFee,
+          entrySlippageCost,
         };
       }
 
       pendingSignal = null;
     }
 
-    // 2. 보유 포지션의 손절·익절 검사
+    // 2. 현재 봉의 고가·저가로 손절과 익절 검사
     if (position) {
       position.holdingBars += 1;
-
-      let exitOccurred = false;
 
       if (position.side === 'LONG') {
         const stopHit = low <= position.stopPrice;
         const targetHit = high >= position.targetPrice;
 
+        // 같은 봉에서 둘 다 터치하면 손절 우선
         if (stopHit) {
-          const rawExit =
+          const rawExitPrice =
             open <= position.stopPrice
               ? open
               : position.stopPrice;
 
           closePosition(
-            rawExit,
+            rawExitPrice,
             candle.candleTime,
             'STOP_LOSS',
           );
-
-          exitOccurred = true;
         } else if (targetHit) {
-          const rawExit =
+          const rawExitPrice =
             open >= position.targetPrice
               ? open
               : position.targetPrice;
 
           closePosition(
-            rawExit,
+            rawExitPrice,
             candle.candleTime,
             'TAKE_PROFIT',
           );
-
-          exitOccurred = true;
         }
       } else {
         const stopHit = high >= position.stopPrice;
         const targetHit = low <= position.targetPrice;
 
         if (stopHit) {
-          const rawExit =
+          const rawExitPrice =
             open >= position.stopPrice
               ? open
               : position.stopPrice;
 
           closePosition(
-            rawExit,
+            rawExitPrice,
             candle.candleTime,
             'STOP_LOSS',
           );
-
-          exitOccurred = true;
         } else if (targetHit) {
-          const rawExit =
+          const rawExitPrice =
             open <= position.targetPrice
               ? open
               : position.targetPrice;
 
           closePosition(
-            rawExit,
+            rawExitPrice,
             candle.candleTime,
             'TAKE_PROFIT',
-          );
-
-          exitOccurred = true;
-        }
-      }
-
-      // 3. 손절·익절이 발생하지 않았다면
-      // 반대 신호와 최대 보유 시간을 검사한다.
-      if (position && !exitOccurred) {
-        const pairIndex = i;
-
-        const previous = candles[pairIndex - 1];
-
-        const signalResult = evaluateStrategySignal(
-          strategy,
-          market,
-          previous.marketData,
-        );
-
-        const oppositeSignal =
-          (position.side === 'LONG' &&
-            signalResult.signal === 'SHORT') ||
-          (position.side === 'SHORT' &&
-            signalResult.signal === 'LONG');
-
-        if (
-          strategy.exit.exitOnOppositeSignal &&
-          oppositeSignal
-        ) {
-          closePosition(
-            close,
-            candle.candleTime,
-            'OPPOSITE_SIGNAL',
-          );
-        } else if (
-          position &&
-          position.holdingBars >=
-            strategy.exit.maxHoldingBars
-        ) {
-          closePosition(
-            close,
-            candle.candleTime,
-            'MAX_HOLDING',
           );
         }
       }
     }
 
-    // 4. 포지션이 없는 상태에서 현재 봉 종가 기준
-    // 다음 봉 진입 신호를 계산한다.
-    if (!position && i < candles.length - 1) {
-      const previous = candles[i - 1];
-
+    // 3. 손절·익절이 없으면 종가 기준 추가 청산 검사
+    if (position) {
       const signalResult = evaluateStrategySignal(
         strategy,
         market,
-        previous.marketData,
+        previousCandle.marketData,
+      );
+
+      const oppositeSignal =
+        (position.side === 'LONG' &&
+          signalResult.signal === 'SHORT') ||
+        (position.side === 'SHORT' &&
+          signalResult.signal === 'LONG');
+
+      if (
+        strategy.exit.exitOnOppositeSignal &&
+        oppositeSignal
+      ) {
+        closePosition(
+          close,
+          candle.candleTime,
+          'OPPOSITE_SIGNAL',
+        );
+      } else if (
+        position &&
+        position.holdingBars >=
+          strategy.exit.maxHoldingBars
+      ) {
+        closePosition(
+          close,
+          candle.candleTime,
+          'MAX_HOLDING',
+        );
+      }
+    }
+
+    // 4. 현재 봉 종가에서 신호를 계산하고
+    // 다음 봉 시가에 진입하도록 예약한다.
+    if (
+      !position &&
+      i < candles.length - 1
+    ) {
+      const signalResult = evaluateStrategySignal(
+        strategy,
+        market,
+        previousCandle.marketData,
       );
 
       pendingSignal = signalResult.signal;
     }
 
-    updateDrawdown();
+    // 5. 미실현 손익까지 반영해 MDD 계산
+    updateDrawdown(
+      calculateMarkedEquity(close),
+    );
   }
 
-  // 5. 마지막 데이터까지 보유한 포지션은
-  // 마지막 종가에 강제 청산한다.
+  // 6. 데이터 마지막 봉에서 남은 포지션 강제 청산
   if (position) {
     const lastCandle = candles[candles.length - 1];
 
-    const lastClose = getNumber(
-      lastCandle.marketData.close,
+    const lastClose = lastCandle.marketData.close as number;
+
+    closePosition(
+      lastClose,
+      lastCandle.candleTime,
+      'END_OF_DATA',
     );
 
-    if (lastClose !== null) {
-      closePosition(
-        lastClose,
-        lastCandle.candleTime,
-        'END_OF_DATA',
-      );
-
-      updateDrawdown();
-    }
+    updateDrawdown(equity);
   }
 
   const totalTrades = trades.length;
@@ -619,9 +712,7 @@ export function runStrategyBacktest(
   const profitFactor =
     grossLoss > 0
       ? grossProfit / grossLoss
-      : grossProfit > 0
-        ? Number.POSITIVE_INFINITY
-        : 0;
+      : null;
 
   const totalReturnPct =
     ((equity - initialCapital) / initialCapital) * 100;
