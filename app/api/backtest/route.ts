@@ -16,66 +16,103 @@ type Candle = {
   ema_50: number | null;
   ema_200: number | null;
   rsi_14: number | null;
-  atr_14: number | null;
 };
 
+type Side = 'LONG' | 'SHORT';
+
 type Position = {
-  side: 'LONG' | 'SHORT';
+  side: Side;
   entryTime: number;
   entryPrice: number;
   quantity: number;
   entryFee: number;
-  entrySlippage: number;
   stopPrice: number;
   targetPrice: number;
   entryReason: string;
 };
 
-function numberValue(value: unknown): number {
+type Trade = {
+  tradeNumber: number;
+  side: Side;
+  entryTime: number;
+  exitTime: number;
+  entryPrice: number;
+  exitPrice: number;
+  quantity: number;
+  grossPnl: number;
+  netPnl: number;
+  pnlPct: number;
+  fees: number;
+  slippage: number;
+  entryReason: string;
+  exitReason: string;
+};
+
+function num(value: unknown): number {
   const result = Number(value);
   return Number.isFinite(result) ? result : 0;
 }
 
-function validCandle(candle: Candle): boolean {
+function validCandle(c: Candle): boolean {
   return (
-    candle.open > 0 &&
-    candle.high >= candle.low &&
-    candle.low <= candle.open &&
-    candle.high >= candle.open &&
-    candle.close >= candle.low &&
-    candle.close <= candle.high
+    c.open > 0 &&
+    c.high > 0 &&
+    c.low > 0 &&
+    c.close > 0 &&
+    c.high >= c.low &&
+    c.high >= c.open &&
+    c.high >= c.close &&
+    c.low <= c.open &&
+    c.low <= c.close
   );
 }
 
+function getSignal(c: Candle): Side | null {
+  if (
+    c.ema_20 === null ||
+    c.ema_50 === null ||
+    c.ema_200 === null ||
+    c.rsi_14 === null
+  ) {
+    return null;
+  }
+
+  if (
+    c.ema_20 > c.ema_50 &&
+    c.ema_50 > c.ema_200 &&
+    c.rsi_14 > 50
+  ) {
+    return 'LONG';
+  }
+
+  if (
+    c.ema_20 < c.ema_50 &&
+    c.ema_50 < c.ema_200 &&
+    c.rsi_14 < 50
+  ) {
+    return 'SHORT';
+  }
+
+  return null;
+}
+
 function calculateMetrics(
-  trades: Array<{ netPnl: number; grossPnl: number }>,
+  trades: Trade[],
   initialCapital: number,
   finalCapital: number,
-  equityCurve: number[],
+  maxDrawdown: number,
 ) {
-  const winners = trades.filter((trade) => trade.netPnl > 0);
-  const losers = trades.filter((trade) => trade.netPnl < 0);
+  const winners = trades.filter((t) => t.netPnl > 0);
+  const losers = trades.filter((t) => t.netPnl < 0);
 
   const grossProfit = winners.reduce(
-    (sum, trade) => sum + trade.netPnl,
+    (sum, t) => sum + t.netPnl,
     0,
   );
 
   const grossLoss = Math.abs(
-    losers.reduce((sum, trade) => sum + trade.netPnl, 0),
+    losers.reduce((sum, t) => sum + t.netPnl, 0),
   );
-
-  let peak = initialCapital;
-  let maxDrawdown = 0;
-
-  for (const equity of equityCurve) {
-    peak = Math.max(peak, equity);
-
-    if (peak > 0) {
-      const drawdown = ((peak - equity) / peak) * 100;
-      maxDrawdown = Math.max(maxDrawdown, drawdown);
-    }
-  }
 
   return {
     totalTrades: trades.length,
@@ -115,99 +152,57 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
 
-    const initialCapital = numberValue(body.initialCapital ?? 10000);
-    const feeRate = numberValue(body.feeRate ?? 0.0005);
-    const slippageRate = numberValue(body.slippageRate ?? 0.0005);
-    const stopLossPct = numberValue(body.stopLossPct ?? 0.02);
-    const takeProfitPct = numberValue(body.takeProfitPct ?? 0.04);
+    const initialCapital = num(body.initialCapital ?? 10000);
+    const feeRate = num(body.feeRate ?? 0.0005);
+    const slippageRate = num(body.slippageRate ?? 0.0005);
+    const stopLossPct = num(body.stopLossPct ?? 0.02);
+    const takeProfitPct = num(body.takeProfitPct ?? 0.04);
+
     const timeframe = body.timeframe ?? '1H';
-    const startTime = body.startTime
-      ? numberValue(body.startTime)
-      : null;
-    const endTime = body.endTime
-      ? numberValue(body.endTime)
-      : null;
+
+    const startTime =
+      body.startTime === undefined ||
+      body.startTime === null ||
+      body.startTime === ''
+        ? null
+        : Number(body.startTime);
+
+    const endTime =
+      body.endTime === undefined ||
+      body.endTime === null ||
+      body.endTime === ''
+        ? null
+        : Number(body.endTime);
 
     if (
       initialCapital <= 0 ||
       feeRate < 0 ||
+      feeRate > 0.05 ||
       slippageRate < 0 ||
+      slippageRate > 0.05 ||
       stopLossPct <= 0 ||
+      stopLossPct > 1 ||
       takeProfitPct <= 0 ||
-      !['1H', '4H', '1D'].includes(timeframe)
+      takeProfitPct > 1 ||
+      !['1H', '4H', '1D'].includes(timeframe) ||
+      (startTime !== null && !Number.isSafeInteger(startTime)) ||
+      (endTime !== null && !Number.isSafeInteger(endTime)) ||
+      (startTime !== null &&
+        endTime !== null &&
+        endTime <= startTime)
     ) {
       return NextResponse.json(
-        { success: false, message: 'Invalid backtest parameters.' },
+        {
+          success: false,
+          message: 'Invalid backtest parameters.',
+        },
         { status: 400 },
       );
     }
 
     const sql = getDatabase();
 
-    const strategyRows = await sql`
-      INSERT INTO trading_strategies (
-        strategy_name,
-        strategy_version,
-        description,
-        strategy_type,
-        parameters,
-        entry_rules,
-        exit_rules
-      )
-      VALUES (
-        'EMA Trend + RSI Baseline',
-        '1.0',
-        'EMA trend alignment with RSI confirmation. Long and short baseline strategy.',
-        'RULE_BASED',
-        ${JSON.stringify({
-          initialCapital,
-          feeRate,
-          slippageRate,
-          stopLossPct,
-          takeProfitPct,
-          timeframe,
-        })}::jsonb,
-        ${JSON.stringify([
-          'EMA20 > EMA50 > EMA200 and RSI > 50: LONG',
-          'EMA20 < EMA50 < EMA200 and RSI < 50: SHORT',
-        ])}::jsonb,
-        ${JSON.stringify([
-          'Stop loss',
-          'Take profit',
-          'Opposite signal',
-        ])}::jsonb
-      )
-      ON CONFLICT (strategy_name, strategy_version)
-      DO UPDATE SET updated_at = NOW()
-      RETURNING id
-    `;
-
-    const strategyId = numberValue(strategyRows[0].id);
-
-    const runRows = await sql`
-      INSERT INTO backtest_runs (
-        strategy_id,
-        instrument,
-        timeframe,
-        start_time,
-        end_time,
-        initial_capital,
-        status
-      )
-      VALUES (
-        ${strategyId},
-        'BTC-USDT',
-        ${timeframe},
-        ${startTime ?? 0},
-        ${endTime ?? 9999999999999},
-        ${initialCapital},
-        'RUNNING'
-      )
-      RETURNING id
-    `;
-
-    runId = numberValue(runRows[0].id);
-
+    // 1. 과거 캔들 및 지표 조회
     const candleRows = await sql`
       SELECT
         c.candle_time,
@@ -218,8 +213,7 @@ export async function POST(request: NextRequest) {
         i.ema_20,
         i.ema_50,
         i.ema_200,
-        i.rsi_14,
-        i.atr_14
+        i.rsi_14
       FROM market_candles c
       INNER JOIN candle_indicators i
         ON i.instrument = c.instrument
@@ -234,47 +228,136 @@ export async function POST(request: NextRequest) {
     `;
 
     const candles: Candle[] = candleRows.map((row) => ({
-      candle_time: numberValue(row.candle_time),
-      open: numberValue(row.open),
-      high: numberValue(row.high),
-      low: numberValue(row.low),
-      close: numberValue(row.close),
-      ema_20: row.ema_20 === null ? null : numberValue(row.ema_20),
-      ema_50: row.ema_50 === null ? null : numberValue(row.ema_50),
-      ema_200: row.ema_200 === null ? null : numberValue(row.ema_200),
-      rsi_14: row.rsi_14 === null ? null : numberValue(row.rsi_14),
-      atr_14: row.atr_14 === null ? null : numberValue(row.atr_14),
+      candle_time: num(row.candle_time),
+      open: num(row.open),
+      high: num(row.high),
+      low: num(row.low),
+      close: num(row.close),
+      ema_20:
+        row.ema_20 === null ? null : num(row.ema_20),
+      ema_50:
+        row.ema_50 === null ? null : num(row.ema_50),
+      ema_200:
+        row.ema_200 === null ? null : num(row.ema_200),
+      rsi_14:
+        row.rsi_14 === null ? null : num(row.rsi_14),
     }));
 
     if (candles.length < 250) {
-      throw new Error(
-        `Not enough candles for backtesting. Found ${candles.length}.`,
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Not enough candles. Found ${candles.length}.`,
+        },
+        { status: 400 },
       );
     }
 
+    if (!candles.every(validCandle)) {
+      throw new Error('Invalid OHLC candle data detected.');
+    }
+
+    for (let i = 1; i < candles.length; i++) {
+      if (
+        candles[i].candle_time <= candles[i - 1].candle_time
+      ) {
+        throw new Error('Candle timestamps are not strictly increasing.');
+      }
+    }
+
+    const actualStartTime = candles[0].candle_time;
+    const actualEndTime = candles[candles.length - 1].candle_time;
+
+    // 2. 전략 등록
+    const strategyRows = await sql`
+      INSERT INTO trading_strategies (
+        strategy_name,
+        strategy_version,
+        description,
+        strategy_type,
+        parameters,
+        entry_rules,
+        exit_rules
+      )
+      VALUES (
+        'EMA Trend + RSI Baseline',
+        '1.0',
+        'EMA alignment and RSI confirmation baseline strategy.',
+        'RULE_BASED',
+        ${JSON.stringify({
+          initialCapital,
+          feeRate,
+          slippageRate,
+          stopLossPct,
+          takeProfitPct,
+          timeframe,
+          positionSizing: '100_PERCENT_EQUITY',
+          execution: 'NEXT_CANDLE_OPEN',
+        })}::jsonb,
+        ${JSON.stringify([
+          'EMA20 > EMA50 > EMA200 and RSI > 50: LONG',
+          'EMA20 < EMA50 < EMA200 and RSI < 50: SHORT',
+        ])}::jsonb,
+        ${JSON.stringify([
+          'Stop loss',
+          'Take profit',
+          'Opposite signal at next candle open',
+        ])}::jsonb
+      )
+      ON CONFLICT (strategy_name, strategy_version)
+      DO UPDATE SET updated_at = NOW()
+      RETURNING id
+    `;
+
+    const strategyId = num(strategyRows[0].id);
+
+    // 3. 백테스트 실행 기록 생성
+    const runRows = await sql`
+      INSERT INTO backtest_runs (
+        strategy_id,
+        instrument,
+        timeframe,
+        start_time,
+        end_time,
+        initial_capital,
+        status
+      )
+      VALUES (
+        ${strategyId},
+        'BTC-USDT',
+        ${timeframe},
+        ${actualStartTime},
+        ${actualEndTime},
+        ${initialCapital},
+        'RUNNING'
+      )
+      RETURNING id
+    `;
+
+    runId = num(runRows[0].id);
+
+    // 4. 백테스트 실행
     let capital = initialCapital;
     let position: Position | null = null;
+
     let totalFees = 0;
     let totalSlippage = 0;
 
-    const trades: Array<{
-      tradeNumber: number;
-      side: 'LONG' | 'SHORT';
-      entryTime: number;
-      exitTime: number;
-      entryPrice: number;
-      exitPrice: number;
-      quantity: number;
-      grossPnl: number;
-      netPnl: number;
-      pnlPct: number;
-      fees: number;
-      slippage: number;
-      entryReason: string;
-      exitReason: string;
-    }> = [];
+    const trades: Trade[] = [];
 
-    const equityCurve: number[] = [initialCapital];
+    let equityPeak = initialCapital;
+    let maxDrawdown = 0;
+
+    function updateDrawdown(equity: number) {
+      equityPeak = Math.max(equityPeak, equity);
+
+      if (equityPeak > 0) {
+        const drawdown =
+          ((equityPeak - equity) / equityPeak) * 100;
+
+        maxDrawdown = Math.max(maxDrawdown, drawdown);
+      }
+    }
 
     function closePosition(
       candle: Candle,
@@ -298,11 +381,24 @@ export async function POST(request: NextRequest) {
           ? (exitPrice - current.entryPrice) * current.quantity
           : (current.entryPrice - exitPrice) * current.quantity;
 
-      const exitFee = exitPrice * current.quantity * feeRate;
-      const totalTradeFees = current.entryFee + exitFee;
+      const exitFee =
+        exitPrice * current.quantity * feeRate;
 
-      const netPnl = grossPnl - totalTradeFees;
-      const tradeSlippage = current.entrySlippage + exitSlippage;
+      const tradeFees = current.entryFee + exitFee;
+
+      const netPnl = grossPnl - tradeFees;
+
+      const tradeSlippage =
+        current.entryPrice > 0
+          ? current.quantity *
+            Math.abs(
+              current.entryPrice -
+                current.entryPrice /
+                  (current.side === 'LONG'
+                    ? 1 + slippageRate
+                    : 1 - slippageRate),
+            ) + exitSlippage
+          : exitSlippage;
 
       capital += netPnl;
 
@@ -320,7 +416,7 @@ export async function POST(request: NextRequest) {
         grossPnl,
         netPnl,
         pnlPct: (netPnl / initialCapital) * 100,
-        fees: totalTradeFees,
+        fees: tradeFees,
         slippage: tradeSlippage,
         entryReason: current.entryReason,
         exitReason: reason,
@@ -329,68 +425,109 @@ export async function POST(request: NextRequest) {
       position = null;
     }
 
-    for (let index = 1; index < candles.length; index++) {
-      const candle = candles[index];
-      const previous = candles[index - 1];
+    function enterPosition(
+      candle: Candle,
+      side: Side,
+    ) {
+      const rawEntryPrice = candle.open;
 
-      if (!validCandle(candle)) continue;
+      const entryPrice =
+        side === 'LONG'
+          ? rawEntryPrice * (1 + slippageRate)
+          : rawEntryPrice * (1 - slippageRate);
+
+      const quantity = capital / entryPrice;
+
+      const entryFee = entryPrice * quantity * feeRate;
 
       if (
-        candle.ema_20 === null ||
-        candle.ema_50 === null ||
-        candle.ema_200 === null ||
-        candle.rsi_14 === null
+        !Number.isFinite(quantity) ||
+        quantity <= 0 ||
+        entryFee >= capital
       ) {
-        continue;
+        return;
       }
 
-      const longSignal =
-        candle.ema_20 > candle.ema_50 &&
-        candle.ema_50 > candle.ema_200 &&
-        candle.rsi_14 > 50;
+      const entrySlippage =
+        Math.abs(entryPrice - rawEntryPrice) * quantity;
 
-      const shortSignal =
-        candle.ema_20 < candle.ema_50 &&
-        candle.ema_50 < candle.ema_200 &&
-        candle.rsi_14 < 50;
+      position = {
+        side,
+        entryTime: candle.candle_time,
+        entryPrice,
+        quantity,
+        entryFee,
+        stopPrice:
+          side === 'LONG'
+            ? entryPrice * (1 - stopLossPct)
+            : entryPrice * (1 + stopLossPct),
+        targetPrice:
+          side === 'LONG'
+            ? entryPrice * (1 + takeProfitPct)
+            : entryPrice * (1 - takeProfitPct),
+        entryReason:
+          side === 'LONG'
+            ? 'EMA_BULLISH_RSI'
+            : 'EMA_BEARISH_RSI',
+      };
 
+      totalFees += entryFee;
+      totalSlippage += entrySlippage;
+    }
+
+    for (let i = 1; i < candles.length; i++) {
+      const candle = candles[i];
+      const previous = candles[i - 1];
+
+      // 현재 봉이 시작되기 전에 확정된 이전 봉의 신호만 사용
+      const signal = getSignal(previous);
+
+      const hadPosition = position !== null;
+      let closedByOppositeSignal = false;
+      let enteredThisBar = false;
+
+      // 5. 기존 포지션 관리
       if (position) {
+        const current = position;
+
         let exitPrice: number | null = null;
         let exitReason = '';
 
-        if (position.side === 'LONG') {
-          if (candle.open <= position.stopPrice) {
+        if (current.side === 'LONG') {
+          if (candle.open <= current.stopPrice) {
             exitPrice = candle.open;
             exitReason = 'STOP_LOSS_GAP';
-          } else if (candle.open >= position.targetPrice) {
+          } else if (candle.open >= current.targetPrice) {
             exitPrice = candle.open;
             exitReason = 'TAKE_PROFIT_GAP';
-          } else if (candle.low <= position.stopPrice) {
-            exitPrice = position.stopPrice;
-            exitReason = 'STOP_LOSS';
-          } else if (candle.high >= position.targetPrice) {
-            exitPrice = position.targetPrice;
-            exitReason = 'TAKE_PROFIT';
-          } else if (shortSignal) {
-            exitPrice = candle.close;
+          } else if (signal === 'SHORT') {
+            exitPrice = candle.open;
             exitReason = 'OPPOSITE_SIGNAL';
+            closedByOppositeSignal = true;
+          } else if (candle.low <= current.stopPrice) {
+            exitPrice = current.stopPrice;
+            exitReason = 'STOP_LOSS';
+          } else if (candle.high >= current.targetPrice) {
+            exitPrice = current.targetPrice;
+            exitReason = 'TAKE_PROFIT';
           }
         } else {
-          if (candle.open >= position.stopPrice) {
+          if (candle.open >= current.stopPrice) {
             exitPrice = candle.open;
             exitReason = 'STOP_LOSS_GAP';
-          } else if (candle.open <= position.targetPrice) {
+          } else if (candle.open <= current.targetPrice) {
             exitPrice = candle.open;
             exitReason = 'TAKE_PROFIT_GAP';
-          } else if (candle.high >= position.stopPrice) {
-            exitPrice = position.stopPrice;
-            exitReason = 'STOP_LOSS';
-          } else if (candle.low <= position.targetPrice) {
-            exitPrice = position.targetPrice;
-            exitReason = 'TAKE_PROFIT';
-          } else if (longSignal) {
-            exitPrice = candle.close;
+          } else if (signal === 'LONG') {
+            exitPrice = candle.open;
             exitReason = 'OPPOSITE_SIGNAL';
+            closedByOppositeSignal = true;
+          } else if (candle.high >= current.stopPrice) {
+            exitPrice = current.stopPrice;
+            exitReason = 'STOP_LOSS';
+          } else if (candle.low <= current.targetPrice) {
+            exitPrice = current.targetPrice;
+            exitReason = 'TAKE_PROFIT';
           }
         }
 
@@ -399,61 +536,117 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      if (!position && capital > 0) {
-        const side = longSignal
-          ? 'LONG'
-          : shortSignal
-            ? 'SHORT'
-            : null;
+      // 6. 신규 진입
+      // 기존 포지션이 반대 신호로 청산된 경우에만 같은 시가에 반전 가능
+      if (
+        position === null &&
+        signal !== null &&
+        (!hadPosition || closedByOppositeSignal) &&
+        capital > 0
+      ) {
+        enterPosition(candle, signal);
+        enteredThisBar = position !== null;
+      }
 
-        if (side) {
-          const rawEntryPrice = candle.close;
+      // 7. 이번 봉에서 새로 진입한 포지션도 봉의 고가/저가 검사
+      if (enteredThisBar && position) {
+        const current = position;
 
-          const entryPrice =
-            side === 'LONG'
-              ? rawEntryPrice * (1 + slippageRate)
-              : rawEntryPrice * (1 - slippageRate);
+        let exitPrice: number | null = null;
+        let exitReason = '';
 
-          const riskCapital = capital;
-          const quantity = riskCapital / entryPrice;
-
-          const entryFee = entryPrice * quantity * feeRate;
-          const entrySlippage =
-            Math.abs(entryPrice - rawEntryPrice) * quantity;
-
-          if (entryFee < capital) {
-            position = {
-              side,
-              entryTime: candle.candle_time,
-              entryPrice,
-              quantity,
-              entryFee,
-              entrySlippage,
-              stopPrice:
-                side === 'LONG'
-                  ? entryPrice * (1 - stopLossPct)
-                  : entryPrice * (1 + stopLossPct),
-              targetPrice:
-                side === 'LONG'
-                  ? entryPrice * (1 + takeProfitPct)
-                  : entryPrice * (1 - takeProfitPct),
-              entryReason: side === 'LONG'
-                ? 'EMA_BULLISH_RSI'
-                : 'EMA_BEARISH_RSI',
-            };
-
-            totalFees += entryFee;
-            totalSlippage += entrySlippage;
+        if (current.side === 'LONG') {
+          if (candle.low <= current.stopPrice) {
+            exitPrice = current.stopPrice;
+            exitReason = 'STOP_LOSS';
+          } else if (candle.high >= current.targetPrice) {
+            exitPrice = current.targetPrice;
+            exitReason = 'TAKE_PROFIT';
           }
+        } else {
+          if (candle.high >= current.stopPrice) {
+            exitPrice = current.stopPrice;
+            exitReason = 'STOP_LOSS';
+          } else if (candle.low <= current.targetPrice) {
+            exitPrice = current.targetPrice;
+            exitReason = 'TAKE_PROFIT';
+          }
+        }
+
+        if (exitPrice !== null) {
+          closePosition(candle, exitPrice, exitReason);
         }
       }
 
-      equityCurve.push(capital);
+      // 8. 미실현 손익을 포함한 보수적인 MDD 계산
+      if (position) {
+        const current = position;
+
+        const adversePrice =
+          current.side === 'LONG'
+            ? candle.low
+            : candle.high;
+
+        const estimatedExitPrice =
+          current.side === 'LONG'
+            ? adversePrice * (1 - slippageRate)
+            : adversePrice * (1 + slippageRate);
+
+        const unrealizedPnl =
+          current.side === 'LONG'
+            ? (estimatedExitPrice - current.entryPrice) *
+              current.quantity
+            : (current.entryPrice - estimatedExitPrice) *
+              current.quantity;
+
+        const estimatedExitFee =
+          estimatedExitPrice * current.quantity * feeRate;
+
+        const worstEquity =
+          capital +
+          unrealizedPnl -
+          current.entryFee -
+          estimatedExitFee;
+
+        updateDrawdown(worstEquity);
+
+        const closeExitPrice =
+          current.side === 'LONG'
+            ? candle.close * (1 - slippageRate)
+            : candle.close * (1 + slippageRate);
+
+        const closePnl =
+          current.side === 'LONG'
+            ? (closeExitPrice - current.entryPrice) *
+              current.quantity
+            : (current.entryPrice - closeExitPrice) *
+              current.quantity;
+
+        const closeFee =
+          closeExitPrice * current.quantity * feeRate;
+
+        updateDrawdown(
+          capital +
+            closePnl -
+            current.entryFee -
+            closeFee,
+        );
+      } else {
+        updateDrawdown(capital);
+      }
     }
 
+    // 9. 마지막 봉에서 남은 포지션 정리
     if (position) {
       const lastCandle = candles[candles.length - 1];
-      closePosition(lastCandle, lastCandle.close, 'END_OF_BACKTEST');
+
+      closePosition(
+        lastCandle,
+        lastCandle.close,
+        'END_OF_BACKTEST',
+      );
+
+      updateDrawdown(capital);
     }
 
     const finalCapital = capital;
@@ -462,58 +655,50 @@ export async function POST(request: NextRequest) {
       trades,
       initialCapital,
       finalCapital,
-      equityCurve,
+      maxDrawdown,
     );
 
-    const insertBatchSize = 100;
-
-    for (
-      let start = 0;
-      start < trades.length;
-      start += insertBatchSize
-    ) {
-      const batch = trades.slice(start, start + insertBatchSize);
-
-      for (const trade of batch) {
-        await sql`
-          INSERT INTO backtest_trades (
-            run_id,
-            trade_number,
-            side,
-            entry_time,
-            exit_time,
-            entry_price,
-            exit_price,
-            quantity,
-            gross_pnl,
-            net_pnl,
-            pnl_pct,
-            fees,
-            slippage,
-            entry_reason,
-            exit_reason
-          )
-          VALUES (
-            ${runId},
-            ${trade.tradeNumber},
-            ${trade.side},
-            ${trade.entryTime},
-            ${trade.exitTime},
-            ${trade.entryPrice},
-            ${trade.exitPrice},
-            ${trade.quantity},
-            ${trade.grossPnl},
-            ${trade.netPnl},
-            ${trade.pnlPct},
-            ${trade.fees},
-            ${trade.slippage},
-            ${trade.entryReason},
-            ${trade.exitReason}
-          )
-        `;
-      }
+    // 10. 개별 거래 기록 저장
+    for (const trade of trades) {
+      await sql`
+        INSERT INTO backtest_trades (
+          run_id,
+          trade_number,
+          side,
+          entry_time,
+          exit_time,
+          entry_price,
+          exit_price,
+          quantity,
+          gross_pnl,
+          net_pnl,
+          pnl_pct,
+          fees,
+          slippage,
+          entry_reason,
+          exit_reason
+        )
+        VALUES (
+          ${runId},
+          ${trade.tradeNumber},
+          ${trade.side},
+          ${trade.entryTime},
+          ${trade.exitTime},
+          ${trade.entryPrice},
+          ${trade.exitPrice},
+          ${trade.quantity},
+          ${trade.grossPnl},
+          ${trade.netPnl},
+          ${trade.pnlPct},
+          ${trade.fees},
+          ${trade.slippage},
+          ${trade.entryReason},
+          ${trade.exitReason}
+        )
+      `;
     }
 
+    // 11. 백테스트 최종 결과 저장
     await sql`
       UPDATE backtest_runs
       SET
@@ -573,7 +758,10 @@ export async function POST(request: NextRequest) {
           WHERE id = ${runId}
         `;
       } catch (updateError) {
-        console.error('Failed to update backtest status:', updateError);
+        console.error(
+          'Failed to update backtest status:',
+          updateError,
+        );
       }
     }
 
