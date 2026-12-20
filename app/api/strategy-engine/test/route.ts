@@ -3,15 +3,15 @@ import { NextResponse } from 'next/server';
 
 import {
   runStrategyBacktest,
-} from '../../../../../lib/strategy-backtest-engine';
+} from '../../../../lib/strategy-backtest-engine';
 
 import type {
   StrategySpec,
-} from '../../../../../lib/strategy-spec';
+} from '../../../../lib/strategy-spec';
 
 import type {
   StrategyCandleSnapshot,
-} from '../../../../../lib/strategy-market-data';
+} from '../../../../lib/strategy-market-data';
 
 export const dynamic = 'force-dynamic';
 
