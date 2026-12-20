@@ -69,14 +69,6 @@ function parseCandleTime(value: unknown): number | null {
   return parsed;
 }
 
-/**
- * DB에서 조회한 원본 캔들과 지표를
- * 전략 평가 엔진이 사용할 수 있는 표준 형식으로 변환한다.
- *
- * 누락된 지표는 0으로 대체하지 않고 null로 유지한다.
- * 지표가 준비되지 않은 구간에서 잘못된 진입 신호가
- * 발생하는 것을 방지하기 위함이다.
- */
 export function parseStrategyCandleRow(
   row: RawStrategyCandleRow,
 ): StrategyCandleSnapshot | null {
@@ -94,17 +86,18 @@ export function parseStrategyCandleRow(
 
   const { open, high, low, close, volume } = marketData;
 
-  // 원본 가격 데이터는 반드시 유효해야 한다.
+  // 필수 가격 데이터의 누락 여부와 타입을 검사한다.
   if (
-    open === null ||
-    high === null ||
-    low === null ||
-    close === null ||
-    volume === null
+    typeof open !== 'number' ||
+    typeof high !== 'number' ||
+    typeof low !== 'number' ||
+    typeof close !== 'number' ||
+    typeof volume !== 'number'
   ) {
     return null;
   }
 
+  // 비정상적인 가격 및 거래량을 차단한다.
   if (
     open <= 0 ||
     high <= 0 ||
@@ -126,12 +119,6 @@ export function parseStrategyCandleRow(
   };
 }
 
-/**
- * 시간순 정렬과 중복 여부를 검사한다.
- *
- * 데이터 누락이나 순서 오류가 있으면
- * 백테스트 전에 발견할 수 있도록 별도 검사한다.
- */
 export function validateStrategyCandleSequence(
   candles: StrategyCandleSnapshot[],
 ): {
@@ -166,12 +153,6 @@ export function validateStrategyCandleSequence(
   };
 }
 
-/**
- * 현재 봉과 직전 봉을 평가 엔진에 전달한다.
- *
- * 첫 번째 봉은 직전 봉이 없으므로
- * 교차 신호 평가에 사용할 수 없다.
- */
 export function getStrategyEvaluationPair(
   candles: StrategyCandleSnapshot[],
   index: number,
