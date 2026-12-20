@@ -1,4 +1,4 @@
-
+```tsx
 'use client';
 
 import { useState } from 'react';
@@ -139,25 +139,32 @@ export default function EvaluateTestPage() {
                     <p className="font-semibold">
                       {String(item.strategyName ?? '이름 없음')}
                     </p>
+
                     <p className="mt-1 text-sm">
                       후보 ID: {String(item.candidateId)}
                     </p>
+
                     <p className="mt-1 text-sm">
-                      결과: {item.passed ? '통과' : '탈락'}
+                      결과: {item.passed === true ? '통과' : '탈락'}
                     </p>
+
                     <p className="mt-1 text-sm">
                       평가 단계: {String(item.datasetRole)}
                     </p>
-                    {item.rejectionReason && (
-                      <p className="mt-2 text-sm text-red-600">
-                        탈락 사유: {String(item.rejectionReason)}
-                      </p>
-                    )}
-                    {item.metrics && (
-                      <pre className="mt-3 whitespace-pre-wrap break-words text-xs">
-                        {JSON.stringify(item.metrics, null, 2)}
-                      </pre>
-                    )}
+
+                    {typeof item.rejectionReason === 'string' &&
+                      item.rejectionReason.length > 0 && (
+                        <p className="mt-2 text-sm text-red-600">
+                          탈락 사유: {item.rejectionReason}
+                        </p>
+                      )}
+
+                    {item.metrics !== undefined &&
+                      item.metrics !== null && (
+                        <pre className="mt-3 whitespace-pre-wrap break-words text-xs">
+                          {JSON.stringify(item.metrics, null, 2)}
+                        </pre>
+                      )}
                   </div>
                 ))}
               </div>
@@ -188,3 +195,4 @@ export default function EvaluateTestPage() {
     </main>
   );
 }
+```
