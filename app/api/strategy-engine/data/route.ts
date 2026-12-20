@@ -62,8 +62,7 @@ function isTimeframe(value: string): value is Timeframe {
 function isValidRegime(value: string | null): boolean {
   return (
     value === null ||
-    ['UPTREND', 'DOWNTREND', 'SIDEWAYS'].includes(value) ||
-    ['NORMAL', 'HIGH'].includes(value)
+    ['UPTREND', 'DOWNTREND', 'SIDEWAYS', 'NORMAL', 'HIGH'].includes(value)
   );
 }
 
@@ -118,6 +117,25 @@ export async function GET(request: NextRequest) {
 
     const timeframe: Timeframe = timeframeValue;
     const sql = getDatabase();
+
+    // 전체 조회 가능 데이터 수 확인
+    const countResult = (await sql`
+      SELECT COUNT(*) AS total
+      FROM market_candles c
+      INNER JOIN candle_indicators i
+        ON c.instrument = i.instrument
+        AND c.timeframe = i.timeframe
+        AND c.candle_time = i.candle_time
+      WHERE c.instrument = ${instrument}
+        AND c.timeframe = ${timeframe}
+        AND c.confirmed = TRUE
+    `) as Array<{ total: number | string }>;
+
+    const totalRecords = Number(countResult[0]?.total ?? 0);
+
+    if (!Number.isSafeInteger(totalRecords) || totalRecords < 0) {
+      throw new Error('전체 데이터 개수를 확인할 수 없습니다.');
+    }
 
     // 실제 캔들 + 기술지표 + 시장 국면 조회
     const rows = (await sql`
@@ -177,8 +195,14 @@ export async function GET(request: NextRequest) {
           message: '조회할 데이터가 없습니다.',
           instrument,
           timeframe,
-          limit,
-          offset,
+          pagination: {
+            totalRecords,
+            limit,
+            offset,
+            returned: 0,
+            hasMore: false,
+            completed: offset >= totalRecords,
+          },
         },
         { status: 404 }
       );
@@ -186,7 +210,6 @@ export async function GET(request: NextRequest) {
 
     const candles: StrategyCandleSnapshot[] = [];
     const regimes: RegimeSnapshot[] = [];
-
     const errors: string[] = [];
 
     for (let i = 0; i < rows.length; i++) {
@@ -195,15 +218,11 @@ export async function GET(request: NextRequest) {
       const parsed = parseStrategyCandleRow(row);
 
       if (!parsed) {
-        errors.push(
-          `${i}번째 캔들 데이터 변환 실패`
-        );
+        errors.push(`${i}번째 캔들 데이터 변환 실패`);
         continue;
       }
 
       candles.push(parsed);
-
-      const confidence = toNumber(row.confidence);
 
       regimes.push({
         trendRegime: row.trend_regime
@@ -214,7 +233,7 @@ export async function GET(request: NextRequest) {
           ? String(row.volatility_regime)
           : null,
 
-        confidence,
+        confidence: toNumber(row.confidence),
       });
     }
 
@@ -229,11 +248,9 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // 시간 순서 및 중복 데이터 검사
     const sequenceCheck =
       validateStrategyCandleSequence(candles);
 
-    // 시장 국면 데이터 검증
     let invalidRegimeCount = 0;
 
     for (const regime of regimes) {
@@ -245,8 +262,9 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // 다음 페이지 존재 여부 확인
-    const hasMore = rows.length === limit;
+    // 실제 전체 데이터 수를 기준으로 다음 페이지 판단
+    const nextOffset = offset + rows.length;
+    const hasMore = nextOffset < totalRecords;
 
     return NextResponse.json({
       success: true,
@@ -255,11 +273,13 @@ export async function GET(request: NextRequest) {
       timeframe,
 
       pagination: {
+        totalRecords,
         limit,
         offset,
         returned: candles.length,
         hasMore,
-        nextOffset: offset + rows.length,
+        nextOffset: hasMore ? nextOffset : null,
+        completed: !hasMore,
       },
 
       dataQuality: {
