@@ -1,3 +1,4 @@
+
 * {
   box-sizing: border-box;
 }
@@ -282,7 +283,238 @@ footer {
   text-align: center;
 }
 
-@media (max-width: 650px) {
+/* Shared application navigation */
+
+.site-sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: 258px;
+  padding: 25px 16px 18px;
+  background: #0d1422;
+  border-right: 1px solid #263247;
+}
+
+.site-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 5px 8px 27px;
+  color: #f1f5f9;
+  text-decoration: none;
+}
+
+.site-brand-mark {
+  display: grid;
+  width: 39px;
+  height: 39px;
+  place-items: center;
+  border-radius: 12px;
+  background: #164e63;
+  color: #67e8f9;
+  font-size: 23px;
+  font-weight: 800;
+}
+
+.site-brand strong,
+.site-brand small,
+.site-nav-copy strong,
+.site-nav-copy small {
+  display: block;
+}
+
+.site-brand strong {
+  font-size: 13px;
+  letter-spacing: .3px;
+}
+
+.site-brand small {
+  margin-top: 4px;
+  color: #718096;
+  font-size: 9px;
+  letter-spacing: 1.5px;
+}
+
+.site-nav-heading {
+  padding: 14px 11px 10px;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+}
+
+.site-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.site-nav-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 57px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: #a8b4c7;
+  text-decoration: none;
+  transition: background .15s ease, border-color .15s ease;
+}
+
+.site-nav-link:hover {
+  background: #172235;
+  color: #f8fafc;
+}
+
+.site-nav-link.active {
+  border-color: #24546a;
+  background: #123044;
+  color: #e0f2fe;
+}
+
+.site-nav-indicator {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: #475569;
+}
+
+.site-nav-link.active .site-nav-indicator {
+  background: #67e8f9;
+  box-shadow: 0 0 10px #22d3ee88;
+}
+
+.site-nav-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.site-nav-copy strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.site-nav-copy small {
+  margin-top: 4px;
+  color: #718096;
+  font-size: 10px;
+}
+
+.site-nav-current {
+  color: #67e8f9;
+  font-size: 9px;
+}
+
+.site-sidebar-bottom {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: auto;
+  padding: 14px 10px 4px;
+  border-top: 1px solid #263247;
+  color: #a8b4c7;
+  font-size: 11px;
+}
+
+.site-sidebar-bottom small {
+  margin-left: auto;
+  color: #64748b;
+  font-size: 9px;
+}
+
+.site-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fbbf24;
+}
+
+.app-content {
+  min-height: 100vh;
+  margin-left: 258px;
+}
+
+.mobile-site-header,
+.mobile-site-menu {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .site-sidebar {
+    display: none;
+  }
+
+  .app-content {
+    margin-left: 0;
+    padding-top: 62px;
+  }
+
+  .mobile-site-header {
+    position: fixed;
+    inset: 0 0 auto 0;
+    z-index: 50;
+    display: flex;
+    height: 58px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    border-bottom: 1px solid #263247;
+    background: #0d1422;
+  }
+
+  .mobile-site-brand {
+    color: #f1f5f9;
+    font-size: 13px;
+    font-weight: 800;
+    text-decoration: none;
+  }
+
+  .mobile-menu-button {
+    padding: 8px 12px;
+    border: 1px solid #35445d;
+    border-radius: 8px;
+    background: #172235;
+    color: #eaf0ff;
+    font-size: 12px;
+  }
+
+  .mobile-site-menu {
+    position: fixed;
+    inset: 58px 0 auto 0;
+    z-index: 49;
+    display: flex;
+    flex-direction: column;
+    padding: 9px 14px 14px;
+    border-bottom: 1px solid #263247;
+    background: #0d1422;
+    box-shadow: 0 14px 25px #0008;
+  }
+
+  .mobile-site-menu a {
+    display: block;
+    padding: 12px 10px;
+    border-radius: 8px;
+    color: #dbe5f3;
+    font-size: 13px;
+    text-decoration: none;
+  }
+
+  .mobile-site-menu a.active {
+    background: #123044;
+    color: #67e8f9;
+  }
+
+  .mobile-site-menu small {
+    display: block;
+    margin-top: 4px;
+    color: #718096;
+    font-size: 10px;
+  }
+
   .shell {
     padding: 25px 16px;
   }
