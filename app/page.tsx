@@ -3,449 +3,331 @@
 
 import { useState } from 'react';
 
-type Timeframe = '1H' | '4H' | '1D';
+type AnyObject = Record<string, any>;
 
-interface CalculationResult {
-  success: boolean;
-  message: string;
-  timeframe?: string;
-  totalCandles?: number;
-  startIndex?: number;
-  endIndex?: number;
-  nextIndex?: number;
-  batchSize?: number;
-  savedRecords?: number;
-  databaseTotal?: number;
-  validRsiRecords?: number;
-  validEma200Records?: number;
-  validMacdSignalRecords?: number;
-  hasMore?: boolean;
-  error?: string;
+function formatNumber(value: any, digits = 2) {
+  const number = Number(value);
+  return Number.isFinite(number)
+    ? number.toLocaleString('en-US', {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits
+      })
+    : '-';
 }
 
-interface Progress {
-  completed: number;
-  total: number;
-  saved: number;
-  databaseTotal: number;
+function Metric({
+  label,
+  value,
+  suffix = '',
+  negative = false
+}: {
+  label: string;
+  value: string;
+  suffix?: string;
+  negative?: boolean;
+}) {
+  return (
+    <div style={{
+      background: '#1e293b',
+      padding: 18,
+      borderRadius: 12
+    }}>
+      <div style={{ color: '#94a3b8', fontSize: 13 }}>
+        {label}
+      </div>
+      <div style={{
+        color: negative ? '#f87171' : '#f8fafc',
+        fontSize: 25,
+        fontWeight: 700,
+        marginTop: 8
+      }}>
+        {value}{suffix}
+      </div>
+    </div>
+  );
 }
 
-export default function IndicatorsPage() {
-  const [secret, setSecret] = useState('');
+export default function StrategyBacktestTestPage() {
   const [loading, setLoading] = useState(false);
-  const [activeTimeframe, setActiveTimeframe] =
-    useState<Timeframe | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState<AnyObject | null>(null);
+  const [error, setError] = useState('');
+  const [saveMessage, setSaveMessage] = useState('');
 
-  const [progress, setProgress] = useState<
-    Partial<Record<Timeframe, Progress>>
-  >({});
-
-  const [results, setResults] = useState<
-    Partial<Record<Timeframe, CalculationResult>>
-  >({});
-
-  async function calculate(timeframe: Timeframe) {
-    if (!secret.trim()) {
-      alert('관리자 비밀키를 입력해 주세요.');
-      return;
-    }
-
-    if (loading) return;
-
+  async function runTest() {
     setLoading(true);
-    setActiveTimeframe(timeframe);
+    setSaving(false);
+    setResult(null);
+    setError('');
+    setSaveMessage('');
 
-    setResults((previous) => ({
-      ...previous,
-      [timeframe]: undefined,
-    }));
-
-    setProgress((previous) => ({
-      ...previous,
-      [timeframe]: {
-        completed: 0,
-        total: 0,
-        saved: 0,
-        databaseTotal: 0,
+    const strategy = {
+      specVersion: 1,
+      name: 'EMA20 Trend Test',
+      description: '첫 번째 AI 전략 엔진 테스트',
+      instrument: 'BTC-USDT',
+      timeframe: '1D',
+      direction: 'LONG_ONLY',
+      strategyType: 'TREND_FOLLOWING',
+      hypothesis: '종가가 EMA20 위에 있을 때 상승 추세가 이어질 수 있다.',
+      entry: {
+        long: {
+          logic: 'ALL',
+          conditions: [
+            {
+              left: { type: 'FIELD', value: 'close' },
+              operator: 'GT',
+              right: { type: 'FIELD', value: 'ema_20' }
+            }
+          ]
+        }
       },
-    }));
+      exit: {
+        stopLossPct: 0.02,
+        takeProfitPct: 0.04,
+        exitOnOppositeSignal: true,
+        maxHoldingBars: 72
+      },
+      risk: {
+        positionSizePct: 10
+      }
+    };
 
-    let startIndex = 0;
-    let totalSaved = 0;
-    let totalCandles = 0;
-    let databaseTotal = 0;
-
-    const batchSize = 5000;
+    const config = {
+      initialCapital: 10000,
+      feeRatePct: 0.05,
+      slippagePct: 0.02
+    };
 
     try {
-      while (true) {
-        const response = await fetch(
-          '/api/indicators/calculate',
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              secret,
-              timeframe,
-              startIndex,
-              batchSize,
-            }),
-          }
+      const response = await fetch('/api/strategy-engine/backtest', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ strategy, config })
+      });
+
+      const data = await response.json();
+      setResult(data);
+
+      if (!response.ok || data.success !== true) {
+        setError(
+          data.error ||
+          data.message ||
+          '백테스트 실행에 실패했습니다.'
         );
-
-        const data =
-          (await response.json()) as CalculationResult;
-
-        if (!response.ok || !data.success) {
-          throw new Error(
-            data.message ||
-              data.error ||
-              '지표 계산에 실패했습니다.'
-          );
-        }
-
-        if (
-          typeof data.nextIndex !== 'number' ||
-          typeof data.totalCandles !== 'number'
-        ) {
-          throw new Error('서버 응답 형식이 올바르지 않습니다.');
-        }
-
-        if (data.nextIndex <= startIndex && data.hasMore) {
-          throw new Error('계산 진행 위치가 변경되지 않았습니다.');
-        }
-
-        totalCandles = data.totalCandles;
-        totalSaved += data.savedRecords ?? 0;
-        databaseTotal = data.databaseTotal ?? databaseTotal;
-
-        startIndex = data.nextIndex;
-
-        setProgress((previous) => ({
-          ...previous,
-          [timeframe]: {
-            completed: startIndex,
-            total: totalCandles,
-            saved: totalSaved,
-            databaseTotal,
-          },
-        }));
-
-        if (!data.hasMore) {
-          break;
-        }
+        return;
       }
 
-      setResults((previous) => ({
-        ...previous,
-        [timeframe]: {
-          success: true,
-          message: '모든 지표 계산 및 저장이 완료되었습니다.',
-          timeframe,
-          totalCandles,
-          savedRecords: totalSaved,
-          databaseTotal,
+      setSaving(true);
+      setSaveMessage('백테스트 결과를 데이터베이스에 저장하고 있습니다.');
+
+      const saveResponse = await fetch('/api/strategy-engine/history', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
         },
-      }));
-    } catch (error) {
-      setResults((previous) => ({
-        ...previous,
-        [timeframe]: {
-          success: false,
-          message:
-            error instanceof Error
-              ? error.message
-              : '알 수 없는 오류가 발생했습니다.',
-        },
-      }));
+        body: JSON.stringify({
+          strategy,
+          result: data.result
+        })
+      });
+
+      const saveData = await saveResponse.json();
+
+      if (!saveResponse.ok || saveData.success !== true) {
+        setSaveMessage(
+          '백테스트는 완료됐지만 기록 저장에 실패했습니다: ' +
+          (saveData.message || saveData.error || '알 수 없는 오류')
+        );
+      } else {
+        setSaveMessage(
+          `저장 완료! 기록 번호: ${saveData.saved?.id ?? '-'}`
+        );
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : '요청 중 오류가 발생했습니다.'
+      );
     } finally {
       setLoading(false);
-      setActiveTimeframe(null);
+      setSaving(false);
     }
   }
 
-  const timeframes = [
-    {
-      value: '1H',
-      title: '1시간봉',
-      description: '단기 추세 및 진입 분석',
-    },
-    {
-      value: '4H',
-      title: '4시간봉',
-      description: '중기 추세 및 시장 구조 분석',
-    },
-    {
-      value: '1D',
-      title: '1일봉',
-      description: '장기 추세 및 시장 환경 분석',
-    },
-  ] as const;
+  const stats = result?.result ?? {};
+  const isSuccessful = result?.success === true;
 
   return (
-    <main
-      style={{
-        maxWidth: 850,
-        margin: '0 auto',
-        padding: '40px 20px',
-        color: 'inherit',
-      }}
-    >
-      <h1 style={{ fontSize: 30, fontWeight: 800 }}>
-        AI Trading - 지표 계산
+    <main style={{
+      maxWidth: 1000,
+      margin: '40px auto',
+      padding: 24,
+      background: '#0f172a',
+      color: '#f8fafc',
+      minHeight: '100vh',
+      fontFamily: 'Arial, sans-serif'
+    }}>
+      <h1 style={{ fontSize: 28 }}>
+        AI Strategy Engine
       </h1>
 
-      <p style={{ marginTop: 12, opacity: 0.75 }}>
-        저장된 BTC 과거 캔들 데이터에 기술적 지표를
-        계산하고 데이터베이스에 저장합니다.
+      <p style={{ color: '#94a3b8' }}>
+        BTC-USDT 실제 시장 데이터 백테스트
       </p>
 
-      <section
-        style={{
-          marginTop: 30,
-          padding: 20,
-          border: '1px solid #8885',
-          borderRadius: 12,
-        }}
-      >
-        <label
-          htmlFor="admin-secret"
-          style={{
-            display: 'block',
-            fontWeight: 700,
-            marginBottom: 10,
-          }}
-        >
-          관리자 비밀키
-        </label>
-
-        <input
-          id="admin-secret"
-          type="password"
-          value={secret}
-          onChange={(event) => setSecret(event.target.value)}
-          placeholder="HISTORY_IMPORT_SECRET 입력"
-          autoComplete="off"
-          style={{
-            width: '100%',
-            padding: 13,
-            border: '1px solid #8888',
-            borderRadius: 8,
-            background: 'transparent',
-            color: 'inherit',
-            fontSize: 15,
-          }}
-        />
-
-        <p
-          style={{
-            fontSize: 12,
-            opacity: 0.65,
-            marginTop: 8,
-          }}
-        >
-          Vercel에 설정한 HISTORY_IMPORT_SECRET을 입력하세요.
-          이 값은 브라우저에 표시하거나 다른 사람에게 공유하지 마세요.
-        </p>
+      <section style={{
+        background: '#1e293b',
+        padding: 20,
+        borderRadius: 12,
+        marginTop: 24
+      }}>
+        <h3>테스트 전략</h3>
+        <p>전략명: EMA20 Trend Test</p>
+        <p>종목: BTC-USDT</p>
+        <p>시간봉: 1D</p>
+        <p>방향: LONG ONLY</p>
+        <p>진입: 종가가 EMA20 위에 있을 때</p>
+        <p>손절 2% / 익절 4%</p>
+        <p>포지션 크기: 10%</p>
       </section>
 
-      <section style={{ marginTop: 30 }}>
-        <h2 style={{ fontSize: 21, fontWeight: 700 }}>
-          시간봉별 지표 계산
-        </h2>
+      <button
+        onClick={runTest}
+        disabled={loading || saving}
+        style={{
+          marginTop: 24,
+          padding: '15px 26px',
+          background: loading ? '#64748b' : '#2563eb',
+          color: 'white',
+          border: 'none',
+          borderRadius: 8,
+          fontSize: 16,
+          fontWeight: 700,
+          cursor: loading ? 'wait' : 'pointer'
+        }}
+      >
+        {loading
+          ? '백테스트 실행 중...'
+          : saving
+            ? '결과 저장 중...'
+            : '백테스트 실행'}
+      </button>
 
-        <p style={{ marginTop: 8, opacity: 0.7 }}>
-          한 번에 최대 5,000개씩 자동으로 나누어 처리합니다.
-        </p>
-
-        <div
-          style={{
-            display: 'grid',
-            gap: 16,
-            marginTop: 20,
-          }}
-        >
-          {timeframes.map((item) => {
-            const itemProgress = progress[item.value];
-            const result = results[item.value];
-
-            const percentage =
-              itemProgress && itemProgress.total > 0
-                ? Math.min(
-                    100,
-                    Math.floor(
-                      (itemProgress.completed /
-                        itemProgress.total) *
-                        100
-                    )
-                  )
-                : 0;
-
-            return (
-              <div
-                key={item.value}
-                style={{
-                  border: '1px solid #8885',
-                  borderRadius: 12,
-                  padding: 20,
-                }}
-              >
-                <h3
-                  style={{
-                    fontSize: 19,
-                    fontWeight: 700,
-                  }}
-                >
-                  {item.title}
-                </h3>
-
-                <p
-                  style={{
-                    marginTop: 6,
-                    opacity: 0.7,
-                    fontSize: 14,
-                  }}
-                >
-                  {item.description}
-                </p>
-
-                <button
-                  onClick={() => calculate(item.value)}
-                  disabled={loading}
-                  style={{
-                    width: '100%',
-                    marginTop: 18,
-                    padding: 13,
-                    border: 'none',
-                    borderRadius: 8,
-                    background: loading
-                      ? '#777'
-                      : '#2563eb',
-                    color: 'white',
-                    fontWeight: 700,
-                    cursor: loading ? 'not-allowed' : 'pointer',
-                  }}
-                >
-                  {loading && activeTimeframe === item.value
-                    ? '계산 진행 중...'
-                    : `${item.title} 지표 계산 시작`}
-                </button>
-
-                {itemProgress && (
-                  <div style={{ marginTop: 18 }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        fontSize: 13,
-                        marginBottom: 8,
-                      }}
-                    >
-                      <span>진행률</span>
-                      <strong>{percentage}%</strong>
-                    </div>
-
-                    <div
-                      style={{
-                        width: '100%',
-                        height: 10,
-                        background: '#8884',
-                        borderRadius: 10,
-                        overflow: 'hidden',
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: `${percentage}%`,
-                          height: '100%',
-                          background: '#16a34a',
-                          transition: 'width 0.2s',
-                        }}
-                      />
-                    </div>
-
-                    <p
-                      style={{
-                        marginTop: 10,
-                        fontSize: 13,
-                        opacity: 0.75,
-                      }}
-                    >
-                      처리: {itemProgress.completed.toLocaleString()}
-                      {' / '}
-                      {itemProgress.total.toLocaleString()}
-                      <br />
-                      누적 저장: {itemProgress.saved.toLocaleString()}
-                      <br />
-                      DB 저장 개수: {itemProgress.databaseTotal.toLocaleString()}
-                    </p>
-                  </div>
-                )}
-
-                {result && (
-                  <div
-                    style={{
-                      marginTop: 16,
-                      padding: 14,
-                      borderRadius: 8,
-                      background: result.success
-                        ? '#16a34a18'
-                        : '#dc262618',
-                      border: `1px solid ${
-                        result.success ? '#16a34a66' : '#dc262666'
-                      }`,
-                    }}
-                  >
-                    <strong>
-                      {result.success ? '계산 완료' : '계산 실패'}
-                    </strong>
-
-                    <p
-                      style={{
-                        marginTop: 8,
-                        fontSize: 14,
-                      }}
-                    >
-                      {result.message}
-                    </p>
-
-                    {result.success && (
-                      <p
-                        style={{
-                          marginTop: 8,
-                          fontSize: 13,
-                          lineHeight: 1.8,
-                        }}
-                      >
-                        전체 캔들: {result.totalCandles?.toLocaleString()}
-                        <br />
-                        이번 실행 저장: {result.savedRecords?.toLocaleString()}
-                        <br />
-                        DB 저장 개수: {result.databaseTotal?.toLocaleString()}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+      {error && (
+        <div style={{
+          marginTop: 20,
+          padding: 16,
+          background: '#7f1d1d',
+          borderRadius: 8
+        }}>
+          {error}
         </div>
-      </section>
+      )}
 
-      <p
-        style={{
-          marginTop: 25,
-          fontSize: 13,
-          opacity: 0.65,
-          lineHeight: 1.7,
-        }}
-      >
-        주의: 계산이 진행되는 동안 페이지를 닫거나 새로고침하지 마세요.
-        오류가 발생하면 오류 내용을 확인한 뒤 다시 실행할 수 있습니다.
-        재실행 시 처음부터 계산하며 기존 결과는 중복 저장되지 않고 갱신됩니다.
-      </p>
+      {saveMessage && (
+        <div style={{
+          marginTop: 20,
+          padding: 16,
+          background: saveMessage.startsWith('저장 완료')
+            ? '#14532d'
+            : '#78350f',
+          borderRadius: 8
+        }}>
+          {saveMessage}
+        </div>
+      )}
+
+      {result && (
+        <section style={{ marginTop: 36 }}>
+          <h2>백테스트 결과 요약</h2>
+
+          {isSuccessful ? (
+            <>
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                gap: 14,
+                marginTop: 20
+              }}>
+                <Metric
+                  label="총수익률"
+                  value={formatNumber(stats.totalReturnPct)}
+                  suffix="%"
+                  negative={Number(stats.totalReturnPct) < 0}
+                />
+                <Metric
+                  label="최대 낙폭 (MDD)"
+                  value={formatNumber(stats.maxDrawdownPct)}
+                  suffix="%"
+                  negative={Number(stats.maxDrawdownPct) > 0}
+                />
+                <Metric
+                  label="승률"
+                  value={formatNumber(stats.winRate)}
+                  suffix="%"
+                />
+                <Metric
+                  label="손익비 (PF)"
+                  value={formatNumber(stats.profitFactor)}
+                  negative={Number(stats.profitFactor) < 1}
+                />
+                <Metric
+                  label="총 거래 횟수"
+                  value={formatNumber(stats.totalTrades, 0)}
+                />
+                <Metric
+                  label="최종 자산"
+                  value={formatNumber(stats.finalCapital)}
+                  suffix=" USDT"
+                />
+              </div>
+
+              <div style={{
+                background: '#1e293b',
+                borderRadius: 12,
+                padding: 20,
+                marginTop: 20
+              }}>
+                <h3>거래 및 비용 정보</h3>
+                <p>수익 거래: {formatNumber(stats.winningTrades, 0)}회</p>
+                <p>손실 거래: {formatNumber(stats.losingTrades, 0)}회</p>
+                <p>총 수수료: {formatNumber(stats.totalFees)} USDT</p>
+                <p>총 슬리피지 비용: {formatNumber(stats.totalSlippageCost)} USDT</p>
+                <p>초기 자산: {formatNumber(stats.initialCapital)} USDT</p>
+              </div>
+            </>
+          ) : (
+            <p style={{ color: '#f87171' }}>
+              백테스트 결과를 정상적으로 확인하지 못했습니다.
+            </p>
+          )}
+
+          <details style={{
+            marginTop: 24,
+            background: '#1e293b',
+            borderRadius: 10,
+            padding: 18
+          }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 700 }}>
+              상세 원본 데이터 보기
+            </summary>
+            <pre style={{
+              marginTop: 16,
+              overflowX: 'auto',
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
+              fontSize: 12,
+              color: '#a7f3d0'
+            }}>
+              {JSON.stringify(result, null, 2)}
+            </pre>
+          </details>
+        </section>
+      )}
     </main>
   );
 }
