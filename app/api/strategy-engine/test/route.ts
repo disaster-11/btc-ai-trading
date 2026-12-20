@@ -3,15 +3,15 @@ import { NextResponse } from 'next/server';
 
 import {
   runStrategyBacktest,
-} from '@/lib/strategy-backtest-engine';
+} from '../../../../../lib/strategy-backtest-engine';
 
 import type {
   StrategySpec,
-} from '@/lib/strategy-spec';
+} from '../../../../../lib/strategy-spec';
 
 import type {
   StrategyCandleSnapshot,
-} from '@/lib/strategy-market-data';
+} from '../../../../../lib/strategy-market-data';
 
 export const dynamic = 'force-dynamic';
 
@@ -84,7 +84,7 @@ function createCandles(
             open: 100,
             high: 106,
             low: 99,
-            close: 104,
+            close: 100,
           }
         : {
             open: 100,
@@ -97,7 +97,7 @@ function createCandles(
             open: 100,
             high: 101,
             low: 94,
-            close: 96,
+            close: 100,
           }
         : {
             open: 100,
@@ -221,19 +221,26 @@ export async function GET() {
           ? 500
           : -500;
 
+      const pnlMatches =
+        trade !== undefined &&
+        Math.abs(trade.netPnl - expectedPnl) < 0.000001;
+
       const passed =
         result.success &&
         result.totalTrades === 1 &&
-        trade?.side === scenario.direction &&
-        trade?.exitReason === expectedReason &&
-        Math.abs(trade?.netPnl - expectedPnl) < 0.000001 &&
-        Math.abs(result.finalCapital - (10000 + expectedPnl)) < 0.000001;
+        trade !== undefined &&
+        trade.side === scenario.direction &&
+        trade.exitReason === expectedReason &&
+        pnlMatches &&
+        Math.abs(
+          result.finalCapital - (10000 + expectedPnl),
+        ) < 0.000001;
 
       addTest(
         results,
         scenario.name,
         passed,
-        passed
+        passed && trade
           ? `예상 손익 ${expectedPnl}, 실제 손익 ${trade.netPnl}`
           : JSON.stringify({
               errors: result.errors,
@@ -264,7 +271,8 @@ export async function GET() {
       },
     );
 
-    const expectedEntryTime = 1_700_000_000_000 + 2 * 3_600_000;
+    const expectedEntryTime =
+      1_700_000_000_000 + 2 * 3_600_000;
 
     const passed =
       result.success &&
