@@ -1,4 +1,4 @@
-```tsx
+
 'use client';
 
 import Link from 'next/link';
@@ -46,6 +46,11 @@ const navigation = [
     label: 'AI 전략 평가',
     description: '전략 백테스트 및 검증',
   },
+  {
+    href: '/ai-research/comparison',
+    label: '전략 성과 비교',
+    description: 'AI 전략 후보 성과 비교',
+  },
 ];
 
 export default function SiteNavigation() {
@@ -85,10 +90,12 @@ export default function SiteNavigation() {
                 onClick={() => setMobileOpen(false)}
               >
                 <span className="site-nav-indicator" />
+
                 <span className="site-nav-copy">
                   <strong>{item.label}</strong>
                   <small>{item.description}</small>
                 </span>
+
                 {active && (
                   <span className="site-nav-current">현재</span>
                 )}
@@ -147,4 +154,3 @@ export default function SiteNavigation() {
     </>
   );
 }
-```
