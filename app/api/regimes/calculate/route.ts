@@ -1,228 +1,192 @@
-
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 180;
 
-const INSTRUMENT = 'BTC-USDT';
-const TIMEFRAMES = ['1H', '4H', '1D'] as const;
-const DEFAULT_BATCH_SIZE = 5000;
-const MAX_BATCH_SIZE = 5000;
-const VOLATILITY_WINDOW = 100;
+type Timeframe = '1H' | '4H' | '1D';
 
-interface MarketRow {
-  candle_time: string;
-  close: string;
-  ema_20: string | null;
-  ema_50: string | null;
-  ema_200: string | null;
-  rsi_14: string | null;
-  macd: string | null;
-  macd_signal: string | null;
-  atr_14: string | null;
+interface CandleRow {
+  candle_time: number | string;
+  close: number | string;
+  ema_20: number | string | null;
+  ema_50: number | string | null;
+  ema_200: number | string | null;
+  rsi_14: number | string | null;
+  atr_14: number | string | null;
 }
 
 interface RegimeRecord {
   instrument: string;
-  timeframe: string;
-  candle_time: string;
+  timeframe: Timeframe;
+  candle_time: number;
   trend_regime: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
   volatility_regime: 'NORMAL' | 'HIGH';
   confidence: number;
   reasons: string[];
 }
 
-function numberOrNull(value: string | null): number | null {
-  if (value === null) return null;
-
-  const parsed = Number(value);
-
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function percentile(values: number[], percentage: number): number | null {
-  if (values.length === 0) return null;
-
-  const sorted = [...values].sort((a, b) => a - b);
-  const index = Math.ceil(percentage * sorted.length) - 1;
-
-  return sorted[Math.max(0, index)];
-}
-
-function classifyRegimes(rows: MarketRow[], timeframe: string): RegimeRecord[] {
-  const records: RegimeRecord[] = [];
-  const atrPercentages: (number | null)[] = [];
-
-  for (let i = 0; i < rows.length; i++) {
-    const close = Number(rows[i].close);
-    const atr = numberOrNull(rows[i].atr_14);
-
-    if (close > 0 && atr !== null && atr >= 0) {
-      atrPercentages.push((atr / close) * 100);
-    } else {
-      atrPercentages.push(null);
-    }
+function toNumber(value: number | string | null): number | null {
+  if (value === null || value === undefined) {
+    return null;
   }
+
+  const result = Number(value);
+
+  return Number.isFinite(result) ? result : null;
+}
+
+function classifyRegimes(
+  rows: CandleRow[],
+  timeframe: Timeframe
+): RegimeRecord[] {
+  const records: RegimeRecord[] = [];
+  const atrPercentages: Array<number | null> = [];
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
 
-    const close = Number(row.close);
-    const ema20 = numberOrNull(row.ema_20);
-    const ema50 = numberOrNull(row.ema_50);
-    const ema200 = numberOrNull(row.ema_200);
-    const rsi = numberOrNull(row.rsi_14);
-    const macd = numberOrNull(row.macd);
-    const macdSignal = numberOrNull(row.macd_signal);
-    const atr = numberOrNull(row.atr_14);
+    const close = toNumber(row.close);
+    const ema20 = toNumber(row.ema_20);
+    const ema50 = toNumber(row.ema_50);
+    const ema200 = toNumber(row.ema_200);
+    const rsi = toNumber(row.rsi_14);
+    const atr = toNumber(row.atr_14);
 
-    if (
-      !Number.isFinite(close) ||
-      close <= 0 ||
-      ema20 === null ||
-      ema50 === null ||
-      ema200 === null
-    ) {
-      continue;
-    }
+    const candleTime = Number(row.candle_time);
+
+    const atrPct =
+      close !== null && close > 0 && atr !== null
+        ? (atr / close) * 100
+        : null;
+
+    atrPercentages.push(atrPct);
 
     const reasons: string[] = [];
 
-    const emaSpread20_50 = ((ema20 - ema50) / close) * 100;
-    const emaSpread50_200 = ((ema50 - ema200) / close) * 100;
+    let upScore = 0;
+    let downScore = 0;
 
-    const bullishAlignment = ema20 > ema50 && ema50 > ema200;
-    const bearishAlignment = ema20 < ema50 && ema50 < ema200;
-
-    const priceAboveAll = close > ema20 && close > ema50 && close > ema200;
-    const priceBelowAll = close < ema20 && close < ema50 && close < ema200;
-
-    let trendRegime: RegimeRecord['trend_regime'] = 'SIDEWAYS';
-    let confidence = 50;
-
+    // 1. EMA 정렬 상태
     if (
-      bullishAlignment &&
-      priceAboveAll &&
-      emaSpread20_50 > 0.05 &&
-      emaSpread50_200 > 0.1
+      ema20 !== null &&
+      ema50 !== null &&
+      ema200 !== null
     ) {
+      if (ema20 > ema50 && ema50 > ema200) {
+        upScore++;
+        reasons.push('EMA20 > EMA50 > EMA200 상승 정렬');
+      } else if (ema20 < ema50 && ema50 < ema200) {
+        downScore++;
+        reasons.push('EMA20 < EMA50 < EMA200 하락 정렬');
+      }
+    }
+
+    // 2. 종가와 EMA200 비교
+    if (close !== null && ema200 !== null) {
+      if (close > ema200) {
+        upScore++;
+        reasons.push('종가가 EMA200 위에 위치');
+      } else if (close < ema200) {
+        downScore++;
+        reasons.push('종가가 EMA200 아래에 위치');
+      }
+    }
+
+    // 3. EMA20 기울기
+    if (ema20 !== null && i >= 5) {
+      const previousEma20 = toNumber(rows[i - 5].ema_20);
+
+      if (
+        previousEma20 !== null &&
+        previousEma20 > 0
+      ) {
+        const slope =
+          ((ema20 - previousEma20) / previousEma20) * 100;
+
+        if (slope > 0.05) {
+          upScore++;
+          reasons.push('EMA20 상승 기울기');
+        } else if (slope < -0.05) {
+          downScore++;
+          reasons.push('EMA20 하락 기울기');
+        }
+      }
+    }
+
+    // 4. RSI 방향성 확인
+    if (rsi !== null) {
+      if (rsi > 50) {
+        upScore++;
+        reasons.push('RSI가 50 초과');
+      } else if (rsi < 50) {
+        downScore++;
+        reasons.push('RSI가 50 미만');
+      }
+    }
+
+    // 5. 추세 국면 판별
+    let trendRegime: RegimeRecord['trend_regime'];
+
+    if (upScore >= 3 && upScore > downScore) {
       trendRegime = 'UPTREND';
-      confidence = 65;
-      reasons.push('EMA20 > EMA50 > EMA200');
-      reasons.push('가격이 모든 EMA 위에 위치');
-    } else if (
-      bearishAlignment &&
-      priceBelowAll &&
-      emaSpread20_50 < -0.05 &&
-      emaSpread50_200 < -0.1
-    ) {
+    } else if (downScore >= 3 && downScore > upScore) {
       trendRegime = 'DOWNTREND';
-      confidence = 65;
-      reasons.push('EMA20 < EMA50 < EMA200');
-      reasons.push('가격이 모든 EMA 아래에 위치');
     } else {
       trendRegime = 'SIDEWAYS';
-      confidence = 55;
-      reasons.push('명확한 상승 또는 하락 정렬이 확인되지 않음');
+      reasons.push('추세 조건이 충분히 일치하지 않음');
     }
 
-    if (trendRegime === 'UPTREND') {
-      if (rsi !== null && rsi >= 50 && rsi <= 75) {
-        confidence += 10;
-        reasons.push('RSI가 상승 추세 구간에 위치');
+    const trendConfidence =
+      (Math.max(upScore, downScore) / 4) * 100;
+
+    // 6. 변동성 국면 판별
+    // 현재 봉을 제외한 직전 100개 ATR 비율 평균 사용
+    let volatilityRegime: RegimeRecord['volatility_regime'] =
+      'NORMAL';
+
+    if (atrPct !== null && i >= 100) {
+      let sum = 0;
+      let count = 0;
+
+      for (let j = i - 100; j < i; j++) {
+        const previousAtrPct = atrPercentages[j];
+
+        if (previousAtrPct !== null) {
+          sum += previousAtrPct;
+          count++;
+        }
       }
 
-      if (macd !== null && macdSignal !== null && macd > macdSignal) {
-        confidence += 10;
-        reasons.push('MACD가 Signal 위에 위치');
+      if (count >= 80) {
+        const averageAtrPct = sum / count;
+
+        if (atrPct > averageAtrPct * 1.5) {
+          volatilityRegime = 'HIGH';
+          reasons.push(
+            'ATR 비율이 직전 100개 봉 평균보다 50% 이상 높음'
+          );
+        } else {
+          reasons.push('ATR 비율이 과거 평균 범위');
+        }
+      } else {
+        reasons.push('변동성 비교 데이터 부족');
       }
-
-      if (close > ema20) {
-        confidence += 5;
-        reasons.push('종가가 EMA20 위에 위치');
-      }
-    }
-
-    if (trendRegime === 'DOWNTREND') {
-      if (rsi !== null && rsi >= 25 && rsi <= 50) {
-        confidence += 10;
-        reasons.push('RSI가 하락 추세 구간에 위치');
-      }
-
-      if (macd !== null && macdSignal !== null && macd < macdSignal) {
-        confidence += 10;
-        reasons.push('MACD가 Signal 아래에 위치');
-      }
-
-      if (close < ema20) {
-        confidence += 5;
-        reasons.push('종가가 EMA20 아래에 위치');
-      }
-    }
-
-    if (trendRegime === 'SIDEWAYS') {
-      if (
-        Math.abs(emaSpread20_50) < 0.3 &&
-        Math.abs(emaSpread50_200) < 0.8
-      ) {
-        confidence += 15;
-        reasons.push('EMA 간격이 좁음');
-      }
-
-      if (rsi !== null && rsi >= 40 && rsi <= 60) {
-        confidence += 10;
-        reasons.push('RSI가 중립 구간에 위치');
-      }
-    }
-
-    confidence = clamp(confidence, 0, 100);
-
-    const currentAtrPercentage = atrPercentages[i];
-
-    const historicalValues: number[] = [];
-
-    const windowStart = Math.max(0, i - VOLATILITY_WINDOW);
-
-    for (let j = windowStart; j < i; j++) {
-      const value = atrPercentages[j];
-
-      if (value !== null) {
-        historicalValues.push(value);
-      }
-    }
-
-    const highVolatilityThreshold = percentile(
-      historicalValues,
-      0.75
-    );
-
-    let volatilityRegime: RegimeRecord['volatility_regime'] = 'NORMAL';
-
-    if (
-      currentAtrPercentage !== null &&
-      highVolatilityThreshold !== null &&
-      historicalValues.length >= 20 &&
-      currentAtrPercentage > highVolatilityThreshold
-    ) {
-      volatilityRegime = 'HIGH';
-      reasons.push('최근 과거 구간 대비 ATR 비율이 상위 25%');
     } else {
-      reasons.push('최근 과거 구간 대비 일반적인 변동성');
+      reasons.push('ATR 데이터 또는 과거 비교 데이터 부족');
     }
 
     records.push({
-      instrument: INSTRUMENT,
+      instrument: 'BTC-USDT',
       timeframe,
-      candle_time: row.candle_time,
+      candle_time: candleTime,
       trend_regime: trendRegime,
       volatility_regime: volatilityRegime,
-      confidence: Number(confidence.toFixed(2)),
+      confidence: Math.min(
+        100,
+        Math.max(0, Number(trendConfidence.toFixed(2)))
+      ),
       reasons,
     });
   }
@@ -232,139 +196,109 @@ function classifyRegimes(rows: MarketRow[], timeframe: string): RegimeRecord[] {
 
 export async function POST(request: NextRequest) {
   try {
-    const secret = process.env.HISTORY_IMPORT_SECRET;
+    const body = await request.json();
 
-    if (!secret) {
+    const secret = String(body.secret ?? '');
+    const timeframe = body.timeframe as Timeframe;
+
+    const startIndex = Number(body.startIndex ?? 0);
+    const batchSize = Number(body.batchSize ?? 1000);
+
+    const expectedSecret = process.env.HISTORY_IMPORT_SECRET;
+
+    if (!expectedSecret || secret !== expectedSecret) {
       return NextResponse.json(
         {
           success: false,
-          message: 'Regime calculation secret is not configured.',
+          message: '인증에 실패했습니다.',
         },
-        { status: 500 }
-      );
-    }
-
-    const body = await request.json();
-
-    if (
-      typeof body.secret !== 'string' ||
-      body.secret.length === 0 ||
-      body.secret !== secret
-    ) {
-      return NextResponse.json(
-        { success: false, message: 'Unauthorized.' },
         { status: 401 }
       );
     }
 
-    const timeframe = body.timeframe;
-
-    if (
-      typeof timeframe !== 'string' ||
-      !TIMEFRAMES.includes(timeframe as (typeof TIMEFRAMES)[number])
-    ) {
+    if (!['1H', '4H', '1D'].includes(timeframe)) {
       return NextResponse.json(
         {
           success: false,
-          message: 'Timeframe must be 1H, 4H, or 1D.',
+          message: '지원하지 않는 시간봉입니다.',
         },
         { status: 400 }
       );
     }
-
-    const startIndex = Number(body.startIndex ?? 0);
-    const requestedBatchSize = Number(
-      body.batchSize ?? DEFAULT_BATCH_SIZE
-    );
 
     if (
       !Number.isInteger(startIndex) ||
       startIndex < 0 ||
-      !Number.isInteger(requestedBatchSize) ||
-      requestedBatchSize < 1
+      !Number.isInteger(batchSize) ||
+      batchSize < 1 ||
+      batchSize > 5000
     ) {
       return NextResponse.json(
         {
           success: false,
-          message: 'Invalid batch position or size.',
+          message: '요청한 데이터 범위가 올바르지 않습니다.',
         },
         { status: 400 }
       );
     }
-
-    const batchSize = Math.min(
-      requestedBatchSize,
-      MAX_BATCH_SIZE
-    );
 
     const sql = getDatabase();
 
+    // 캔들과 지표 데이터 조회
     const rows = (await sql`
       SELECT
-        c.candle_time::text AS candle_time,
-        c.close::text AS close,
-        i.ema_20::text AS ema_20,
-        i.ema_50::text AS ema_50,
-        i.ema_200::text AS ema_200,
-        i.rsi_14::text AS rsi_14,
-        i.macd::text AS macd,
-        i.macd_signal::text AS macd_signal,
-        i.atr_14::text AS atr_14
+        c.candle_time,
+        c.close,
+        i.ema_20,
+        i.ema_50,
+        i.ema_200,
+        i.rsi_14,
+        i.atr_14
       FROM market_candles c
       INNER JOIN candle_indicators i
-        ON i.instrument = c.instrument
-        AND i.timeframe = c.timeframe
-        AND i.candle_time = c.candle_time
-      WHERE c.instrument = ${INSTRUMENT}
+        ON c.instrument = i.instrument
+        AND c.timeframe = i.timeframe
+        AND c.candle_time = i.candle_time
+      WHERE c.instrument = 'BTC-USDT'
         AND c.timeframe = ${timeframe}
-        AND c.confirmed = TRUE
       ORDER BY c.candle_time ASC
-    `) as unknown as MarketRow[];
+    `) as CandleRow[];
 
-    if (rows.length < 200) {
+    if (rows.length === 0) {
       return NextResponse.json(
         {
           success: false,
-          message: 'At least 200 candles with indicators are required.',
-          availableCandles: rows.length,
+          message: '계산할 캔들 데이터가 없습니다.',
         },
-        { status: 400 }
+        { status: 404 }
       );
     }
 
+    // 전체 데이터 기준으로 시장 국면 계산
     const allRecords = classifyRegimes(rows, timeframe);
 
-    if (allRecords.length === 0) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: 'No valid regime records could be calculated.',
-        },
-        { status: 400 }
-      );
-    }
+    const selectedRecords = allRecords.slice(
+      startIndex,
+      startIndex + batchSize
+    );
 
-    if (startIndex >= allRecords.length) {
+    if (selectedRecords.length === 0) {
       return NextResponse.json({
         success: true,
-        message: 'All regime batches have already been processed.',
+        message: '모든 데이터 계산이 완료되었습니다.',
         timeframe,
-        totalCandles: allRecords.length,
+        totalRecords: allRecords.length,
         startIndex,
-        nextIndex: allRecords.length,
-        savedRecords: 0,
-        hasMore: false,
+        processed: 0,
+        inserted: 0,
+        completed: true,
       });
     }
 
-    const endIndex = Math.min(
-      startIndex + batchSize,
-      allRecords.length
-    );
+    // DB 저장
+    const jsonData = JSON.stringify(selectedRecords);
 
-    const batch = allRecords.slice(startIndex, endIndex);
-
-    const saved = await sql`
+    const result = await sql`
       INSERT INTO market_regimes (
         instrument,
         timeframe,
@@ -375,22 +309,21 @@ export async function POST(request: NextRequest) {
         reasons
       )
       SELECT
-        instrument,
-        timeframe,
-        candle_time,
-        trend_regime,
-        volatility_regime,
-        confidence,
-        reasons
-      FROM jsonb_to_recordset(${JSON.stringify(batch)}::jsonb)
-      AS item(
-        instrument text,
-        timeframe text,
-        candle_time bigint,
-        trend_regime text,
-        volatility_regime text,
-        confidence numeric,
-        reasons jsonb
+        x.instrument,
+        x.timeframe,
+        x.candle_time,
+        x.trend_regime,
+        x.volatility_regime,
+        x.confidence,
+        x.reasons
+      FROM jsonb_to_recordset(${jsonData}::jsonb) AS x(
+        instrument VARCHAR(30),
+        timeframe VARCHAR(10),
+        candle_time BIGINT,
+        trend_regime VARCHAR(20),
+        volatility_regime VARCHAR(20),
+        confidence NUMERIC(5, 2),
+        reasons JSONB
       )
       ON CONFLICT (instrument, timeframe, candle_time)
       DO UPDATE SET
@@ -399,47 +332,40 @@ export async function POST(request: NextRequest) {
         confidence = EXCLUDED.confidence,
         reasons = EXCLUDED.reasons,
         calculated_at = NOW()
-      RETURNING id
+      RETURNING candle_time
     `;
 
-    const stats = await sql`
-      SELECT
-        COUNT(*)::text AS total_count,
-        COUNT(*) FILTER (
-          WHERE trend_regime = 'UPTREND'
-        )::text AS uptrend_count,
-        COUNT(*) FILTER (
-          WHERE trend_regime = 'DOWNTREND'
-        )::text AS downtrend_count,
-        COUNT(*) FILTER (
-          WHERE trend_regime = 'SIDEWAYS'
-        )::text AS sideways_count,
-        COUNT(*) FILTER (
-          WHERE volatility_regime = 'HIGH'
-        )::text AS high_volatility_count
-      FROM market_regimes
-      WHERE instrument = ${INSTRUMENT}
-        AND timeframe = ${timeframe}
-    `;
+    const processed = selectedRecords.length;
+    const nextIndex = startIndex + processed;
 
     return NextResponse.json({
       success: true,
-      message: 'Market regime batch completed.',
-      instrument: INSTRUMENT,
+      message: '시장 국면 계산 및 저장이 완료되었습니다.',
+      instrument: 'BTC-USDT',
       timeframe,
-      totalCandles: allRecords.length,
+      totalRecords: allRecords.length,
       startIndex,
-      endIndex,
-      nextIndex: endIndex,
-      batchSize: batch.length,
-      savedRecords: saved.length,
-      databaseTotal: Number(stats[0].total_count),
-      uptrendCount: Number(stats[0].uptrend_count),
-      downtrendCount: Number(stats[0].downtrend_count),
-      sidewaysCount: Number(stats[0].sideways_count),
-      highVolatilityCount: Number(stats[0].high_volatility_count),
-      hasMore: endIndex < allRecords.length,
-      calculatedAt: new Date().toISOString(),
+      processed,
+      inserted: result.length,
+      nextIndex,
+      completed: nextIndex >= allRecords.length,
+      summary: {
+        uptrend: selectedRecords.filter(
+          (r) => r.trend_regime === 'UPTREND'
+        ).length,
+        downtrend: selectedRecords.filter(
+          (r) => r.trend_regime === 'DOWNTREND'
+        ).length,
+        sideways: selectedRecords.filter(
+          (r) => r.trend_regime === 'SIDEWAYS'
+        ).length,
+        highVolatility: selectedRecords.filter(
+          (r) => r.volatility_regime === 'HIGH'
+        ).length,
+        normalVolatility: selectedRecords.filter(
+          (r) => r.volatility_regime === 'NORMAL'
+        ).length,
+      },
     });
   } catch (error) {
     console.error(
@@ -450,11 +376,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        message: 'Market regime calculation failed.',
+        message: '시장 국면 계산 중 오류가 발생했습니다.',
         error:
           error instanceof Error
             ? error.message
-            : 'Unknown server error.',
+            : 'Unknown error',
       },
       { status: 500 }
     );
