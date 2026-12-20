@@ -26,6 +26,16 @@ function parsePositiveId(value: string | null): string | null {
   return value;
 }
 
+function toNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  const numberValue = Number(value);
+
+  return Number.isFinite(numberValue) ? numberValue : null;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const cycleId = parsePositiveId(
@@ -44,7 +54,6 @@ export async function GET(request: NextRequest) {
 
     const sql = getDatabase();
 
-    // 연구 사이클 확인
     const cycles = await sql`
       SELECT
         id,
@@ -71,7 +80,6 @@ export async function GET(request: NextRequest) {
 
     const cycle = cycles[0];
 
-    // 전략 후보와 TRAIN / VALIDATION 평가 결과 조회
     const rows = await sql`
       SELECT
         c.id AS candidate_id,
@@ -110,12 +118,12 @@ export async function GET(request: NextRequest) {
         CASE
           WHEN e.dataset_role = 'TRAIN' THEN 1
           WHEN e.dataset_role = 'VALIDATION' THEN 2
-          ELSE 3
+          WHEN e.dataset_role = 'TEST' THEN 3
+          ELSE 4
         END ASC,
         e.created_at ASC
     `;
 
-    // 후보별로 평가 결과 묶기
     const candidateMap = new Map<
       string,
       {
@@ -150,8 +158,10 @@ export async function GET(request: NextRequest) {
         });
       }
 
-      // 평가 결과가 없는 후보는 기본 정보만 반환
-      if (row.dataset_role === null || row.dataset_role === undefined) {
+      if (
+        row.dataset_role === null ||
+        row.dataset_role === undefined
+      ) {
         continue;
       }
 
@@ -168,40 +178,33 @@ export async function GET(request: NextRequest) {
         endTime: row.end_time,
 
         metrics: {
-          totalReturnPct:
-            row.total_return_pct === null
-              ? null
-              : Number(row.total_return_pct),
+          totalReturnPct: toNullableNumber(
+            row.total_return_pct,
+          ),
 
-          maxDrawdownPct:
-            row.max_drawdown_pct === null
-              ? null
-              : Number(row.max_drawdown_pct),
+          maxDrawdownPct: toNullableNumber(
+            row.max_drawdown_pct,
+          ),
 
-          winRate:
-            row.win_rate === null
-              ? null
-              : Number(row.win_rate),
+          winRate: toNullableNumber(
+            row.win_rate,
+          ),
 
-          profitFactor:
-            row.profit_factor === null
-              ? null
-              : Number(row.profit_factor),
+          profitFactor: toNullableNumber(
+            row.profit_factor,
+          ),
 
-          totalTrades:
-            row.total_trades === null
-              ? null
-              : Number(row.total_trades),
+          totalTrades: toNullableNumber(
+            row.total_trades,
+          ),
 
-          totalFees:
-            row.total_fees === null
-              ? null
-              : Number(row.total_fees),
+          totalFees: toNullableNumber(
+            row.total_fees,
+          ),
 
-          slippageCost:
-            row.slippage_cost === null
-              ? null
-              : Number(row.slippage_cost),
+          slippageCost: toNullableNumber(
+            row.slippage_cost,
+          ),
         },
 
         passed: row.evaluation_passed,
@@ -228,6 +231,24 @@ export async function GET(request: NextRequest) {
         candidate.status !== 'REJECTED',
     ).length;
 
+    const testEvaluationCount = candidates.reduce(
+      (total, candidate) =>
+        total +
+        candidate.evaluations.filter(
+          (evaluation) => evaluation.datasetRole === 'TEST',
+        ).length,
+      0,
+    );
+
+    const testPassedCount = candidates.filter(
+      (candidate) =>
+        candidate.evaluations.some(
+          (evaluation) =>
+            evaluation.datasetRole === 'TEST' &&
+            evaluation.passed === true,
+        ),
+    ).length;
+
     return jsonResponse({
       success: true,
       message: '전략 비교 데이터를 불러왔습니다.',
@@ -249,14 +270,36 @@ export async function GET(request: NextRequest) {
         passed: passedCount,
         rejected: rejectedCount,
         pending: pendingCount,
+        testEvaluated: testEvaluationCount,
+        testPassed: testPassedCount,
       },
+
+      evaluationStages: [
+        {
+          datasetRole: 'TRAIN',
+          label: '학습',
+          description: '전략 후보의 초기 성능 평가',
+        },
+        {
+          datasetRole: 'VALIDATION',
+          label: '검증',
+          description: '전략 후보의 독립 검증',
+        },
+        {
+          datasetRole: 'TEST',
+          label: '최종 테스트',
+          description: '마지막 20% 데이터의 최종 독립 평가',
+        },
+      ],
 
       candidates,
 
       warnings: [
         '이 API는 기존 평가 결과를 조회하며 새로운 백테스트를 실행하지 않습니다.',
-        'TRAIN과 VALIDATION 결과를 구분해서 확인해야 합니다.',
-        '현재 데이터에는 최종 TEST 평가 결과가 포함되어 있지 않을 수 있습니다.',
+        'TRAIN, VALIDATION, TEST 결과는 서로 구분해서 확인해야 합니다.',
+        'TEST 결과가 없는 후보는 아직 최종 독립 평가를 완료하지 않은 상태입니다.',
+        'TEST 결과를 확인한 후 전략을 수정하면 해당 TEST 데이터는 더 이상 독립 평가 데이터가 아닙니다.',
+        '현재 백테스트 엔진에는 펀딩비, 강제청산, 최소 주문 수량 및 상세 유동성 모델이 반영되지 않았습니다.',
         '백테스트 결과는 미래 수익을 보장하지 않습니다.',
       ],
     });
