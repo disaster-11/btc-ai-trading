@@ -49,13 +49,17 @@ function Metric({
 
 export default function StrategyBacktestTestPage() {
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<AnyObject | null>(null);
   const [error, setError] = useState('');
+  const [saveMessage, setSaveMessage] = useState('');
 
   async function runTest() {
     setLoading(true);
+    setSaving(false);
     setResult(null);
     setError('');
+    setSaveMessage('');
 
     const strategy = {
       specVersion: 1,
@@ -96,6 +100,7 @@ export default function StrategyBacktestTestPage() {
     };
 
     try {
+      // 1. 백테스트 실행
       const response = await fetch('/api/strategy-engine/backtest', {
         method: 'POST',
         headers: {
@@ -107,13 +112,43 @@ export default function StrategyBacktestTestPage() {
       const data = await response.json();
       setResult(data);
 
-      if (!response.ok || data.success === false) {
+      if (!response.ok || data.success !== true) {
         setError(
           data.error ||
           data.message ||
           '백테스트 실행에 실패했습니다.'
         );
+        return;
       }
+
+      // 2. 백테스트 결과 저장
+      setSaving(true);
+      setSaveMessage('백테스트 결과를 데이터베이스에 저장하고 있습니다.');
+
+      const saveResponse = await fetch('/api/strategy-engine/history', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          strategy,
+          result: data.result
+        })
+      });
+
+      const saveData = await saveResponse.json();
+
+      if (!saveResponse.ok || saveData.success !== true) {
+        setSaveMessage(
+          '백테스트는 완료됐지만 기록 저장에 실패했습니다: ' +
+          (saveData.message || saveData.error || '알 수 없는 오류')
+        );
+      } else {
+        setSaveMessage(
+          `저장 완료! 기록 번호: ${saveData.saved?.id ?? '-'}`
+        );
+      }
+
     } catch (err) {
       setError(
         err instanceof Error
@@ -122,11 +157,12 @@ export default function StrategyBacktestTestPage() {
       );
     } finally {
       setLoading(false);
+      setSaving(false);
     }
   }
 
   const stats = result?.result ?? {};
-  const isSuccessful = result?.success === true && stats?.success !== false;
+  const isSuccessful = result?.success === true;
 
   return (
     <main style={{
@@ -164,20 +200,24 @@ export default function StrategyBacktestTestPage() {
 
       <button
         onClick={runTest}
-        disabled={loading}
+        disabled={loading || saving}
         style={{
           marginTop: 24,
           padding: '15px 26px',
-          background: loading ? '#64748b' : '#2563eb',
+          background: loading || saving ? '#64748b' : '#2563eb',
           color: 'white',
           border: 'none',
           borderRadius: 8,
           fontSize: 16,
           fontWeight: 700,
-          cursor: loading ? 'wait' : 'pointer'
+          cursor: loading || saving ? 'wait' : 'pointer'
         }}
       >
-        {loading ? '백테스트 실행 중...' : '백테스트 실행'}
+        {loading
+          ? '백테스트 실행 중...'
+          : saving
+            ? '결과 저장 중...'
+            : '백테스트 실행'}
       </button>
 
       {error && (
@@ -188,6 +228,19 @@ export default function StrategyBacktestTestPage() {
           borderRadius: 8
         }}>
           {error}
+        </div>
+      )}
+
+      {saveMessage && (
+        <div style={{
+          marginTop: 20,
+          padding: 16,
+          background: saveMessage.startsWith('저장 완료')
+            ? '#14532d'
+            : '#78350f',
+          borderRadius: 8
+        }}>
+          {saveMessage}
         </div>
       )}
 
