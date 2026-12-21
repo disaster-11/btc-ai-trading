@@ -1,1 +1,31 @@
-# BTC AI TRADING\n\nNext.js starter dashboard for BTC market data.\n\n## Run locally\n\n```bash\nnpm install\nnpm run dev\n```\n\nOpen http://localhost:3000. The dashboard reads public BTC/USDT market data from Binance. No exchange account or trading permissions are used.\n
+# BTC AI Trading
+
+BTC 시장 데이터 수집, 기술적 지표 계산, 전략 백테스트 및 AI 전략 연구 프로젝트입니다. 실거래 주문은 실행하지 않습니다.
+
+## AI 연구소 관리자 로그인
+
+- `/ai-research`에서 관리자 로그인을 먼저 진행합니다.
+- 비밀번호는 Vercel 환경변수 `HISTORY_IMPORT_SECRET` 값입니다.
+- 로그인 세션은 HttpOnly 쿠키로 발급되며 8시간 후 만료됩니다.
+- 세션 서명에는 Vercel 환경변수 `MARKET_SIGNING_SECRET`을 사용합니다.
+- 두 환경변수는 서버 환경변수로만 보관하고 코드나 GitHub에 입력하지 마세요.
+
+## 데이터 수집
+
+`/history`에서 1H, 4H, 1D 시간봉을 선택해 BTC 과거 캔들을 수집할 수 있습니다. 수집 후 `/indicators`에서 해당 시간봉의 지표 계산을 실행하세요. 지표 계산 화면은 5,000개 단위로 전체 배치를 반복 처리합니다.
+
+## AI 연구 흐름
+
+1. 관리자 로그인
+2. 연구 상태 확인 및 자동 연구 실행
+3. 연구 완료 후 독립 TEST 실행
+4. TEST 완료 후 최종 전략 선정
+
+AI 연구 API는 관리자 인증이 필요합니다. 오케스트레이터가 내부적으로 생성·평가 API를 호출할 때는 서버 환경변수 기반 내부 인증을 사용합니다.
+
+## 검증 관련 주의
+
+- TEST 데이터는 전략 생성이나 세대 진화에 전달하지 않습니다.
+- 연구 자동 반복은 브라우저 페이지가 열려 있는 동안 실행됩니다. 브라우저를 닫으면 반복 호출은 중단됩니다.
+- 백테스트는 펀딩비, 강제청산, 최소 주문 수량 및 상세 유동성 영향을 완전히 모델링하지 않습니다.
+- 백테스트 결과는 미래 수익을 보장하지 않으며, 이 프로젝트는 실거래 준비 완료 상태가 아닙니다.

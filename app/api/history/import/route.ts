@@ -8,7 +8,7 @@ export const maxDuration = 60;
 
 const OKX_URL = 'https://www.okx.com/api/v5/market/history-candles';
 const INSTRUMENT = 'BTC-USDT';
-const TIMEFRAME = '1H';
+const ALLOWED_TIMEFRAMES = ['1H', '4H', '1D'] as const;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 5;
 
@@ -30,6 +30,11 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
+    const timeframe = typeof body.timeframe === 'string' ? body.timeframe.toUpperCase() : '1H';
+
+    if (!ALLOWED_TIMEFRAMES.includes(timeframe as (typeof ALLOWED_TIMEFRAMES)[number])) {
+      return NextResponse.json({ success: false, message: 'Timeframe must be 1H, 4H, or 1D.' }, { status: 400 });
+    }
 
     if (
       typeof body.secret !== 'string' ||
@@ -64,7 +69,7 @@ export async function POST(request: NextRequest) {
       SELECT MIN(candle_time)::text AS oldest_time
       FROM market_candles
       WHERE instrument = ${INSTRUMENT}
-        AND timeframe = ${TIMEFRAME}
+        AND timeframe = ${timeframe}
     `;
 
     let cursor: string | null =
@@ -81,7 +86,7 @@ export async function POST(request: NextRequest) {
     for (let page = 0; page < requestedPages; page++) {
       const params = new URLSearchParams({
         instId: INSTRUMENT,
-        bar: TIMEFRAME,
+        bar: timeframe,
         limit: String(PAGE_SIZE),
       });
 
@@ -158,7 +163,7 @@ export async function POST(request: NextRequest) {
       if (validCandles.length > 0) {
         const records = validCandles.map((candle) => ({
           instrument: INSTRUMENT,
-          timeframe: TIMEFRAME,
+          timeframe,
           candle_time: candle.ts,
           open: candle.open,
           high: candle.high,
@@ -251,7 +256,7 @@ export async function POST(request: NextRequest) {
         MAX(candle_time)::text AS newest_time
       FROM market_candles
       WHERE instrument = ${INSTRUMENT}
-        AND timeframe = ${TIMEFRAME}
+        AND timeframe = ${timeframe}
     `;
 
     const hasMore =
@@ -263,7 +268,7 @@ export async function POST(request: NextRequest) {
       success: true,
       message: 'Historical candle import completed.',
       instrument: INSTRUMENT,
-      timeframe: TIMEFRAME,
+      timeframe,
       pagesProcessed: completedPages,
       fetched: totalFetched,
       inserted: totalInserted,

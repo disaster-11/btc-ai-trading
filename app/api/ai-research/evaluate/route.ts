@@ -11,6 +11,8 @@ import {
   type StrategyCandleSnapshot,
 } from '../../../../lib/strategy-market-data';
 
+import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
@@ -464,6 +466,8 @@ async function rejectCandidate(
 }
 
 export async function POST(request: NextRequest) {
+  if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
+
   try {
     let body: unknown;
 

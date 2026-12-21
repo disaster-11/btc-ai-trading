@@ -7,6 +7,8 @@ import {
   type StrategySpec,
 } from '../../../../lib/strategy-spec';
 
+import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
@@ -241,6 +243,8 @@ ${JSON.stringify(parents.map((parent, index) => ({
 }
 
 export async function POST(request: NextRequest) {
+  if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
+
   const controller = new AbortController();
   let timeout: ReturnType<typeof setTimeout> | undefined;
 

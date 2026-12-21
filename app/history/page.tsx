@@ -3,6 +3,8 @@
 
 import { useRef, useState } from 'react';
 
+type Timeframe = '1H' | '4H' | '1D';
+
 interface ImportResult {
   success: boolean;
   message: string;
@@ -20,6 +22,7 @@ interface ImportResult {
 export default function HistoryPage() {
   const [secret, setSecret] = useState('');
   const [pages, setPages] = useState('5');
+  const [timeframe, setTimeframe] = useState<Timeframe>('1H');
   const [loading, setLoading] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
@@ -56,6 +59,7 @@ export default function HistoryPage() {
           },
           body: JSON.stringify({
             secret,
+            timeframe,
             pages: Number(pages),
           }),
         });
@@ -130,7 +134,7 @@ export default function HistoryPage() {
       </h1>
 
       <p style={{ color: '#9ca3af', marginTop: '10px' }}>
-        OKX 과거 BTC 1시간봉 데이터를 Neon 데이터베이스에 저장합니다.
+        OKX 과거 BTC 1시간봉·4시간봉·1일봉 데이터를 OKX에서 Neon 데이터베이스로 수집합니다.
       </p>
 
       <section
@@ -168,6 +172,20 @@ export default function HistoryPage() {
             marginBottom: '20px',
           }}
         />
+
+        <label style={{ display: 'block', marginBottom: '8px' }}>
+          수집 시간봉
+        </label>
+        <select
+          value={timeframe}
+          onChange={(event) => setTimeframe(event.target.value as Timeframe)}
+          disabled={loading}
+          style={{ width: '100%', padding: '13px', borderRadius: '7px', border: '1px solid #4b5563', background: '#1f2937', color: 'white', marginBottom: '20px' }}
+        >
+          <option value="1H">1시간봉</option>
+          <option value="4H">4시간봉</option>
+          <option value="1D">1일봉</option>
+        </select>
 
         <label style={{ display: 'block', marginBottom: '8px' }}>
           배치당 수집 페이지 수
@@ -209,7 +227,7 @@ export default function HistoryPage() {
               cursor: 'pointer',
             }}
           >
-            BTC 자동 수집 시작
+            {timeframe} BTC 자동 수집 시작
           </button>
         ) : (
           <button

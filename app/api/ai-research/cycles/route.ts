@@ -2,12 +2,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
 
+import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const ALLOWED_TIMEFRAMES = ['1H', '4H', '1D'];
 
 export async function POST(request: NextRequest) {
+  if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
+
   try {
     const body = await request.json();
 

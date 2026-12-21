@@ -44,27 +44,31 @@ export default function IndicatorsPage() {
     }));
 
     try {
-      const response = await fetch('/api/indicators/calculate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          secret,
-          timeframe,
-        }),
-      });
+      let startIndex = 0;
+      let finalData: CalculationResult | null = null;
+      let batchNumber = 0;
 
-      const data = (await response.json()) as CalculationResult;
-
-      setResults((previous) => ({
-        ...previous,
-        [timeframe]: data,
-      }));
-
-      if (!response.ok) {
-        throw new Error(data.message || '지표 계산에 실패했습니다.');
+      while (true) {
+        batchNumber += 1;
+        const response = await fetch('/api/indicators/calculate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ secret, timeframe, startIndex, batchSize: 5000 }),
+        });
+        const data = (await response.json()) as CalculationResult & { nextIndex?: number; hasMore?: boolean };
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || '지표 계산에 실패했습니다.');
+        }
+        finalData = data;
+        setResults((previous) => ({ ...previous, [timeframe]: data }));
+        if (!data.hasMore) break;
+        if (typeof data.nextIndex !== 'number' || data.nextIndex <= startIndex || batchNumber >= 100) {
+          throw new Error('지표 계산 배치가 정상적으로 진행되지 않아 중지했습니다. 다시 시도해 주세요.');
+        }
+        startIndex = data.nextIndex;
       }
+
+      if (finalData) setResults((previous) => ({ ...previous, [timeframe]: finalData! }));
     } catch (error) {
       setResults((previous) => ({
         ...previous,

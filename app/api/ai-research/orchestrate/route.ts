@@ -2,6 +2,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
 
+import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
@@ -47,6 +49,7 @@ async function callInternalApi(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      'x-research-internal': process.env.MARKET_SIGNING_SECRET ?? '',
     },
     body: JSON.stringify(body),
     cache: 'no-store',
@@ -74,6 +77,8 @@ async function callInternalApi(
 }
 
 export async function POST(request: NextRequest) {
+  if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
+
   let cycleId: string | null = null;
   let lockAcquired = false;
 

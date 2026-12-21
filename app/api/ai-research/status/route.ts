@@ -2,9 +2,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '@/lib/db';
 
+import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
+
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
+  if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
+
   try {
     const cycleId = Number(request.nextUrl.searchParams.get('cycleId'));
 

@@ -11,13 +11,15 @@ import {
   type StrategyCandleSnapshot,
 } from '../../../../lib/strategy-market-data';
 
+import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
 const BATCH_SIZE = 5000;
 const MAX_CANDLES = 100000;
-const MAX_CANDIDATES = 10;
+const MAX_CANDIDATES_PER_REQUEST = 10;
 
 const BACKTEST_CONFIG = {
   initialCapital: 10000,
@@ -454,6 +456,8 @@ async function saveTestEvaluation(
 }
 
 export async function POST(request: NextRequest) {
+  if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
+
   try {
     let body: unknown;
 
@@ -564,19 +568,36 @@ export async function POST(request: NextRequest) {
             AND e.evaluation_stage = 'VALIDATION'
             AND e.passed = TRUE
         )
+        AND NOT EXISTS (
+          SELECT 1
+          FROM ai_strategy_evaluations t
+          WHERE t.candidate_id = c.id
+            AND t.dataset_role = 'TEST'
+            AND t.evaluation_stage = 'FINAL_TEST'
+        )
       ORDER BY c.id ASC
-      LIMIT ${MAX_CANDIDATES}
+      LIMIT ${MAX_CANDIDATES_PER_REQUEST}
     ` as CandidateRow[];
 
     if (candidates.length === 0) {
-      return jsonResponse(
-        {
-          success: false,
-          error:
-            '최종 TEST를 실행할 후보가 없습니다. TRAIN 및 VALIDATION을 통과한 전략이 필요합니다.',
-        },
-        422,
-      );
+      const eligibleRows = await sql`
+        SELECT COUNT(*)::int AS total
+        FROM ai_strategy_candidates c
+        WHERE c.cycle_id = ${cycleId}
+          AND c.status = 'PASSED'
+          AND EXISTS (
+            SELECT 1 FROM ai_strategy_evaluations e
+            WHERE e.candidate_id = c.id
+              AND e.dataset_role = 'VALIDATION'
+              AND e.evaluation_stage = 'VALIDATION'
+              AND e.passed = TRUE
+          )
+      `;
+      const eligibleTotal = Number(eligibleRows[0]?.total ?? 0);
+      if (eligibleTotal === 0) {
+        return jsonResponse({ success: false, error: '최종 TEST를 실행할 후보가 없습니다. TRAIN 및 VALIDATION을 통과한 전략이 필요합니다.' }, 422);
+      }
+      return jsonResponse({ success: true, message: '모든 적격 후보의 독립 TEST 평가가 이미 완료되었습니다.', cycleId, hasMore: false, summary: { evaluated: 0, passed: 0, rejected: 0, newlySaved: 0, reusedExisting: 0 } });
     }
 
     const timeframe = String(cycle.timeframe);
@@ -716,14 +737,36 @@ export async function POST(request: NextRequest) {
         item.reusedExistingResult === false,
     ).length;
 
+    const remainingRows = await sql`
+      SELECT COUNT(*)::int AS count
+      FROM ai_strategy_candidates c
+      WHERE c.cycle_id = ${cycleId}
+        AND c.status = 'PASSED'
+        AND EXISTS (
+          SELECT 1 FROM ai_strategy_evaluations e
+          WHERE e.candidate_id = c.id
+            AND e.dataset_role = 'VALIDATION'
+            AND e.evaluation_stage = 'VALIDATION'
+            AND e.passed = TRUE
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ai_strategy_evaluations t
+          WHERE t.candidate_id = c.id
+            AND t.dataset_role = 'TEST'
+            AND t.evaluation_stage = 'FINAL_TEST'
+        )
+    `;
+    const hasMore = Number(remainingRows[0]?.count ?? 0) > 0;
+
     const reusedCount = summaries.filter(
       (item) => item.reusedExistingResult === true,
     ).length;
 
     return jsonResponse({
       success: true,
-      message: '최종 독립 TEST 평가가 완료되었습니다.',
+      message: hasMore ? '최종 독립 TEST 일부 묶음 평가가 완료되었습니다.' : '최종 독립 TEST 평가가 모두 완료되었습니다.',
       cycleId,
+      hasMore,
       dataInfo: {
         instrument: 'BTC-USDT',
         timeframe,

@@ -2,6 +2,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
 
+import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +39,8 @@ function toNullableNumber(value: unknown): number | null {
 }
 
 export async function GET(request: NextRequest) {
+  if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
+
   try {
     const cycleId = parsePositiveId(
       request.nextUrl.searchParams.get('cycleId'),

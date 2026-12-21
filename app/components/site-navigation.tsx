@@ -32,6 +32,11 @@ const navigation = [
     description: '전략 성능 검증',
   },
   {
+    href: '/ai-research',
+    label: 'AI 전략 연구소',
+    description: '자동 연구·검증·최종 선정',
+  },
+  {
     href: '/ai-research/test',
     label: 'AI 연구 사이클',
     description: '새로운 연구 시작',
@@ -77,8 +82,8 @@ export default function SiteNavigation() {
         <nav className="site-nav" aria-label="주요 메뉴">
           {navigation.map((item) => {
             const active =
-              item.href === '/'
-                ? pathname === '/'
+              item.href === '/' || item.href === '/ai-research'
+                ? pathname === item.href
                 : pathname === item.href ||
                   pathname.startsWith(`${item.href}/`);
 
@@ -137,9 +142,9 @@ export default function SiteNavigation() {
               key={item.href}
               href={item.href}
               className={
-                pathname === item.href ||
-                (item.href !== '/' &&
-                  pathname.startsWith(`${item.href}/`))
+                ((item.href === '/' || item.href === '/ai-research')
+                  ? pathname === item.href
+                  : pathname === item.href || pathname.startsWith(`${item.href}/`))
                   ? 'active'
                   : ''
               }

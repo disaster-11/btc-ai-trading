@@ -1,7 +1,7 @@
 
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 type ResearchStatus = {
   success: boolean;
@@ -46,8 +46,42 @@ export default function AIResearchPage() {
   const [autoRunning, setAutoRunning] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [adminSecret, setAdminSecret] = useState('');
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
 
   const stopRequested = useRef(false);
+
+  useEffect(() => {
+    fetch('/api/ai-research/auth', { cache: 'no-store' })
+      .then((response) => response.json())
+      .then((result) => setAuthenticated(result.authenticated === true))
+      .catch(() => setAuthenticated(false))
+      .finally(() => setAuthLoading(false));
+  }, []);
+
+  async function login() {
+    setAuthLoading(true);
+    setError('');
+    try {
+      const response = await fetch('/api/ai-research/auth', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ secret: adminSecret }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.success !== true) throw new Error(result.error || '로그인에 실패했습니다.');
+      setAuthenticated(true);
+      setAdminSecret('');
+      setMessage('관리자 인증이 완료되었습니다.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '로그인에 실패했습니다.');
+    } finally { setAuthLoading(false); }
+  }
+
+  async function logout() {
+    await fetch('/api/ai-research/auth', { method: 'DELETE' });
+    setAuthenticated(false); setData(null); setMessage('로그아웃했습니다.');
+  }
 
   async function loadStatus(id = Number(cycleId)) {
     const response = await fetch(
@@ -184,6 +218,28 @@ export default function AIResearchPage() {
     );
   }
 
+  async function runFinalTest() {
+    const id = Number(cycleId);
+    if (!Number.isInteger(id) || id <= 0) { setError('올바른 연구 번호를 입력해 주세요.'); return; }
+    setLoading(true); setError(''); setMessage('독립 TEST 평가를 시작합니다.');
+    try {
+      let batch = 0;
+      let hasMore = true;
+      while (hasMore) {
+        batch += 1;
+        const response = await fetch('/api/ai-research/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cycleId: id }) });
+        const result = await response.json();
+        if (!response.ok || result.success !== true) throw new Error(result.error || '최종 TEST 평가에 실패했습니다.');
+        hasMore = result.hasMore === true;
+        setMessage(`독립 TEST 평가 진행 중... ${batch}번째 묶음 / 이번 묶음 ${result.summary?.evaluated ?? 0}개 처리`);
+        if (batch >= 100) throw new Error('안전 제한으로 100개 묶음 이후 중지했습니다. 상태를 확인한 뒤 다시 실행해 주세요.');
+      }
+      setMessage('독립 TEST 평가가 모두 완료되었습니다. 이제 최종 전략을 선정할 수 있습니다.');
+      await loadStatus(id);
+    } catch (err) { setError(err instanceof Error ? err.message : '최종 TEST 평가 중 오류가 발생했습니다.'); }
+    finally { setLoading(false); }
+  }
+
   async function selectStrategy() {
     const id = Number(cycleId);
 
@@ -257,6 +313,22 @@ export default function AIResearchPage() {
       </div>
 
       <section className="rounded-xl border p-5">
+        <h2 className="mb-3 text-lg font-semibold">관리자 인증</h2>
+        {authenticated ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-green-700">관리자 인증 완료 · 세션은 8시간 유지됩니다.</p>
+            <button onClick={logout} className="rounded-lg border px-4 py-2">로그아웃</button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-sm text-gray-500">Vercel 환경변수 HISTORY_IMPORT_SECRET에 등록한 관리자 비밀키를 입력하세요. 키는 브라우저에 저장하지 않습니다.</p>
+            <input type="password" value={adminSecret} onChange={(event) => setAdminSecret(event.target.value)} autoComplete="off" placeholder="관리자 비밀키" className="w-full rounded-lg border px-3 py-2" disabled={authLoading} />
+            <button onClick={login} disabled={authLoading || !adminSecret.trim()} className="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50">{authLoading ? '인증 확인 중...' : '로그인'}</button>
+          </div>
+        )}
+      </section>
+
+      {authenticated && <section className="rounded-xl border p-5">
         <h2 className="mb-3 text-lg font-semibold">연구 제어</h2>
 
         <label className="mb-2 block text-sm text-gray-600">
@@ -311,6 +383,14 @@ export default function AIResearchPage() {
           )}
 
           <button
+            onClick={runFinalTest}
+            disabled={loading || autoRunning}
+            className="rounded-lg border border-purple-600 px-4 py-2 text-purple-700 disabled:opacity-50"
+          >
+            독립 TEST 실행
+          </button>
+
+          <button
             onClick={selectStrategy}
             disabled={loading || autoRunning}
             className="rounded-lg border border-green-600 px-4 py-2 text-green-700 disabled:opacity-50"
@@ -330,9 +410,9 @@ export default function AIResearchPage() {
             {error}
           </p>
         )}
-      </section>
+      </section>}
 
-      {data && (
+      {authenticated && data && (
         <>
           <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border p-4">
