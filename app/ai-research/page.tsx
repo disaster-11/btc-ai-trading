@@ -1,7 +1,7 @@
 
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 type ResearchStatus = {
   success: boolean;
@@ -37,12 +37,17 @@ type ResearchStatus = {
   error: string | null;
 };
 
+const MAX_CALLS = 20;
+
 export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
   const [data, setData] = useState<ResearchStatus | null>(null);
   const [loading, setLoading] = useState(false);
+  const [autoRunning, setAutoRunning] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+
+  const stopRequested = useRef(false);
 
   async function loadStatus(id = Number(cycleId)) {
     const response = await fetch(
@@ -60,6 +65,24 @@ export default function AIResearchPage() {
     return result as ResearchStatus;
   }
 
+  async function runOneStep(id: number) {
+    const response = await fetch('/api/ai-research/orchestrate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ cycleId: id }),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || '연구 단계 실행에 실패했습니다.');
+    }
+
+    return result;
+  }
+
   async function runResearch() {
     const id = Number(cycleId);
 
@@ -68,44 +91,106 @@ export default function AIResearchPage() {
       return;
     }
 
+    stopRequested.current = false;
+    setAutoRunning(true);
     setLoading(true);
     setError('');
-    setMessage('연구 단계를 실행하고 있습니다.');
+    setMessage('연구 상태를 확인하고 있습니다.');
 
     try {
-      const response = await fetch('/api/ai-research/orchestrate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ cycleId: id }),
-      });
+      let status = await loadStatus(id);
 
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.error || '연구 실행에 실패했습니다.');
+      if (
+        status.progress.runStatus === 'COMPLETED' ||
+        status.cycle.status === 'COMPLETED'
+      ) {
+        setMessage('이 연구는 이미 완료되었습니다.');
+        return;
       }
 
-      setMessage(
-        result.message ||
-        '연구 단계가 실행되었습니다. 다음 단계를 진행할 수 있습니다.'
-      );
+      for (let step = 1; step <= MAX_CALLS; step++) {
+        if (stopRequested.current) {
+          setMessage('사용자 요청으로 반복 실행을 중지했습니다.');
+          break;
+        }
 
-      await loadStatus(id);
+        setMessage(
+          `연구 진행 중... (${step}/${MAX_CALLS} 단계 호출)`
+        );
+
+        const result = await runOneStep(id);
+
+        if (result.message) {
+          setMessage(String(result.message));
+        }
+
+        status = await loadStatus(id);
+
+        if (
+          status.progress.runStatus === 'COMPLETED' ||
+          status.cycle.status === 'COMPLETED'
+        ) {
+          setMessage('최대 5세대 연구가 완료되었습니다.');
+          break;
+        }
+
+        if (
+          status.progress.runStatus === 'FAILED' ||
+          status.progress.runStatus === 'PAUSED'
+        ) {
+          setMessage(
+            status.error ||
+            '연구가 일시 중지되었거나 실패했습니다. 오류 내용을 확인해 주세요.'
+          );
+          break;
+        }
+
+        if (stopRequested.current) {
+          setMessage('사용자 요청으로 반복 실행을 중지했습니다.');
+          break;
+        }
+
+        if (step === MAX_CALLS) {
+          setMessage(
+            '최대 호출 횟수에 도달했습니다. 상태를 확인하고 다시 실행해 주세요.'
+          );
+          break;
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
           : '연구 실행 중 오류가 발생했습니다.'
       );
+
+      try {
+        await loadStatus(id);
+      } catch {
+        // 상태 조회도 실패한 경우 기존 오류 메시지를 유지합니다.
+      }
     } finally {
+      setAutoRunning(false);
       setLoading(false);
     }
   }
 
+  function stopResearch() {
+    stopRequested.current = true;
+    setMessage(
+      '중지 요청을 전달했습니다. 현재 진행 중인 서버 작업이 끝나면 반복 실행을 멈춥니다.'
+    );
+  }
+
   async function selectStrategy() {
     const id = Number(cycleId);
+
+    if (!Number.isInteger(id) || id <= 0) {
+      setError('올바른 연구 번호를 입력해 주세요.');
+      return;
+    }
 
     setLoading(true);
     setError('');
@@ -126,8 +211,10 @@ export default function AIResearchPage() {
       if (result.status === 'WAIT') {
         setMessage(result.message);
       } else {
+        const selected = result.selectedStrategy;
+
         setMessage(
-          `${result.message}\n선정 전략: ${result.selectedStrategy.strategyName}\n수익률: ${result.selectedStrategy.totalReturnPct}%\n수익 팩터: ${result.selectedStrategy.profitFactor}\n최대 낙폭: ${result.selectedStrategy.maxDrawdownPct}%`
+          `${result.message}\n선정 전략: ${selected.strategyName}\n수익률: ${selected.totalReturnPct}%\n수익 팩터: ${selected.profitFactor}\n최대 낙폭: ${selected.maxDrawdownPct}%`
         );
       }
     } catch (err) {
@@ -180,13 +267,26 @@ export default function AIResearchPage() {
           type="number"
           min="1"
           value={cycleId}
+          disabled={autoRunning}
           onChange={(event) => setCycleId(event.target.value)}
           className="mb-4 w-full rounded-lg border px-3 py-2"
         />
 
         <div className="flex flex-wrap gap-3">
           <button
-            onClick={() => loadStatus()}
+            onClick={() => {
+              setLoading(true);
+              setError('');
+              loadStatus()
+                .catch((err) => {
+                  setError(
+                    err instanceof Error
+                      ? err.message
+                      : '상태 조회에 실패했습니다.'
+                  );
+                })
+                .finally(() => setLoading(false));
+            }}
             disabled={loading}
             className="rounded-lg border px-4 py-2 disabled:opacity-50"
           >
@@ -198,12 +298,21 @@ export default function AIResearchPage() {
             disabled={loading}
             className="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white disabled:opacity-50"
           >
-            {loading ? '실행 중...' : '연구 실행 / 다음 단계'}
+            {autoRunning ? '연구 진행 중...' : '5세대 자동 연구 시작'}
           </button>
+
+          {autoRunning && (
+            <button
+              onClick={stopResearch}
+              className="rounded-lg border border-red-600 px-4 py-2 text-red-700"
+            >
+              반복 실행 중지
+            </button>
+          )}
 
           <button
             onClick={selectStrategy}
-            disabled={loading}
+            disabled={loading || autoRunning}
             className="rounded-lg border border-green-600 px-4 py-2 text-green-700 disabled:opacity-50"
           >
             최종 전략 선정
@@ -310,6 +419,10 @@ export default function AIResearchPage() {
               </p>
             </section>
           )}
+
+          <p className="text-xs text-gray-500">
+            연구 번호: {data.cycle.id} · 사이클 상태: {label(data.cycle.status)}
+          </p>
         </>
       )}
     </main>
