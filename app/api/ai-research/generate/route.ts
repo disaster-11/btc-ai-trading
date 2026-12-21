@@ -14,6 +14,7 @@ export const maxDuration = 180;
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const REQUEST_TIMEOUT_MS = 150_000;
 const MAX_CANDIDATES = 10;
+const MAX_GENERATION = 5;
 
 type ResearchCycle = {
   id: string;
@@ -25,8 +26,20 @@ type ResearchCycle = {
   total_candidates: number;
 };
 
-type GeneratedResponse = {
-  candidates?: unknown[];
+type ParentCandidate = {
+  id: string;
+  strategy_name: string;
+  strategy_type: string;
+  hypothesis: string | null;
+  parameters: Record<string, unknown>;
+  entry_rules: Record<string, unknown>;
+  exit_rules: Record<string, unknown>;
+  train_metrics: Record<string, unknown>;
+};
+
+type GeneratedItem = {
+  parentIndex?: unknown;
+  strategy?: unknown;
 };
 
 function jsonResponse(
@@ -34,6 +47,10 @@ function jsonResponse(
   status = 200,
 ) {
   return NextResponse.json(data, { status });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function extractJson(text: string): string | null {
@@ -49,9 +66,7 @@ function extractJson(text: string): string | null {
     const start = cleaned.indexOf('{');
     const end = cleaned.lastIndexOf('}');
 
-    if (start < 0 || end <= start) {
-      return null;
-    }
+    if (start < 0 || end <= start) return null;
 
     const candidate = cleaned.slice(start, end + 1);
 
@@ -64,55 +79,71 @@ function extractJson(text: string): string | null {
   }
 }
 
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(',')}]`;
+  }
+
+  if (isRecord(value)) {
+    const keys = Object.keys(value).sort();
+    return `{${keys.map((key) =>
+      `${JSON.stringify(key)}:${stableStringify(value[key])}`
+    ).join(',')}}`;
+  }
+
+  return JSON.stringify(value) ?? 'null';
+}
+
+function strategyFingerprint(strategy: StrategySpec): string {
+  return stableStringify({
+    direction: strategy.direction,
+    strategyType: strategy.strategyType,
+    entry: strategy.entry,
+    exit: strategy.exit,
+    risk: strategy.risk,
+  });
+}
+
 function buildSystemInstruction(
   timeframe: string,
   candidateCount: number,
+  generation: number,
+  parents: ParentCandidate[],
 ): string {
-  return `
+  const baseRules = `
 너는 BTC-USDT 자동매매 전략을 연구하는 퀀트 전략 연구 AI다.
 
-목표:
-서로 다른 시장 원리와 진입 논리를 가진 전략 후보 ${candidateCount}개를 생성한다.
-
-모든 전략은 다음 조건을 반드시 지켜야 한다.
+반드시 다음 규칙을 지켜라.
 
 1. 출력은 JSON 객체 하나만 반환한다.
-2. 마크다운이나 코드 블록, 설명을 JSON 바깥에 추가하지 않는다.
-3. candidates 배열에 정확히 ${candidateCount}개의 전략을 넣는다.
+2. 마크다운이나 코드 블록을 JSON 바깥에 추가하지 않는다.
+3. 전략은 정확히 ${candidateCount}개 생성한다.
 4. 모든 전략의 instrument는 "BTC-USDT"다.
 5. 모든 전략의 timeframe은 "${timeframe}"이다.
 6. specVersion은 숫자 1이다.
-7. direction은 "LONG_ONLY", "SHORT_ONLY", "BOTH" 중 하나다.
-8. strategyType은 다음 중 하나다.
-   "TREND_FOLLOWING", "MOMENTUM", "MEAN_REVERSION",
-   "VOLATILITY", "VOLUME", "PRICE_ACTION", "HYBRID"
-9. 필드 이름은 아래 허용 목록에서만 선택한다.
+7. direction은 LONG_ONLY, SHORT_ONLY, BOTH 중 하나다.
+8. strategyType은 TREND_FOLLOWING, MOMENTUM, MEAN_REVERSION,
+   VOLATILITY, VOLUME, PRICE_ACTION, HYBRID 중 하나다.
+9. 필드 허용 목록:
    open, high, low, close, volume,
    ema_20, ema_50, ema_200,
    rsi_14, macd, macd_signal, macd_histogram,
    atr_14, volume_sma_20,
    return_1, return_3, return_6, return_24
-10. 연산자는 GT, GTE, LT, LTE, EQ, CROSS_ABOVE, CROSS_BELOW만 사용한다.
-11. 각 진입 조건 그룹의 logic은 ALL 또는 ANY다.
-12. 각 진입 조건 그룹에는 1~20개의 conditions가 있어야 한다.
+10. 연산자 허용 목록:
+    GT, GTE, LT, LTE, EQ, CROSS_ABOVE, CROSS_BELOW
+11. 조건 그룹 logic은 ALL 또는 ANY다.
+12. 각 조건 그룹의 conditions는 1~20개다.
 13. LONG_ONLY는 entry.long만 사용한다.
 14. SHORT_ONLY는 entry.short만 사용한다.
 15. BOTH는 entry.long과 entry.short를 모두 사용한다.
-16. 조건의 left와 right는 FIELD 또는 NUMBER 형태다.
-17. FIELD 예시: {"type":"FIELD","value":"close"}
-18. NUMBER 예시: {"type":"NUMBER","value":50}
-19. 손절 stopLossPct와 익절 takeProfitPct는 0.001~0.2 사이의 비율이다.
-    예: 0.02는 2%다.
-20. maxHoldingBars는 1~1000 사이의 정수다.
-21. positionSizePct는 1~100 사이의 숫자다.
-22. 이름은 1~80자, 설명은 1~500자, 가설은 1~1000자다.
-23. 모든 숫자는 유한한 숫자여야 한다.
-24. 미래 데이터를 참조하거나 미래 봉을 미리 아는 조건을 만들지 않는다.
-25. 서로 사실상 동일한 전략을 이름만 바꿔 반복하지 않는다.
-26. 추세 추종, 모멘텀, 평균 회귀, 변동성, 거래량, 가격 행동 등
-    서로 다른 가설을 활용해 전략을 다양화한다.
-27. 과거 수익이나 승률을 실제로 검증한 것처럼 주장하지 않는다.
-28. 전략은 연구 후보일 뿐이며 실제 주문을 실행하지 않는다.
+16. 손절과 익절 비율은 0.001~0.2다.
+17. maxHoldingBars는 1~1000 정수다.
+18. positionSizePct는 1~100이다.
+19. 미래 데이터나 미래 봉을 참조하지 않는다.
+20. 과거 수익이나 승률을 검증한 것처럼 주장하지 않는다.
+21. 전략은 연구 후보이며 실제 주문을 실행하지 않는다.
+22. 기존 전략과 사실상 동일한 규칙을 이름만 바꿔 만들지 않는다.
 
 각 전략은 다음 구조를 정확히 따른다.
 
@@ -147,15 +178,62 @@ function buildSystemInstruction(
     "positionSizePct": 10
   }
 }
+`;
 
-BOTH 방향의 경우 entry에 long과 short 그룹을 모두 넣는다.
-SHORT_ONLY의 경우 entry.short만 넣는다.
+  if (generation === 1) {
+    return `
+${baseRules}
 
-반드시 아래 최상위 구조를 사용한다.
+현재는 1세대다.
+서로 다른 시장 원리와 진입 논리를 가진 신규 전략 ${candidateCount}개를 생성한다.
+추세 추종, 모멘텀, 평균 회귀, 변동성, 거래량, 가격 행동 등을 다양하게 활용한다.
 
+출력 형식:
 {
   "candidates": [
     전략 객체
+  ]
+}
+`;
+  }
+
+  return `
+${baseRules}
+
+현재는 ${generation}세대다.
+
+아래 부모 전략과 TRAIN 평가 결과를 참고해 개선 전략을 생성한다.
+
+개선 원칙:
+1. 각 후보는 부모 전략 중 하나를 기반으로 개선한다.
+2. 출력의 parentIndex는 아래 부모 목록의 1부터 시작하는 번호다.
+3. 부모의 진입 조건, 청산 조건, 위험 설정 중 최소 하나를 실질적으로 개선한다.
+4. 부모 전략을 이름만 바꾸거나 숫자만 미세하게 바꿔 복제하지 않는다.
+5. TRAIN 평가에서 드러난 약점을 개선하되, 과도한 조건 추가로 복잡하게 만들지 않는다.
+6. 서로 다른 부모를 선택하거나 서로 다른 개선 방향을 사용한다.
+7. TRAIN 결과는 과거 데이터의 참고 정보일 뿐 미래 성과를 보장하지 않는다.
+8. VALIDATION 및 TEST 결과는 제공되지 않으며 추측해서는 안 된다.
+9. 부모 전략의 규칙을 그대로 유지하는 단순 복제는 금지한다.
+
+부모 전략 데이터:
+${JSON.stringify(parents.map((parent, index) => ({
+    parentIndex: index + 1,
+    strategyName: parent.strategy_name,
+    strategyType: parent.strategy_type,
+    hypothesis: parent.hypothesis,
+    parameters: parent.parameters,
+    entry: parent.entry_rules,
+    exit: parent.exit_rules,
+    trainMetrics: parent.train_metrics,
+  })))}
+
+출력 형식:
+{
+  "candidates": [
+    {
+      "parentIndex": 1,
+      "strategy": 전략 객체
+    }
   ]
 }
 `;
@@ -177,23 +255,19 @@ export async function POST(request: NextRequest) {
 
     const body: unknown = await request.json();
 
-    if (
-      !body ||
-      typeof body !== 'object' ||
-      Array.isArray(body)
-    ) {
+    if (!isRecord(body)) {
       return jsonResponse(
         { success: false, error: '요청 데이터 형식이 올바르지 않습니다.' },
         400,
       );
     }
 
-    const cycleIdValue = (body as Record<string, unknown>).cycleId;
+    const cycleIdValue = body.cycleId;
+    const generationValue = body.generation ?? 1;
 
     if (
       !(
-        (typeof cycleIdValue === 'string' &&
-          /^\d+$/.test(cycleIdValue)) ||
+        (typeof cycleIdValue === 'string' && /^\d+$/.test(cycleIdValue)) ||
         (typeof cycleIdValue === 'number' &&
           Number.isSafeInteger(cycleIdValue) &&
           cycleIdValue > 0)
@@ -205,7 +279,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (
+      typeof generationValue !== 'number' ||
+      !Number.isInteger(generationValue) ||
+      generationValue < 1 ||
+      generationValue > MAX_GENERATION
+    ) {
+      return jsonResponse(
+        { success: false, error: '세대는 1~5 사이의 정수여야 합니다.' },
+        400,
+      );
+    }
+
     const cycleId = String(cycleIdValue);
+    const generation = generationValue;
     const sql = getDatabase();
 
     const cycles = await sql`
@@ -251,40 +338,142 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const existing = await sql`
+    const existingGenerationRows = await sql`
       SELECT COUNT(*)::int AS count
       FROM ai_strategy_candidates
       WHERE cycle_id = ${cycleId}
+        AND generation = ${generation}
     `;
 
-    const existingCount = Number(existing[0]?.count ?? 0);
+    const existingGenerationCount = Number(
+      existingGenerationRows[0]?.count ?? 0,
+    );
 
-    if (existingCount > 0) {
+    if (existingGenerationCount > 0) {
       return jsonResponse(
         {
           success: false,
-          error: '이 연구 사이클에는 이미 전략 후보가 저장되어 있습니다. 중복 생성을 방지했습니다.',
+          error: `${generation}세대 후보가 이미 존재합니다. 중복 생성을 방지했습니다.`,
           cycleId,
-          existingCandidates: existingCount,
+          generation,
+          existingCandidates: existingGenerationCount,
         },
         409,
       );
     }
 
     const config =
-      cycle.research_config &&
-      typeof cycle.research_config === 'object'
-        ? cycle.research_config
-        : {};
+      isRecord(cycle.research_config) ? cycle.research_config : {};
 
     const requestedCount = Number(config.candidateCount ?? 10);
-
     const candidateCount =
       Number.isInteger(requestedCount) &&
       requestedCount >= 1 &&
       requestedCount <= MAX_CANDIDATES
         ? requestedCount
         : MAX_CANDIDATES;
+
+    let parents: ParentCandidate[] = [];
+
+    if (generation > 1) {
+      const previousGeneration = generation - 1;
+
+      const previousPending = await sql`
+        SELECT COUNT(*)::int AS count
+        FROM ai_strategy_candidates
+        WHERE cycle_id = ${cycleId}
+          AND generation = ${previousGeneration}
+          AND status = 'GENERATED'
+      `;
+
+      if (Number(previousPending[0]?.count ?? 0) > 0) {
+        return jsonResponse(
+          {
+            success: false,
+            error: `${previousGeneration}세대 후보 평가가 아직 완료되지 않았습니다.`,
+          },
+          409,
+        );
+      }
+
+      const parentRows = await sql`
+        SELECT
+          c.id,
+          c.strategy_name,
+          c.strategy_type,
+          c.hypothesis,
+          c.parameters,
+          c.entry_rules,
+          c.exit_rules,
+          e.metrics AS train_metrics
+        FROM ai_strategy_candidates c
+        INNER JOIN ai_strategy_evaluations e
+          ON e.candidate_id = c.id
+          AND e.dataset_role = 'TRAIN'
+        WHERE c.cycle_id = ${cycleId}
+          AND c.generation = ${previousGeneration}
+        ORDER BY
+          e.profit_factor DESC NULLS LAST,
+          e.total_return_pct DESC NULLS LAST
+        LIMIT ${MAX_CANDIDATES}
+      `;
+
+      parents = parentRows.map((row) => ({
+        id: String(row.id),
+        strategy_name: String(row.strategy_name),
+        strategy_type: String(row.strategy_type),
+        hypothesis: row.hypothesis ? String(row.hypothesis) : null,
+        parameters: isRecord(row.parameters) ? row.parameters : {},
+        entry_rules: isRecord(row.entry_rules) ? row.entry_rules : {},
+        exit_rules: isRecord(row.exit_rules) ? row.exit_rules : {},
+        train_metrics: isRecord(row.train_metrics) ? row.train_metrics : {},
+      }));
+
+      if (parents.length === 0) {
+        return jsonResponse(
+          {
+            success: false,
+            error: '이전 세대의 TRAIN 평가 결과가 없어 개선 전략을 만들 수 없습니다.',
+          },
+          422,
+        );
+      }
+    }
+
+    const existingRows = await sql`
+      SELECT
+        strategy_name,
+        strategy_type,
+        parameters,
+        entry_rules,
+        exit_rules
+      FROM ai_strategy_candidates
+      WHERE cycle_id = ${cycleId}
+    `;
+
+    const seenFingerprints = new Set<string>();
+    const seenNames = new Set<string>();
+
+    for (const row of existingRows) {
+      const parameters = isRecord(row.parameters) ? row.parameters : {};
+
+      seenNames.add(String(row.strategy_name).trim().toLowerCase());
+
+      seenFingerprints.add(stableStringify({
+        direction: parameters.direction,
+        strategyType: row.strategy_type,
+        entry: row.entry_rules,
+        exit: row.exit_rules,
+        risk: parameters.risk,
+      }));
+    }
+
+    const systemInstruction = buildSystemInstruction(
+      cycle.timeframe,
+      candidateCount,
+      generation,
+      parents,
+    );
 
     await sql`
       UPDATE ai_research_cycles
@@ -294,11 +483,6 @@ export async function POST(request: NextRequest) {
       WHERE id = ${cycleId}
     `;
 
-    const systemInstruction = buildSystemInstruction(
-      cycle.timeframe,
-      candidateCount,
-    );
-
     const requestPayload = {
       systemInstruction: {
         parts: [{ text: systemInstruction }],
@@ -306,25 +490,21 @@ export async function POST(request: NextRequest) {
       contents: [
         {
           role: 'user',
-          parts: [
-            {
-              text:
-                `BTC-USDT ${cycle.timeframe} 전략 후보 ${candidateCount}개를 생성해라. ` +
-                '서로 다른 가설과 진입 논리를 사용하고 지정된 JSON 규격을 엄격히 지켜라.',
-            },
-          ],
+          parts: [{
+            text:
+              `BTC-USDT ${cycle.timeframe} ${generation}세대 전략 후보 ` +
+              `${candidateCount}개를 생성해라. JSON 출력 규칙을 지켜라.`,
+          }],
         },
       ],
       generationConfig: {
         responseMimeType: 'application/json',
-        maxOutputTokens: 12000,
-        temperature: 0.8,
+        maxOutputTokens: 16000,
+        temperature: generation === 1 ? 0.8 : 0.7,
       },
     };
 
-    timeout = setTimeout(() => {
-      controller.abort();
-    }, REQUEST_TIMEOUT_MS);
+    timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
     const geminiResponse = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
@@ -343,7 +523,7 @@ export async function POST(request: NextRequest) {
 
     if (!geminiResponse.ok) {
       console.error(
-        'Gemini candidate generation error:',
+        'Gemini generation error:',
         geminiResponse.status,
         responseText.slice(0, 1500),
       );
@@ -385,7 +565,9 @@ export async function POST(request: NextRequest) {
       throw new Error('Gemini 전략 결과가 올바른 JSON 형식이 아닙니다.');
     }
 
-    const generated: GeneratedResponse = JSON.parse(jsonText);
+    const generated = JSON.parse(jsonText) as {
+      candidates?: unknown[];
+    };
 
     if (!Array.isArray(generated.candidates)) {
       throw new Error('전략 후보 배열이 존재하지 않습니다.');
@@ -395,6 +577,8 @@ export async function POST(request: NextRequest) {
       id: string;
       name: string;
       strategyType: string;
+      generation: number;
+      parentCandidateId: string | null;
     }> = [];
 
     const rejectedCandidates: Array<{
@@ -402,17 +586,42 @@ export async function POST(request: NextRequest) {
       errors: string[];
     }> = [];
 
-    const seenStrategies = new Set<string>();
-    const seenNames = new Set<string>();
+    for (let index = 0; index < generated.candidates.length; index++) {
+      const rawItem = generated.candidates[index];
 
-    for (
-      let index = 0;
-      index < generated.candidates.length;
-      index++
-    ) {
-      const rawCandidate = generated.candidates[index];
+      let rawStrategy: unknown = rawItem;
+      let parentCandidateId: string | null = null;
 
-      const validation = validateStrategySpec(rawCandidate);
+      if (generation > 1) {
+        if (!isRecord(rawItem)) {
+          rejectedCandidates.push({
+            index: index + 1,
+            errors: ['개선 후보 형식이 올바르지 않습니다.'],
+          });
+          continue;
+        }
+
+        const item = rawItem as GeneratedItem;
+        const parentIndex = item.parentIndex;
+
+        if (
+          typeof parentIndex !== 'number' ||
+          !Number.isInteger(parentIndex) ||
+          parentIndex < 1 ||
+          parentIndex > parents.length
+        ) {
+          rejectedCandidates.push({
+            index: index + 1,
+            errors: ['유효하지 않은 부모 전략 번호입니다.'],
+          });
+          continue;
+        }
+
+        rawStrategy = item.strategy;
+        parentCandidateId = parents[parentIndex - 1].id;
+      }
+
+      const validation = validateStrategySpec(rawStrategy);
 
       if (!validation.valid || !validation.strategy) {
         rejectedCandidates.push({
@@ -422,7 +631,7 @@ export async function POST(request: NextRequest) {
         continue;
       }
 
-      const strategy: StrategySpec = validation.strategy;
+      const strategy = validation.strategy;
 
       if (
         strategy.instrument !== cycle.instrument ||
@@ -440,40 +649,36 @@ export async function POST(request: NextRequest) {
       if (seenNames.has(normalizedName)) {
         rejectedCandidates.push({
           index: index + 1,
-          errors: ['중복된 전략 이름입니다.'],
+          errors: ['연구 사이클 내 중복된 전략 이름입니다.'],
         });
         continue;
       }
 
-      const strategyFingerprint = JSON.stringify({
-        direction: strategy.direction,
-        strategyType: strategy.strategyType,
-        entry: strategy.entry,
-        exit: strategy.exit,
-        risk: strategy.risk,
-      });
+      const fingerprint = strategyFingerprint(strategy);
 
-      if (seenStrategies.has(strategyFingerprint)) {
+      if (seenFingerprints.has(fingerprint)) {
         rejectedCandidates.push({
           index: index + 1,
-          errors: ['기존 후보와 진입 및 청산 규칙이 동일합니다.'],
+          errors: ['연구 사이클 내 기존 후보와 규칙이 동일합니다.'],
         });
         continue;
       }
 
       seenNames.add(normalizedName);
-      seenStrategies.add(strategyFingerprint);
+      seenFingerprints.add(fingerprint);
 
       const parameters = {
         specVersion: strategy.specVersion,
         description: strategy.description,
         direction: strategy.direction,
+        timeframe: strategy.timeframe,
         risk: strategy.risk,
       };
 
       const inserted = await sql`
         INSERT INTO ai_strategy_candidates (
           cycle_id,
+          parent_candidate_id,
           strategy_name,
           strategy_version,
           generation,
@@ -488,9 +693,10 @@ export async function POST(request: NextRequest) {
         )
         VALUES (
           ${cycleId},
+          ${parentCandidateId},
           ${strategy.name},
           ${String(STRATEGY_SPEC_VERSION)},
-          1,
+          ${generation},
           ${strategy.strategyType},
           ${strategy.hypothesis},
           ${JSON.stringify(parameters)}::jsonb,
@@ -509,29 +715,30 @@ export async function POST(request: NextRequest) {
         id: String(saved.id),
         name: String(saved.strategy_name),
         strategyType: String(saved.strategy_type),
+        generation,
+        parentCandidateId,
       });
     }
 
-    await sql`
-      UPDATE ai_research_cycles
-      SET
-        total_candidates = ${savedCandidates.length},
-        completed_candidates = 0
-      WHERE id = ${cycleId}
-    `;
-
-    if (savedCandidates.length === 0) {
+    if (savedCandidates.length > 0) {
       await sql`
         UPDATE ai_research_cycles
-        SET status = 'FAILED'
+        SET total_candidates = (
+          SELECT COUNT(*)::int
+          FROM ai_strategy_candidates
+          WHERE cycle_id = ${cycleId}
+        )
         WHERE id = ${cycleId}
       `;
+    }
 
+    if (savedCandidates.length === 0) {
       return jsonResponse(
         {
           success: false,
-          error: '검증을 통과한 전략 후보가 없습니다.',
+          error: '검증 및 중복 검사를 통과한 전략 후보가 없습니다.',
           cycleId,
+          generation,
           generatedCount: generated.candidates.length,
           savedCount: 0,
           rejectedCandidates,
@@ -542,8 +749,9 @@ export async function POST(request: NextRequest) {
 
     return jsonResponse({
       success: true,
-      message: 'AI 전략 후보 생성 및 데이터베이스 저장이 완료되었습니다.',
+      message: `${generation}세대 전략 후보 생성 및 저장이 완료되었습니다.`,
       cycleId,
+      generation,
       requestedCount: candidateCount,
       generatedCount: generated.candidates.length,
       savedCount: savedCandidates.length,
@@ -573,8 +781,6 @@ export async function POST(request: NextRequest) {
       500,
     );
   } finally {
-    if (timeout) {
-      clearTimeout(timeout);
-    }
+    if (timeout) clearTimeout(timeout);
   }
 }
