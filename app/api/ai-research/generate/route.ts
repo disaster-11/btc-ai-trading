@@ -86,6 +86,7 @@ function stableStringify(value: unknown): string {
 
   if (isRecord(value)) {
     const keys = Object.keys(value).sort();
+
     return `{${keys.map((key) =>
       `${JSON.stringify(key)}:${stableStringify(value[key])}`
     ).join(',')}}`;
@@ -366,6 +367,7 @@ export async function POST(request: NextRequest) {
       isRecord(cycle.research_config) ? cycle.research_config : {};
 
     const requestedCount = Number(config.candidateCount ?? 10);
+
     const candidateCount =
       Number.isInteger(requestedCount) &&
       requestedCount >= 1 &&
@@ -396,6 +398,8 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      // TRAIN 평가를 통과한 전략만 다음 세대의 부모로 사용한다.
+      // VALIDATION 및 TEST 결과는 조회하거나 AI에 전달하지 않는다.
       const parentRows = await sql`
         SELECT
           c.id,
@@ -410,6 +414,8 @@ export async function POST(request: NextRequest) {
         INNER JOIN ai_strategy_evaluations e
           ON e.candidate_id = c.id
           AND e.dataset_role = 'TRAIN'
+          AND e.evaluation_stage = 'TRAINING'
+          AND e.passed = TRUE
         WHERE c.cycle_id = ${cycleId}
           AND c.generation = ${previousGeneration}
         ORDER BY
@@ -433,7 +439,7 @@ export async function POST(request: NextRequest) {
         return jsonResponse(
           {
             success: false,
-            error: '이전 세대의 TRAIN 평가 결과가 없어 개선 전략을 만들 수 없습니다.',
+            error: '이전 세대에서 TRAIN 평가를 통과한 전략이 없어 개선 전략을 만들 수 없습니다.',
           },
           422,
         );
@@ -504,7 +510,10 @@ export async function POST(request: NextRequest) {
       },
     };
 
-    timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    timeout = setTimeout(
+      () => controller.abort(),
+      REQUEST_TIMEOUT_MS,
+    );
 
     const geminiResponse = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
