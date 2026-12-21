@@ -1,17 +1,17 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
-
-import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
+import {
+  isResearchAuthorized,
+  unauthorizedResearchResponse,
+} from '../../../../lib/research-auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
-
 const MAX_GENERATIONS = 5;
 const LOCK_MINUTES = 10;
-
 
 function response(
   data: Record<string, unknown>,
@@ -49,7 +49,10 @@ async function callInternalApi(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-research-internal': process.env.MARKET_SIGNING_SECRET ?? '',
+      'x-research-internal':
+        process.env.MARKET_SIGNING_SECRET ?? '',
+      'x-vercel-protection-bypass':
+        process.env.VERCEL_AUTOMATION_BYPASS_SECRET ?? '',
     },
     body: JSON.stringify(body),
     cache: 'no-store',
@@ -60,7 +63,9 @@ async function callInternalApi(
   try {
     data = await result.json();
   } catch {
-    throw new Error(`${path} 응답을 JSON으로 해석할 수 없습니다.`);
+    throw new Error(
+      `${path} 응답을 JSON으로 해석할 수 없습니다.`,
+    );
   }
 
   if (!result.ok || data.success !== true) {
@@ -77,7 +82,9 @@ async function callInternalApi(
 }
 
 export async function POST(request: NextRequest) {
-  if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
+  if (!isResearchAuthorized(request)) {
+    return unauthorizedResearchResponse();
+  }
 
   let cycleId: string | null = null;
   let lockAcquired = false;
@@ -91,7 +98,10 @@ export async function POST(request: NextRequest) {
       body = await request.json();
     } catch {
       return response(
-        { success: false, error: '요청 JSON이 올바르지 않습니다.' },
+        {
+          success: false,
+          error: '요청 JSON이 올바르지 않습니다.',
+        },
         400,
       );
     }
@@ -102,7 +112,10 @@ export async function POST(request: NextRequest) {
       Array.isArray(body)
     ) {
       return response(
-        { success: false, error: '요청 데이터가 올바르지 않습니다.' },
+        {
+          success: false,
+          error: '요청 데이터가 올바르지 않습니다.',
+        },
         400,
       );
     }
@@ -113,7 +126,10 @@ export async function POST(request: NextRequest) {
 
     if (!cycleId) {
       return response(
-        { success: false, error: '올바른 cycleId가 필요합니다.' },
+        {
+          success: false,
+          error: '올바른 cycleId가 필요합니다.',
+        },
         400,
       );
     }
@@ -127,7 +143,10 @@ export async function POST(request: NextRequest) {
 
     if (cycles.length === 0) {
       return response(
-        { success: false, error: '연구 사이클을 찾을 수 없습니다.' },
+        {
+          success: false,
+          error: '연구 사이클을 찾을 수 없습니다.',
+        },
         404,
       );
     }
@@ -139,7 +158,10 @@ export async function POST(request: NextRequest) {
       !['1H', '4H', '1D'].includes(String(cycle.timeframe))
     ) {
       return response(
-        { success: false, error: '지원하지 않는 연구 대상입니다.' },
+        {
+          success: false,
+          error: '지원하지 않는 연구 대상입니다.',
+        },
         400,
       );
     }
@@ -222,7 +244,9 @@ export async function POST(request: NextRequest) {
       `;
 
       if (current.length === 0) {
-        throw new Error('자동 연구 실행 정보를 찾을 수 없습니다.');
+        throw new Error(
+          '자동 연구 실행 정보를 찾을 수 없습니다.',
+        );
       }
 
       return response(
@@ -249,7 +273,9 @@ export async function POST(request: NextRequest) {
       generation > MAX_GENERATIONS ||
       maxGenerations !== MAX_GENERATIONS
     ) {
-      throw new Error('자동 연구 세대 설정이 올바르지 않습니다.');
+      throw new Error(
+        '자동 연구 세대 설정이 올바르지 않습니다.',
+      );
     }
 
     const candidates = await sql`
@@ -263,8 +289,12 @@ export async function POST(request: NextRequest) {
         AND generation = ${generation}
     `;
 
-    const generationTotal = Number(candidates[0]?.total ?? 0);
-    const pendingCount = Number(candidates[0]?.pending ?? 0);
+    const generationTotal = Number(
+      candidates[0]?.total ?? 0,
+    );
+    const pendingCount = Number(
+      candidates[0]?.pending ?? 0,
+    );
 
     const origin = request.nextUrl.origin;
 
@@ -318,7 +348,9 @@ export async function POST(request: NextRequest) {
           AND status = 'GENERATED'
       `;
 
-      const remainingCount = Number(remaining[0]?.count ?? 0);
+      const remainingCount = Number(
+        remaining[0]?.count ?? 0,
+      );
 
       if (remainingCount > 0) {
         await sql`
@@ -359,8 +391,12 @@ export async function POST(request: NextRequest) {
         AND generation = ${generation}
     `;
 
-    const finalTotal = Number(finalCounts[0]?.total ?? 0);
-    const finalPending = Number(finalCounts[0]?.pending ?? 0);
+    const finalTotal = Number(
+      finalCounts[0]?.total ?? 0,
+    );
+    const finalPending = Number(
+      finalCounts[0]?.pending ?? 0,
+    );
 
     if (finalTotal === 0 || finalPending > 0) {
       throw new Error(
@@ -440,7 +476,10 @@ export async function POST(request: NextRequest) {
       nextStep: 'FINAL_TEST_REVIEW',
     });
   } catch (error) {
-    console.error('AI research orchestration error:', error);
+    console.error(
+      'AI research orchestration error:',
+      error,
+    );
 
     if (cycleId && lockAcquired) {
       try {
