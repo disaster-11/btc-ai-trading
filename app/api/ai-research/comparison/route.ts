@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
         instrument,
         timeframe,
         status,
-        candidate_count,
+        total_candidates AS candidate_count,
         completed_candidates
       FROM ai_research_cycles
       WHERE id = ${cycleId}
