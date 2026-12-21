@@ -86,13 +86,14 @@ function parsePositiveId(value: unknown): string | null {
 
 function reconstructStrategy(
   candidate: CandidateRow,
+  cycleTimeframe: string,
 ): unknown {
   return {
     specVersion: candidate.parameters.specVersion,
     name: candidate.strategy_name,
     description: candidate.parameters.description,
     instrument: 'BTC-USDT',
-    timeframe: candidate.parameters.timeframe,
+    timeframe: cycleTimeframe,
     direction: candidate.parameters.direction,
     strategyType: candidate.strategy_type,
     hypothesis: candidate.hypothesis,
@@ -462,7 +463,7 @@ export async function POST(request: NextRequest) {
       const candidateId = String(candidate.id);
 
       const validation = validateStrategySpec(
-        reconstructStrategy(candidate),
+        reconstructStrategy(candidate, timeframe),
       );
 
       if (!validation.valid || !validation.strategy) {
