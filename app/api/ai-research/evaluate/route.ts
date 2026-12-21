@@ -35,6 +35,23 @@ type CandidateRow = {
   exit_rules: Record<string, unknown>;
 };
 
+type EvaluationMetrics = {
+  totalReturnPct: number | null;
+  maxDrawdownPct: number | null;
+  winRate: number | null;
+  profitFactor: number | null;
+  totalTrades: number | null;
+  totalFees: number | null;
+  slippageCost: number | null;
+  rawResult?: Record<string, unknown>;
+};
+
+type EvaluationOutcome = {
+  passed: boolean;
+  rejectionReason: string | null;
+  metrics: EvaluationMetrics;
+};
+
 type EvaluationSummary = {
   candidateId: string;
   strategyName: string;
@@ -43,7 +60,7 @@ type EvaluationSummary = {
   passed: boolean;
   rejectionReason: string | null;
   datasetRole: string;
-  metrics?: Record<string, unknown>;
+  metrics?: EvaluationMetrics;
   errors?: string[];
 };
 
@@ -121,9 +138,21 @@ function getMetric(
   return null;
 }
 
+function toNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  const numberValue = Number(value);
+
+  return Number.isFinite(numberValue)
+    ? numberValue
+    : null;
+}
+
 function evaluateMetrics(
   result: Record<string, unknown>,
-) {
+): EvaluationOutcome {
   const totalReturnPct = getMetric(result, [
     'totalReturnPct',
     'total_return_pct',
@@ -161,7 +190,7 @@ function evaluateMetrics(
     'slippage_cost',
   ]);
 
-  const metrics = {
+  const metrics: EvaluationMetrics = {
     totalReturnPct,
     maxDrawdownPct,
     winRate,
@@ -321,6 +350,119 @@ async function loadCandles(
   return { candles, totalRecords };
 }
 
+async function loadExistingEvaluation(
+  sql: ReturnType<typeof getDatabase>,
+  candidateId: string,
+  stage: string,
+): Promise<EvaluationOutcome | null> {
+  const rows = await sql`
+    SELECT
+      total_return_pct,
+      max_drawdown_pct,
+      win_rate,
+      profit_factor,
+      total_trades,
+      total_fees,
+      slippage_cost,
+      passed,
+      rejection_reason
+    FROM ai_strategy_evaluations
+    WHERE candidate_id = ${candidateId}
+      AND evaluation_stage = ${stage}
+    ORDER BY created_at DESC
+    LIMIT 1
+  `;
+
+  if (rows.length === 0) {
+    return null;
+  }
+
+  const row = rows[0];
+
+  return {
+    passed: row.passed === true,
+    rejectionReason:
+      row.rejection_reason === null
+        ? null
+        : String(row.rejection_reason),
+    metrics: {
+      totalReturnPct: toNullableNumber(row.total_return_pct),
+      maxDrawdownPct: toNullableNumber(row.max_drawdown_pct),
+      winRate: toNullableNumber(row.win_rate),
+      profitFactor: toNullableNumber(row.profit_factor),
+      totalTrades: toNullableNumber(row.total_trades),
+      totalFees: toNullableNumber(row.total_fees),
+      slippageCost: toNullableNumber(row.slippage_cost),
+    },
+  };
+}
+
+async function saveEvaluation(
+  sql: ReturnType<typeof getDatabase>,
+  candidateId: string,
+  stage: 'TRAINING' | 'VALIDATION',
+  datasetRole: 'TRAIN' | 'VALIDATION',
+  candles: StrategyCandleSnapshot[],
+  outcome: EvaluationOutcome,
+) {
+  await sql`
+    INSERT INTO ai_strategy_evaluations (
+      candidate_id,
+      evaluation_stage,
+      dataset_role,
+      start_time,
+      end_time,
+      total_return_pct,
+      max_drawdown_pct,
+      win_rate,
+      profit_factor,
+      total_trades,
+      total_fees,
+      slippage_cost,
+      passed,
+      rejection_reason,
+      metrics,
+      evaluation_config,
+      created_at
+    )
+    VALUES (
+      ${candidateId},
+      ${stage},
+      ${datasetRole},
+      ${candles[0].candleTime},
+      ${candles[candles.length - 1].candleTime},
+      ${outcome.metrics.totalReturnPct},
+      ${outcome.metrics.maxDrawdownPct},
+      ${outcome.metrics.winRate},
+      ${outcome.metrics.profitFactor},
+      ${outcome.metrics.totalTrades},
+      ${outcome.metrics.totalFees},
+      ${outcome.metrics.slippageCost},
+      ${outcome.passed},
+      ${outcome.rejectionReason},
+      ${JSON.stringify(outcome.metrics)}::jsonb,
+      ${JSON.stringify(BACKTEST_CONFIG)}::jsonb,
+      NOW()
+    )
+  `;
+}
+
+async function rejectCandidate(
+  sql: ReturnType<typeof getDatabase>,
+  candidateId: string,
+  reason: string,
+) {
+  await sql`
+    UPDATE ai_strategy_candidates
+    SET
+      status = 'REJECTED',
+      rejection_reason = ${reason},
+      updated_at = NOW()
+    WHERE id = ${candidateId}
+      AND status = 'GENERATED'
+  `;
+}
+
 export async function POST(request: NextRequest) {
   try {
     let body: unknown;
@@ -393,6 +535,38 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // 자동 연구 실행 정보에서 현재 평가할 세대를 확인한다.
+    const runs = await sql`
+      SELECT current_generation, status
+      FROM ai_research_runs
+      WHERE cycle_id = ${cycleId}
+      LIMIT 1
+    `;
+
+    if (runs.length === 0) {
+      return jsonResponse(
+        {
+          success: false,
+          error: '자동 연구 실행 정보가 없습니다. 자동 실행 API를 먼저 실행해 주세요.',
+        },
+        409,
+      );
+    }
+
+    const generation = Number(runs[0].current_generation);
+
+    if (
+      !Number.isInteger(generation) ||
+      generation < 1 ||
+      generation > 5
+    ) {
+      return jsonResponse(
+        { success: false, error: '현재 연구 세대 정보가 올바르지 않습니다.' },
+        409,
+      );
+    }
+
+    // 현재 세대의 GENERATED 후보만 가져온다.
     const candidates = await sql`
       SELECT
         id,
@@ -404,6 +578,7 @@ export async function POST(request: NextRequest) {
         exit_rules
       FROM ai_strategy_candidates
       WHERE cycle_id = ${cycleId}
+        AND generation = ${generation}
         AND status = 'GENERATED'
       ORDER BY id ASC
       LIMIT ${MAX_CANDIDATES}
@@ -411,7 +586,12 @@ export async function POST(request: NextRequest) {
 
     if (candidates.length === 0) {
       return jsonResponse(
-        { success: false, error: '평가할 전략 후보가 없습니다.' },
+        {
+          success: false,
+          error: `${generation}세대에 평가할 전략 후보가 없습니다.`,
+          cycleId,
+          generation,
+        },
         422,
       );
     }
@@ -469,14 +649,7 @@ export async function POST(request: NextRequest) {
       if (!validation.valid || !validation.strategy) {
         const reason = validation.errors.join(' ');
 
-        await sql`
-          UPDATE ai_strategy_candidates
-          SET
-            status = 'REJECTED',
-            rejection_reason = ${reason},
-            updated_at = NOW()
-          WHERE id = ${candidateId}
-        `;
+        await rejectCandidate(sql, candidateId, reason);
 
         summaries.push({
           candidateId,
@@ -494,95 +667,58 @@ export async function POST(request: NextRequest) {
 
       const strategy: StrategySpec = validation.strategy;
 
-      const trainResult = runStrategyBacktest(
-        strategy,
-        trainCandles,
-        BACKTEST_CONFIG,
+      // 기존 TRAIN 평가가 있으면 재실행하지 않고 저장된 결과를 사용한다.
+      let trainEvaluation = await loadExistingEvaluation(
+        sql,
+        candidateId,
+        'TRAINING',
       );
 
-      if (!trainResult.success) {
-        const reason = trainResult.errors.join(' ');
+      if (!trainEvaluation) {
+        const trainResult = runStrategyBacktest(
+          strategy,
+          trainCandles,
+          BACKTEST_CONFIG,
+        );
 
-        await sql`
-          UPDATE ai_strategy_candidates
-          SET
-            status = 'REJECTED',
-            rejection_reason = ${reason},
-            updated_at = NOW()
-          WHERE id = ${candidateId}
-        `;
+        if (!trainResult.success) {
+          const reason = trainResult.errors.join(' ');
 
-        summaries.push({
+          await rejectCandidate(sql, candidateId, reason);
+
+          summaries.push({
+            candidateId,
+            strategyName: candidate.strategy_name,
+            strategyType: candidate.strategy_type,
+            success: false,
+            passed: false,
+            rejectionReason: reason,
+            datasetRole: 'TRAIN',
+            errors: trainResult.errors,
+          });
+
+          continue;
+        }
+
+        trainEvaluation = evaluateMetrics(
+          trainResult as unknown as Record<string, unknown>,
+        );
+
+        await saveEvaluation(
+          sql,
           candidateId,
-          strategyName: candidate.strategy_name,
-          strategyType: candidate.strategy_type,
-          success: false,
-          passed: false,
-          rejectionReason: reason,
-          datasetRole: 'TRAIN',
-          errors: trainResult.errors,
-        });
-
-        continue;
-      }
-
-      const trainEvaluation = evaluateMetrics(
-        trainResult as unknown as Record<string, unknown>,
-      );
-
-      await sql`
-        INSERT INTO ai_strategy_evaluations (
-          candidate_id,
-          evaluation_stage,
-          dataset_role,
-          start_time,
-          end_time,
-          total_return_pct,
-          max_drawdown_pct,
-          win_rate,
-          profit_factor,
-          total_trades,
-          total_fees,
-          slippage_cost,
-          passed,
-          rejection_reason,
-          metrics,
-          evaluation_config,
-          created_at
-        )
-        VALUES (
-          ${candidateId},
           'TRAINING',
           'TRAIN',
-          ${trainCandles[0].candleTime},
-          ${trainCandles[trainCandles.length - 1].candleTime},
-          ${trainEvaluation.metrics.totalReturnPct},
-          ${trainEvaluation.metrics.maxDrawdownPct},
-          ${trainEvaluation.metrics.winRate},
-          ${trainEvaluation.metrics.profitFactor},
-          ${trainEvaluation.metrics.totalTrades},
-          ${trainEvaluation.metrics.totalFees},
-          ${trainEvaluation.metrics.slippageCost},
-          ${trainEvaluation.passed},
-          ${trainEvaluation.rejectionReason},
-          ${JSON.stringify(trainEvaluation.metrics)}::jsonb,
-          ${JSON.stringify(BACKTEST_CONFIG)}::jsonb,
-          NOW()
-        )
-      `;
+          trainCandles,
+          trainEvaluation,
+        );
+      }
 
       if (!trainEvaluation.passed) {
         const reason =
           trainEvaluation.rejectionReason ?? '학습 단계 탈락';
 
-        await sql`
-          UPDATE ai_strategy_candidates
-          SET
-            status = 'REJECTED',
-            rejection_reason = ${reason},
-            updated_at = NOW()
-          WHERE id = ${candidateId}
-        `;
+        await rejectCandidate(sql, candidateId, reason);
 
         summaries.push({
           candidateId,
@@ -598,95 +734,59 @@ export async function POST(request: NextRequest) {
         continue;
       }
 
-      const validationResult = runStrategyBacktest(
-        strategy,
-        validationCandles,
-        BACKTEST_CONFIG,
+      // TRAIN을 통과한 후보만 VALIDATION 평가를 진행한다.
+      // 기존 VALIDATION 결과가 있으면 중복 실행하지 않는다.
+      let validationEvaluation = await loadExistingEvaluation(
+        sql,
+        candidateId,
+        'VALIDATION',
       );
 
-      if (!validationResult.success) {
-        const reason = validationResult.errors.join(' ');
+      if (!validationEvaluation) {
+        const validationResult = runStrategyBacktest(
+          strategy,
+          validationCandles,
+          BACKTEST_CONFIG,
+        );
 
-        await sql`
-          UPDATE ai_strategy_candidates
-          SET
-            status = 'REJECTED',
-            rejection_reason = ${reason},
-            updated_at = NOW()
-          WHERE id = ${candidateId}
-        `;
+        if (!validationResult.success) {
+          const reason = validationResult.errors.join(' ');
 
-        summaries.push({
+          await rejectCandidate(sql, candidateId, reason);
+
+          summaries.push({
+            candidateId,
+            strategyName: candidate.strategy_name,
+            strategyType: candidate.strategy_type,
+            success: false,
+            passed: false,
+            rejectionReason: reason,
+            datasetRole: 'VALIDATION',
+            errors: validationResult.errors,
+          });
+
+          continue;
+        }
+
+        validationEvaluation = evaluateMetrics(
+          validationResult as unknown as Record<string, unknown>,
+        );
+
+        await saveEvaluation(
+          sql,
           candidateId,
-          strategyName: candidate.strategy_name,
-          strategyType: candidate.strategy_type,
-          success: false,
-          passed: false,
-          rejectionReason: reason,
-          datasetRole: 'VALIDATION',
-          errors: validationResult.errors,
-        });
-
-        continue;
+          'VALIDATION',
+          'VALIDATION',
+          validationCandles,
+          validationEvaluation,
+        );
       }
-
-      const validationEvaluation = evaluateMetrics(
-        validationResult as unknown as Record<string, unknown>,
-      );
-
-      await sql`
-        INSERT INTO ai_strategy_evaluations (
-          candidate_id,
-          evaluation_stage,
-          dataset_role,
-          start_time,
-          end_time,
-          total_return_pct,
-          max_drawdown_pct,
-          win_rate,
-          profit_factor,
-          total_trades,
-          total_fees,
-          slippage_cost,
-          passed,
-          rejection_reason,
-          metrics,
-          evaluation_config,
-          created_at
-        )
-        VALUES (
-          ${candidateId},
-          'VALIDATION',
-          'VALIDATION',
-          ${validationCandles[0].candleTime},
-          ${validationCandles[validationCandles.length - 1].candleTime},
-          ${validationEvaluation.metrics.totalReturnPct},
-          ${validationEvaluation.metrics.maxDrawdownPct},
-          ${validationEvaluation.metrics.winRate},
-          ${validationEvaluation.metrics.profitFactor},
-          ${validationEvaluation.metrics.totalTrades},
-          ${validationEvaluation.metrics.totalFees},
-          ${validationEvaluation.metrics.slippageCost},
-          ${validationEvaluation.passed},
-          ${validationEvaluation.rejectionReason},
-          ${JSON.stringify(validationEvaluation.metrics)}::jsonb,
-          ${JSON.stringify(BACKTEST_CONFIG)}::jsonb,
-          NOW()
-        )
-      `;
 
       if (!validationEvaluation.passed) {
         const reason =
           validationEvaluation.rejectionReason ?? '검증 단계 탈락';
 
-        await sql`
-          UPDATE ai_strategy_candidates
-          SET
-            status = 'REJECTED',
-            rejection_reason = ${reason},
-            updated_at = NOW()
-          WHERE id = ${candidateId}
-        `;
+        await rejectCandidate(sql, candidateId, reason);
 
         summaries.push({
           candidateId,
@@ -709,6 +809,7 @@ export async function POST(request: NextRequest) {
           rejection_reason = NULL,
           updated_at = NOW()
         WHERE id = ${candidateId}
+          AND status = 'GENERATED'
       `;
 
       summaries.push({
@@ -727,16 +828,29 @@ export async function POST(request: NextRequest) {
       (item) => item.passed,
     ).length;
 
+    // 현재 요청에서 처리한 수가 아니라 전체 사이클 완료 수를 계산한다.
+    const completedRows = await sql`
+      SELECT COUNT(*)::int AS count
+      FROM ai_strategy_candidates
+      WHERE cycle_id = ${cycleId}
+        AND status IN ('PASSED', 'REJECTED')
+    `;
+
+    const completedCount = Number(
+      completedRows[0]?.count ?? 0,
+    );
+
     await sql`
       UPDATE ai_research_cycles
-      SET completed_candidates = ${summaries.length}
+      SET completed_candidates = ${completedCount}
       WHERE id = ${cycleId}
     `;
 
     return jsonResponse({
       success: true,
-      message: 'AI 전략 후보 평가가 완료되었습니다.',
+      message: `${generation}세대 AI 전략 후보 평가가 완료되었습니다.`,
       cycleId,
+      generation,
       dataInfo: {
         instrument: 'BTC-USDT',
         timeframe,
@@ -758,10 +872,14 @@ export async function POST(request: NextRequest) {
         evaluated: summaries.length,
         passed: passedCount,
         rejected: summaries.length - passedCount,
+        cycleCompletedCandidates: completedCount,
       },
       results: summaries,
       warnings: [
+        '현재 세대 후보만 평가했습니다.',
+        'TRAIN 평가 통과 후보만 VALIDATION 평가를 진행합니다.',
         '최종 테스트 구간은 이번 평가 및 전략 선별에 사용하지 않았습니다.',
+        '기존 평가 결과가 있으면 중복 백테스트를 수행하지 않습니다.',
         '현재 백테스트 엔진에는 펀딩비, 강제청산, 최소 주문 수량 및 상세 유동성 모델이 반영되지 않았습니다.',
         '백테스트 통과는 미래 수익을 보장하지 않습니다.',
         '현재 단계는 연구용 평가이며 실거래를 실행하지 않습니다.',
