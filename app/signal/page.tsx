@@ -146,8 +146,9 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
     (n(candles['4h']?.close) ?? 0) < (n(candles['4h']?.ema20) ?? Infinity);
   const higherBullish = (n(candles['1d']?.close) ?? 0) > (n(candles['1d']?.ema20) ?? 0) &&
     (n(candles['4h']?.close) ?? 0) > (n(candles['4h']?.ema20) ?? 0);
-  const shortFlow = sellShare !== null && sellShare >= 55 && !flowConflict;
-  const longFlow = buyShare !== null && buyShare >= 55 && !flowConflict;
+  // 실제 체결을 우선하고 취소 가능한 호가 잔량은 보조 경고로만 사용합니다.
+  const shortFlow = sellShare !== null && sellShare >= 55;
+  const longFlow = buyShare !== null && buyShare >= 55;
   const shortRsi = h1Rsi !== null && h1Rsi >= 45 && h1Rsi <= 62;
   const longRsi = h1Rsi !== null && h1Rsi >= 38 && h1Rsi <= 55;
   const entryConditions: string[] = [];
@@ -198,9 +199,8 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
     missing.push('시장 방향이 명확해질 때까지 LONG/SHORT 진입 조건을 계산하지 않음');
   }
   if (flowConflict) {
-    entryStatus = 'BLOCKED';
-    title = '수급 충돌로 진입 보류';
-    missing.unshift('호가와 실제 체결 방향의 충돌 해소');
+    warnings.push('호가 잔량과 실제 체결이 반대입니다. 호가는 취소될 수 있으므로 실제 체결 흐름을 우선하되, 진입 전 가격 반응을 추가 확인하세요.');
+    missing.push('호가 충돌이 있으므로 5분봉 추가 마감과 가격 반응 확인');
   }
   if (h1Close === null || h1Ema20 === null || h1Ema50 === null || h1Rsi === null ||
       m15Close === null || m15Ema20 === null || m15Rsi === null ||
@@ -219,10 +219,17 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
   };
 }
 
+const inputStyle = style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: 6, padding: 10, borderRadius: 8, border: '1px solid #475569', background: '#0f172a', color: '#f8fafc' }};
+
 export default function SignalPage() {
   const [signal, setSignal] = useState<Signal | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [equity, setEquity] = useState('');
+  const [riskPct, setRiskPct] = useState('0.5');
+  const [entryPrice, setEntryPrice] = useState('');
+  const [stopPrice, setStopPrice] = useState('');
+  const [leverage, setLeverage] = useState('1');
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
@@ -243,6 +250,13 @@ export default function SignalPage() {
   const verdictLabel = signal?.verdict === 'LONG' ? '상승 우세' : signal?.verdict === 'SHORT' ? '하락 우세' : '관망';
   const verdictColor = signal?.verdict === 'LONG' ? '#22c55e' : signal?.verdict === 'SHORT' ? '#ef4444' : '#fbbf24';
   const entryColor = signal?.entry.status === 'READY_TO_WATCH' ? '#fbbf24' : signal?.entry.status === 'BLOCKED' ? '#ef4444' : '#94a3b8';
+  const eq = Number(equity), rp = Number(riskPct), ep = Number(entryPrice), sp = Number(stopPrice), lev = Number(leverage);
+  const valid = equity !== '' && entryPrice !== '' && stopPrice !== '' && eq > 0 && rp > 0 && rp <= 2 && ep > 0 && sp > 0 && ep !== sp && lev >= 1 && lev <= 20;
+  const sideOk = signal?.entry.side === 'LONG' ? sp < ep : signal?.entry.side === 'SHORT' ? sp > ep : false;
+  const riskAmount = valid ? eq * rp / 100 : 0;
+  const qty = valid ? riskAmount / Math.abs(ep - sp) : 0;
+  const notional = qty * ep;
+  const margin = lev > 0 ? notional / lev : 0;
 
   return <main style={{ maxWidth: 1120, margin: '0 auto', padding: '28px 20px 60px', color: '#f8fafc' }}>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -271,6 +285,53 @@ export default function SignalPage() {
         {signal.entry.missing.map((x,i)=><p key={'m'+i} style={{ color: '#fbbf24', margin: '6px 0' }}>• {x}</p>)}
         <p style={{ color: '#94a3b8', fontSize: 13 }}>무효화 참고: {signal.entry.invalidation}</p>
         <p style={{ color: '#fbbf24', fontSize: 12, lineHeight: 1.6 }}>이 페이지는 확정된 봉과 최근 체결 스냅샷만으로 분석합니다. EMA 반응 후 봉 마감 확인 전에는 진입 신호로 취급하지 않습니다. 고정 손절가·목표가는 아직 제시하지 않습니다.</p>
+      </section>
+      <section style={{ marginTop: 16, padding: 20, borderRadius: 14, background: '#111827', border: '1px solid #263244' }}>
+        <div style={{ color: '#38bdf8', fontSize: 12, letterSpacing: 1 }}>POSITION RISK · 주문 전 손실 한도 계산</div>
+        <h2 style={{ margin: '8px 0 6px', fontSize: 19 }}>포지션 크기 / 손절 기준 계산기</h2>
+        <p style={{ color: '#94a3b8', fontSize: 13 }}>거래소 계정 USDT 잔고와 직접 정한 진입·손절가로 수량을 역산합니다. 수수료·슬리피지·펀딩비·강제청산 가격은 포함하지 않습니다.</p>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10, marginTop: 14 }}>
+          <label>계정 잔고 (USDT)<input type='number' value={equity} onChange={e => setEquity(e.target.value)} placeholder='예: 700' style={inputStyle} /></label>
+          <label>허용 손실 (%)<input type='number' value={riskPct} onChange={e => setRiskPct(e.target.value)} step='0.1' style={inputStyle} /></label>
+          <label>진입 가격 (USDT)<input type='number' value={entryPrice} onChange={e => setEntryPrice(e.target.value)} placeholder='진입 예정가' style={inputStyle} /></label>
+          <label>손절 가격 (USDT)<input type='number' value={stopPrice} onChange={e => setStopPrice(e.target.value)} placeholder='손절 예정가' style={inputStyle} /></label>
+          <label>레버리지 (배)<input type='number' value={leverage} onChange={e => setLeverage(e.target.value)} min='1' max='20' style={inputStyle} /></label>
+        </div>
+        {valid && sideOk ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(145px,1fr))', gap: 10, marginTop: 14 }}>
+          {[['손절 시 계획 손실', '
+        <section style={{ padding: 18, borderRadius: 14, background: '#111827', border: '1px solid #263244' }}><h2 style={{ fontSize: 17 }}>시장 판단 근거</h2>{signal.reasons.map((x,i)=><p key={i} style={{ color: '#cbd5e1', lineHeight: 1.6 }}>• {x}</p>)}</section>
+        <section style={{ padding: 18, borderRadius: 14, background: '#111827', border: '1px solid #263244' }}><h2 style={{ fontSize: 17 }}>주의 사항</h2>{signal.warnings.length ? signal.warnings.map((x,i)=><p key={i} style={{ color: '#fbbf24', lineHeight: 1.6 }}>• {x}</p>) : <p style={{ color: '#94a3b8' }}>현재 특별한 데이터 충돌 경고 없음</p>}</section>
+      </div>
+      <section style={{ marginTop: 16, padding: 18, borderRadius: 14, background: '#111827', border: '1px solid #263244' }}><h2 style={{ fontSize: 17 }}>세부 지표 기여도</h2><div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(250px,1fr))', gap: 12 }}>{signal.components.map((c,i)=><div key={i} style={{ padding: 13, background: '#1e293b', borderRadius: 10 }}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><b>{c.label}</b><b style={{ color: c.score >= 0 ? '#4ade80' : '#f87171' }}>{c.score > 0 ? '+' : ''}{c.score}</b></div><p style={{ margin: '8px 0 0', color: '#94a3b8', fontSize: 13 }}>{c.detail}</p></div>)}</div></section>
+      <p style={{ color: '#64748b', fontSize: 12, marginTop: 14 }}>데이터: OKX 공개 API · 분석 갱신: {new Date(signal.updatedAt).toLocaleTimeString('ko-KR')} · 방향성 판단과 진입 확인은 별도 기준입니다.</p>
+    </>}
+    {!signal && !error && <p style={{ color: '#94a3b8', marginTop: 24 }}>시장 데이터를 수집하고 있습니다...</p>}
+  </main>;
+}
+ + riskAmount.toFixed(2)], ['BTC 수량', qty.toFixed(6) + ' BTC'], ['포지션 명목 금액', '
+        <section style={{ padding: 18, borderRadius: 14, background: '#111827', border: '1px solid #263244' }}><h2 style={{ fontSize: 17 }}>시장 판단 근거</h2>{signal.reasons.map((x,i)=><p key={i} style={{ color: '#cbd5e1', lineHeight: 1.6 }}>• {x}</p>)}</section>
+        <section style={{ padding: 18, borderRadius: 14, background: '#111827', border: '1px solid #263244' }}><h2 style={{ fontSize: 17 }}>주의 사항</h2>{signal.warnings.length ? signal.warnings.map((x,i)=><p key={i} style={{ color: '#fbbf24', lineHeight: 1.6 }}>• {x}</p>) : <p style={{ color: '#94a3b8' }}>현재 특별한 데이터 충돌 경고 없음</p>}</section>
+      </div>
+      <section style={{ marginTop: 16, padding: 18, borderRadius: 14, background: '#111827', border: '1px solid #263244' }}><h2 style={{ fontSize: 17 }}>세부 지표 기여도</h2><div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(250px,1fr))', gap: 12 }}>{signal.components.map((c,i)=><div key={i} style={{ padding: 13, background: '#1e293b', borderRadius: 10 }}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><b>{c.label}</b><b style={{ color: c.score >= 0 ? '#4ade80' : '#f87171' }}>{c.score > 0 ? '+' : ''}{c.score}</b></div><p style={{ margin: '8px 0 0', color: '#94a3b8', fontSize: 13 }}>{c.detail}</p></div>)}</div></section>
+      <p style={{ color: '#64748b', fontSize: 12, marginTop: 14 }}>데이터: OKX 공개 API · 분석 갱신: {new Date(signal.updatedAt).toLocaleTimeString('ko-KR')} · 방향성 판단과 진입 확인은 별도 기준입니다.</p>
+    </>}
+    {!signal && !error && <p style={{ color: '#94a3b8', marginTop: 24 }}>시장 데이터를 수집하고 있습니다...</p>}
+  </main>;
+}
+ + notional.toFixed(2)], ['예상 필요 증거금', '
+        <section style={{ padding: 18, borderRadius: 14, background: '#111827', border: '1px solid #263244' }}><h2 style={{ fontSize: 17 }}>시장 판단 근거</h2>{signal.reasons.map((x,i)=><p key={i} style={{ color: '#cbd5e1', lineHeight: 1.6 }}>• {x}</p>)}</section>
+        <section style={{ padding: 18, borderRadius: 14, background: '#111827', border: '1px solid #263244' }}><h2 style={{ fontSize: 17 }}>주의 사항</h2>{signal.warnings.length ? signal.warnings.map((x,i)=><p key={i} style={{ color: '#fbbf24', lineHeight: 1.6 }}>• {x}</p>) : <p style={{ color: '#94a3b8' }}>현재 특별한 데이터 충돌 경고 없음</p>}</section>
+      </div>
+      <section style={{ marginTop: 16, padding: 18, borderRadius: 14, background: '#111827', border: '1px solid #263244' }}><h2 style={{ fontSize: 17 }}>세부 지표 기여도</h2><div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(250px,1fr))', gap: 12 }}>{signal.components.map((c,i)=><div key={i} style={{ padding: 13, background: '#1e293b', borderRadius: 10 }}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><b>{c.label}</b><b style={{ color: c.score >= 0 ? '#4ade80' : '#f87171' }}>{c.score > 0 ? '+' : ''}{c.score}</b></div><p style={{ margin: '8px 0 0', color: '#94a3b8', fontSize: 13 }}>{c.detail}</p></div>)}</div></section>
+      <p style={{ color: '#64748b', fontSize: 12, marginTop: 14 }}>데이터: OKX 공개 API · 분석 갱신: {new Date(signal.updatedAt).toLocaleTimeString('ko-KR')} · 방향성 판단과 진입 확인은 별도 기준입니다.</p>
+    </>}
+    {!signal && !error && <p style={{ color: '#94a3b8', marginTop: 24 }}>시장 데이터를 수집하고 있습니다...</p>}
+  </main>;
+}
+ + margin.toFixed(2)], ['손절 폭', (Math.abs(ep-sp)/ep*100).toFixed(3) + '%']].map(([label,value]) => <div key={label} style={{ padding: 12, borderRadius: 9, background: '#1e293b' }}><div style={{ color: '#94a3b8', fontSize: 12 }}>{label}</div><b style={{ display: 'block', marginTop: 6 }}>{value}</b></div>)}
+        </div> : <p style={{ color: '#fbbf24', marginTop: 14, fontSize: 13 }}>계정 잔고·진입가·손절가를 입력하세요. LONG은 손절가가 진입가 아래, SHORT는 위여야 합니다. 허용 손실은 0~2%, 레버리지는 1~20배 범위입니다.</p>}
+        {valid && sideOk && margin > eq && <p style={{ color: '#f87171' }}>필요 증거금이 계정 잔고보다 큽니다. 수량을 줄이세요.</p>}
+        <p style={{ color: '#94a3b8', fontSize: 12, marginTop: 12 }}>실제 손실은 급변·미끄러짐·수수료로 더 커질 수 있습니다. 계산 결과는 주문 권유가 아닙니다.</p>
       </section>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: 14, marginTop: 16 }}>
         <section style={{ padding: 18, borderRadius: 14, background: '#111827', border: '1px solid #263244' }}><h2 style={{ fontSize: 17 }}>시장 판단 근거</h2>{signal.reasons.map((x,i)=><p key={i} style={{ color: '#cbd5e1', lineHeight: 1.6 }}>• {x}</p>)}</section>
