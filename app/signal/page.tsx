@@ -124,7 +124,7 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
 
   const flowConflict = buyShare !== null && imbalance !== null &&
     Math.sign(buyShare - 50) !== Math.sign(imbalance) &&
-    Math.abs(buyShare - 50) > 8 && Math.abs(imbalance) > 15;
+    Math.abs(buyShare - 50) >= 10 && Math.abs(imbalance) >= 5;
   if (flowConflict) warnings.push('호가 대기 물량과 실제 체결 방향이 서로 다릅니다. 신호 신뢰도를 낮춰 해석하세요.');
 
   // Entry timing is intentionally stricter than the market-direction score.
@@ -132,7 +132,16 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
   const h1 = candles['1h'] ?? {};
   const h1Close = n(h1.close), h1Ema20 = n(h1.ema20), h1Ema50 = n(h1.ema50), h1Rsi = n(h1.rsi);
   const price = n(market.price) ?? n(flow.price) ?? h1Close ?? 0;
-  const nearEma = h1Close !== null && h1Ema20 !== null && Math.abs(h1Close - h1Ema20) / h1Ema20 <= 0.0035;
+  // Use live spot price to locate the 1H pullback zone; candle confirmation comes from closed 15m/5m bars.
+  const nearEma = price > 0 && h1Ema20 !== null && Math.abs(price - h1Ema20) / h1Ema20 <= 0.0035;
+  const m15 = candles['15m'] ?? {};
+  const m5 = candles['5m'] ?? {};
+  const m15Close = n(m15.close), m15Ema20 = n(m15.ema20), m15Rsi = n(m15.rsi);
+  const m5Open = n(m5.open), m5Close = n(m5.close), m5Ema20 = n(m5.ema20), m5Rsi = n(m5.rsi);
+  const short15m = m15Close !== null && m15Ema20 !== null && m15Close < m15Ema20 && m15Rsi !== null && m15Rsi <= 52;
+  const long15m = m15Close !== null && m15Ema20 !== null && m15Close > m15Ema20 && m15Rsi !== null && m15Rsi >= 48;
+  const short5m = m5Open !== null && m5Close !== null && m5Ema20 !== null && m5Close < m5Open && m5Close < m5Ema20 && m5Rsi !== null && m5Rsi <= 50;
+  const long5m = m5Open !== null && m5Close !== null && m5Ema20 !== null && m5Close > m5Open && m5Close > m5Ema20 && m5Rsi !== null && m5Rsi >= 50;
   const higherBearish = (n(candles['1d']?.close) ?? 0) < (n(candles['1d']?.ema20) ?? Infinity) &&
     (n(candles['4h']?.close) ?? 0) < (n(candles['4h']?.ema20) ?? Infinity);
   const higherBullish = (n(candles['1d']?.close) ?? 0) > (n(candles['1d']?.ema20) ?? 0) &&
@@ -153,29 +162,37 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
     entrySide = 'SHORT';
     entryConditions.push('주봉·일봉·4시간봉 하락 방향과 일치');
     if (!higherBearish) missing.push('일봉과 4시간봉 모두 EMA20 아래인지 확인');
-    if (!nearEma) missing.push('1시간봉 종가가 EMA20의 ±0.35% 이내로 되돌아오는지 확인');
+    if (!nearEma) missing.push('현재 BTC 가격이 1시간봉 EMA20의 ±0.35% 진입 관찰 구간에 들어오는지 확인');
     if (!shortRsi) missing.push('1시간봉 RSI가 45~62 범위인지 확인');
     if (!shortFlow) missing.push('최근 체결에서 매도 비중 55% 이상이며 호가 충돌이 없는지 확인');
-    if (higherBearish && nearEma && shortRsi && shortFlow) {
+    if (!short15m) missing.push('15분봉 종가가 EMA20 아래이고 RSI가 52 이하인지 확인');
+    if (!short5m) missing.push('5분봉 음봉이 EMA20 아래에서 마감하고 RSI가 50 이하인지 확인');
+    if (higherBearish && nearEma && shortRsi && shortFlow && short15m && short5m) {
       entryStatus = 'READY_TO_WATCH';
-      title = 'SHORT 확인 대기';
-      entryConditions.push('EMA20 되돌림 구간, RSI, 매도 체결 조건 충족');
-      missing.push('1시간봉에서 EMA20 저항 확인 후 음봉 마감 필요');
-      reference = `1시간봉 EMA20 ${h1Ema20 === null ? '데이터 없음' : money(h1Ema20)} 부근`;
+      title = 'SHORT 진입 후보 확인';
+      entryConditions.push('1시간봉 EMA20 관찰 구간 도달');
+      entryConditions.push('15분봉 하락 흐름 및 5분봉 음봉 마감 확인');
+      entryConditions.push('RSI와 최근 매도 체결 조건 충족');
+      missing.push('다음 5분봉에서 EMA20 재돌파 없이 저항이 유지되는지 확인');
+      reference = `1시간봉 EMA20 ${h1Ema20 === null ? '데이터 없음' : money(h1Ema20)} 부근 · 5분봉 재확인 필요`;
     }
   } else if (verdict === 'LONG') {
     entrySide = 'LONG';
     entryConditions.push('주봉·일봉·4시간봉 상승 방향과 일치');
     if (!higherBullish) missing.push('일봉과 4시간봉 모두 EMA20 위인지 확인');
-    if (!nearEma) missing.push('1시간봉 종가가 EMA20의 ±0.35% 이내로 눌리는지 확인');
+    if (!nearEma) missing.push('현재 BTC 가격이 1시간봉 EMA20의 ±0.35% 진입 관찰 구간에 들어오는지 확인');
     if (!longRsi) missing.push('1시간봉 RSI가 38~55 범위인지 확인');
     if (!longFlow) missing.push('최근 체결에서 매수 비중 55% 이상이며 호가 충돌이 없는지 확인');
-    if (higherBullish && nearEma && longRsi && longFlow) {
+    if (!long15m) missing.push('15분봉 종가가 EMA20 위이고 RSI가 48 이상인지 확인');
+    if (!long5m) missing.push('5분봉 양봉이 EMA20 위에서 마감하고 RSI가 50 이상인지 확인');
+    if (higherBullish && nearEma && longRsi && longFlow && long15m && long5m) {
       entryStatus = 'READY_TO_WATCH';
-      title = 'LONG 확인 대기';
-      entryConditions.push('EMA20 눌림 구간, RSI, 매수 체결 조건 충족');
-      missing.push('1시간봉에서 EMA20 지지 확인 후 양봉 마감 필요');
-      reference = `1시간봉 EMA20 ${h1Ema20 === null ? '데이터 없음' : money(h1Ema20)} 부근`;
+      title = 'LONG 진입 후보 확인';
+      entryConditions.push('1시간봉 EMA20 관찰 구간 도달');
+      entryConditions.push('15분봉 상승 흐름 및 5분봉 양봉 마감 확인');
+      entryConditions.push('RSI와 최근 매수 체결 조건 충족');
+      missing.push('다음 5분봉에서 EMA20 아래로 재이탈하지 않고 지지가 유지되는지 확인');
+      reference = `1시간봉 EMA20 ${h1Ema20 === null ? '데이터 없음' : money(h1Ema20)} 부근 · 5분봉 재확인 필요`;
     }
   } else {
     missing.push('시장 방향이 명확해질 때까지 LONG/SHORT 진입 조건을 계산하지 않음');
@@ -185,10 +202,12 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
     title = '수급 충돌로 진입 보류';
     missing.unshift('호가와 실제 체결 방향의 충돌 해소');
   }
-  if (h1Close === null || h1Ema20 === null || h1Ema50 === null || h1Rsi === null) {
+  if (h1Close === null || h1Ema20 === null || h1Ema50 === null || h1Rsi === null ||
+      m15Close === null || m15Ema20 === null || m15Rsi === null ||
+      m5Open === null || m5Close === null || m5Ema20 === null || m5Rsi === null) {
     entryStatus = 'BLOCKED';
-    title = '1시간봉 데이터 부족';
-    missing.push('1시간봉 EMA/RSI 데이터 복구');
+    title = '진입 타이밍 데이터 부족';
+    missing.push('1시간봉·15분봉·5분봉 EMA/RSI 및 확정봉 데이터 복구');
   }
 
   const entry = { status: entryStatus, side: entrySide, title, conditions: entryConditions, missing, reference,
