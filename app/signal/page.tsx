@@ -234,7 +234,11 @@ export default function SignalPage() {
   const [conditionHistory, setConditionHistory] = useState<Array<{ label: string; from: boolean; to: boolean; at: string }>>([]);
   const [flowHistory, setFlowHistory] = useState<Array<{ buy: number | null; imbalance: number | null; at: string }>>([]);
   const [notificationPermission, setNotificationPermission] = useState<'default' | 'granted' | 'denied' | 'unsupported'>('default');
-  const previousAllMet = useRef(false);
+  const consecutiveMetRef = useRef(0);
+  const alertedThisCycleRef = useRef(false);
+  const wsTradesRef = useRef<Map<string, { side: string; notional: number; timestamp: number }>>(new Map());
+  const wsFlowRef = useRef<AnyRecord | null>(null);
+  const [wsConnected, setWsConnected] = useState(false);
   const previousConditions = useRef<Record<string, boolean> | null>(null);
   const refresh = useCallback(async (showLoading = true) => {
     if (showLoading) setLoading(true);
@@ -246,7 +250,23 @@ export default function SignalPage() {
       const [market, flow] = await Promise.all([m.json(), f.json()]);
       if (!m.ok) throw new Error(market.error || '기술 지표 수집 실패');
       if (!f.ok) throw new Error(flow.error || '호가/체결 수집 실패');
-      setSignal(buildSignal(market, flow)); setError('');
+      const ws = wsFlowRef.current;
+      const restTrades = flow.trades ?? {};
+      const wsFiveComplete = Array.isArray(ws?.windows) && ws.windows.some((item: AnyRecord) => item.minutes === 5 && item.complete);
+      const mergedFlow = ws ? {
+        ...flow,
+        trades: {
+          ...restTrades,
+          ...(wsFiveComplete ? {
+            buySharePct: ws.buySharePct,
+            sellSharePct: ws.sellSharePct,
+            netTakerNotional: ws.netTakerNotional,
+          } : {}),
+          windows: ws.windows,
+          source: wsFiveComplete ? ws.source : 'OKX REST (WebSocket 5분 누적 대기 중)',
+        },
+      } : flow;
+      setSignal(buildSignal(market, mergedFlow)); setError('');
     } catch (e) {
       setError(e instanceof Error ? e.message : '분석 데이터 수집 실패');
     } finally { if (showLoading) setLoading(false); }
@@ -255,6 +275,75 @@ export default function SignalPage() {
     if (!('Notification' in window)) setNotificationPermission('unsupported');
     else setNotificationPermission(Notification.permission);
   }, []);
+  useEffect(() => {
+    let socket: WebSocket | null = null;
+    let reconnectTimer: number | undefined;
+    let stopped = false;
+    const connect = () => {
+      if (stopped) return;
+      socket = new WebSocket('wss://ws.okx.com:8443/ws/v5/public');
+      socket.onopen = () => {
+        setWsConnected(true);
+        socket?.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'trades', instId: 'BTC-USDT' }] }));
+      };
+      socket.onmessage = (event) => {
+        try {
+          const message = JSON.parse(event.data);
+          if (!Array.isArray(message.data)) return;
+          const now = Date.now();
+          for (const trade of message.data) {
+            const id = String(trade.tradeId ?? '');
+            const timestamp = Number(trade.ts);
+            const price = Number(trade.px);
+            const size = Number(trade.sz);
+            if (!id || !Number.isFinite(timestamp) || !Number.isFinite(price) || !Number.isFinite(size)) continue;
+            wsTradesRef.current.set(id, { side: trade.side === 'buy' ? 'buy' : 'sell', notional: price * size, timestamp });
+          }
+          const cutoff15 = now - 15 * 60 * 1000;
+          for (const [id, trade] of wsTradesRef.current) if (trade.timestamp < cutoff15) wsTradesRef.current.delete(id);
+          while (wsTradesRef.current.size > 12000) {
+            const oldestId = wsTradesRef.current.keys().next().value;
+            if (oldestId === undefined) break;
+            wsTradesRef.current.delete(oldestId);
+          }
+          const all = [...wsTradesRef.current.values()];
+          const windows = [1, 5, 15].map((minutes) => {
+            const cutoff = now - minutes * 60 * 1000;
+            const recent = all.filter(trade => trade.timestamp >= cutoff && trade.timestamp <= now);
+            const buy = recent.filter(trade => trade.side === 'buy').reduce((sum, trade) => sum + trade.notional, 0);
+            const sell = recent.filter(trade => trade.side === 'sell').reduce((sum, trade) => sum + trade.notional, 0);
+            const total = buy + sell;
+            const oldest = recent.reduce((value, trade) => Math.min(value, trade.timestamp), now);
+            const coverageMs = recent.length ? Math.max(0, now - oldest) : 0;
+            return { minutes, count: recent.length, buyNotional: buy, sellNotional: sell,
+              buySharePct: total ? buy / total * 100 : null, sellSharePct: total ? sell / total * 100 : null,
+              netTakerNotional: buy - sell, coverageMs, complete: recent.length > 0 && coverageMs >= minutes * 60 * 1000 };
+          });
+          const five = windows.find(item => item.minutes === 5);
+          wsFlowRef.current = {
+            windows,
+            source: 'OKX WebSocket 실시간 체결',
+            buySharePct: five?.complete ? five.buySharePct : null,
+            sellSharePct: five?.complete ? five.sellSharePct : null,
+            netTakerNotional: five?.complete ? five.netTakerNotional : null,
+          };
+        } catch { /* ignore malformed websocket frames */ }
+      };
+      socket.onerror = () => socket?.close();
+      socket.onclose = () => {
+        setWsConnected(false);
+        if (!stopped) reconnectTimer = window.setTimeout(connect, 3000);
+      };
+    };
+    connect();
+    return () => {
+      stopped = true;
+      if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
+      socket?.close();
+      setWsConnected(false);
+    };
+  }, []);
+
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
     const timer = window.setInterval(() => { refresh(false); }, 15000);
@@ -281,26 +370,33 @@ export default function SignalPage() {
 
   const allEntryConditionsMet = conditionItems.length > 0 && conditionItems.every(item => item.ok);
   useEffect(() => {
-    if (allEntryConditionsMet && !previousAllMet.current && notificationPermission === 'granted' && signal) {
+    if (!allEntryConditionsMet) {
+      consecutiveMetRef.current = 0;
+      alertedThisCycleRef.current = false;
+      return;
+    }
+    consecutiveMetRef.current += 1;
+    if (consecutiveMetRef.current >= 2 && !alertedThisCycleRef.current && notificationPermission === 'granted' && signal) {
       try {
-        new Notification(`BTC ${signal.entry.side} 진입 조건 모두 충족`, {
-          body: `필수 확인 항목 ${conditionItems.length}개가 모두 충족됐습니다. 차트와 가격 반응을 직접 확인하세요.`,
+        new Notification(`BTC ${signal.entry.side} 진입 조건 4개 연속 충족`, {
+          body: `15초 간격으로 2회 연속 확인했습니다. 현재가 ${money(signal.price)} · 차트와 가격 반응 및 손절 위치를 직접 확인하세요.`,
           tag: 'btc-entry-conditions-met',
         });
+        alertedThisCycleRef.current = true;
       } catch { /* 브라우저 알림이 차단된 경우 화면 상태는 유지합니다. */ }
     }
-    previousAllMet.current = allEntryConditionsMet;
   }, [allEntryConditionsMet, notificationPermission, signal, conditionItems.length]);
 
   const enableNotifications = async () => {
     if (!('Notification' in window)) { setNotificationPermission('unsupported'); return; }
     const permission = await Notification.requestPermission();
     setNotificationPermission(permission);
-    if (permission === 'granted' && allEntryConditionsMet && signal) {
+    if (permission === 'granted' && allEntryConditionsMet && signal && consecutiveMetRef.current >= 2 && !alertedThisCycleRef.current) {
       new Notification(`BTC ${signal.entry.side} 진입 조건 모두 충족`, {
         body: '모든 확인 항목이 충족된 상태입니다. 차트와 가격 반응을 직접 확인하세요.',
         tag: 'btc-entry-conditions-met',
       });
+      alertedThisCycleRef.current = true;
     }
   };
 
