@@ -15,6 +15,7 @@ type Signal = {
 };
 
 const n = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null;
   const x = Number(v);
   return Number.isFinite(x) ? x : null;
 };
