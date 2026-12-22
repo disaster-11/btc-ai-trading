@@ -150,10 +150,8 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
   const long15m = m15Close !== null && m15Ema20 !== null && m15Close > m15Ema20 && m15Rsi !== null && m15Rsi >= 48;
   const short5m = m5Open !== null && m5Close !== null && m5Ema20 !== null && m5Close < m5Open && m5Close < m5Ema20 && m5Rsi !== null && m5Rsi <= 50;
   const long5m = m5Open !== null && m5Close !== null && m5Ema20 !== null && m5Close > m5Open && m5Close > m5Ema20 && m5Rsi !== null && m5Rsi >= 50;
-  const higherBearish = (n(candles['1d']?.close) ?? 0) < (n(candles['1d']?.ema20) ?? Infinity) &&
-    (n(candles['4h']?.close) ?? 0) < (n(candles['4h']?.ema20) ?? Infinity);
-  const higherBullish = (n(candles['1d']?.close) ?? 0) > (n(candles['1d']?.ema20) ?? 0) &&
-    (n(candles['4h']?.close) ?? 0) > (n(candles['4h']?.ema20) ?? 0);
+  const higherBearish = ['1w', '1d', '4h'].every(key => n(candles[key]?.close) !== null && n(candles[key]?.ema20) !== null && (n(candles[key]?.close) as number) < (n(candles[key]?.ema20) as number));
+  const higherBullish = ['1w', '1d', '4h'].every(key => n(candles[key]?.close) !== null && n(candles[key]?.ema20) !== null && (n(candles[key]?.close) as number) > (n(candles[key]?.ema20) as number));
   // 실제 체결을 우선하고 취소 가능한 호가 잔량은 보조 경고로만 사용합니다.
   const shortFlow = sellShare !== null && sellShare >= 55;
   const longFlow = buyShare !== null && buyShare >= 55;
@@ -236,6 +234,7 @@ export default function SignalPage() {
   const [flowHistory, setFlowHistory] = useState<Array<{ buy: number | null; imbalance: number | null; at: string }>>([]);
   const [notificationPermission, setNotificationPermission] = useState<'default' | 'granted' | 'denied' | 'unsupported'>('default');
   const consecutiveMetRef = useRef(0);
+  const lastEvaluatedSignalRef = useRef('');
   const alertedThisCycleRef = useRef(false);
   const wsTradesRef = useRef<Map<string, { side: string; notional: number; timestamp: number }>>(new Map());
   const wsFlowRef = useRef<AnyRecord | null>(null);
@@ -288,6 +287,7 @@ export default function SignalPage() {
         socket?.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'trades', instId: 'BTC-USDT' }] }));
       };
       socket.onmessage = (event) => {
+        if (event.data === 'ping') { socket?.send('pong'); return; }
         try {
           const message = JSON.parse(event.data);
           if (!Array.isArray(message.data)) return;
@@ -369,15 +369,17 @@ export default function SignalPage() {
     previousConditions.current = current;
   }, [signal]);
 
-  const allEntryConditionsMet = conditionItems.length > 0 && conditionItems.every(item => item.ok);
+  const allEntryConditionsMet = signal?.entry.status === 'READY_TO_WATCH' && conditionItems.length === 4 && conditionItems.every(item => item.ok);
   useEffect(() => {
+    if (!signal || lastEvaluatedSignalRef.current === signal.updatedAt) return;
+    lastEvaluatedSignalRef.current = signal.updatedAt;
     if (!allEntryConditionsMet) {
       consecutiveMetRef.current = 0;
       alertedThisCycleRef.current = false;
       return;
     }
     consecutiveMetRef.current += 1;
-    if (consecutiveMetRef.current >= 2 && !alertedThisCycleRef.current && notificationPermission === 'granted' && signal) {
+    if (consecutiveMetRef.current >= 2 && !alertedThisCycleRef.current && notificationPermission === 'granted') {
       try {
         new Notification(`BTC ${signal.entry.side} 진입 조건 4개 연속 충족`, {
           body: `15초 간격으로 2회 연속 확인했습니다. 현재가 ${money(signal.price)} · 차트와 가격 반응 및 손절 위치를 직접 확인하세요.`,
@@ -386,7 +388,7 @@ export default function SignalPage() {
         alertedThisCycleRef.current = true;
       } catch { /* 브라우저 알림이 차단된 경우 화면 상태는 유지합니다. */ }
     }
-  }, [allEntryConditionsMet, notificationPermission, signal, conditionItems.length]);
+  }, [allEntryConditionsMet, notificationPermission, signal?.updatedAt]);
 
   const enableNotifications = async () => {
     if (!('Notification' in window)) { setNotificationPermission('unsupported'); return; }
@@ -470,7 +472,7 @@ export default function SignalPage() {
           </div>
           <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid #263244' }}>
             <h3 style={{ margin: '0 0 10px', fontSize: 14 }}>체결·호가 흐름 변화 (최근 {flowHistory.length}회)</h3>
-            <p style={{ margin: '0 0 10px', color: wsConnected ? '#4ade80' : '#fbbf24', fontSize: 11 }}>OKX WebSocket {wsConnected ? '연결됨 · 실시간 체결 수집 중' : '연결 대기/재연결 중'} · 체결 누적은 이 페이지를 열어 둔 동안 진행됩니다.</p>
+            <p style={{ margin: '0 0 10px', color: wsConnected ? '#4ade80' : '#fbbf24', fontSize: 11 }}>OKX WebSocket {wsConnected ? '연결됨 · 실시간 체결 수집 중' : '연결 대기/재연결 중'} · {signal.flowMetrics.flowSource} · 체결 누적은 이 페이지를 열어 둔 동안 진행됩니다.</p>
             {signal.flowMetrics.windows.length > 0 && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 8, marginBottom: 12 }}>
               {signal.flowMetrics.windows.map(window => <div key={window.minutes} style={{ background: '#111827', borderRadius: 8, padding: 10 }}>
                 <div style={{ color: '#94a3b8', fontSize: 11 }}>최근 {window.minutes}분 · 체결 {window.count}건</div>
