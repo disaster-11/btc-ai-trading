@@ -52,6 +52,7 @@ export async function GET() {
       size: num(trade.sz),
       notional: num(trade.px) * num(trade.sz),
       timestamp: num(trade.ts),
+      tradeId: String(trade.tradeId ?? ''),
     }));
     const buyNotional = trades.filter((trade) => trade.side === 'buy').reduce((sum, trade) => sum + trade.notional, 0);
     const sellNotional = trades.filter((trade) => trade.side === 'sell').reduce((sum, trade) => sum + trade.notional, 0);
@@ -63,9 +64,13 @@ export async function GET() {
       const buy = recent.filter((trade) => trade.side === 'buy').reduce((sum, trade) => sum + trade.notional, 0);
       const sell = recent.filter((trade) => trade.side === 'sell').reduce((sum, trade) => sum + trade.notional, 0);
       const total = buy + sell;
+      const oldestTimestamp = recent.reduce((oldest, trade) => Math.min(oldest, trade.timestamp), now);
+      const coverageMs = recent.length ? Math.max(0, now - oldestTimestamp) : 0;
       return {
         minutes,
         count: recent.length,
+        coverageMs,
+        complete: recent.length > 0 && coverageMs >= minutes * 60 * 1000,
         buyNotional: buy,
         sellNotional: sell,
         buySharePct: total > 0 ? buy / total * 100 : null,
@@ -104,7 +109,7 @@ export async function GET() {
       },
       updatedAt: new Date(now).toISOString(),
       source: 'OKX public market API',
-      note: '호가 잔량은 취소될 수 있는 순간 스냅샷이며, 체결 흐름은 최근 최대 500건 중 최근 1·5·15분 데이터로 집계합니다. API가 제공하는 최근 체결 범위에 한정됩니다.',
+      note: '호가 잔량은 취소될 수 있는 순간 스냅샷입니다. REST 체결은 최근 최대 500건 범위이며, 각 시간대의 수집 범위 충족 여부를 별도 표시합니다. 실시간 WebSocket 연결 시 브라우저에서 체결을 누적합니다.',
     }, { headers: { 'Cache-Control': 'no-store, max-age=0' } });
   } catch (error) {
     return NextResponse.json({
