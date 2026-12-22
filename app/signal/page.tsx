@@ -219,7 +219,7 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
   };
 }
 
-const inputStyle = style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: 6, padding: 10, borderRadius: 8, border: '1px solid #475569', background: '#0f172a', color: '#f8fafc' }};
+const inputStyle = { display: 'block', width: '100%', boxSizing: 'border-box' as const, marginTop: 6, padding: 10, borderRadius: 8, border: '1px solid #475569', background: '#0f172a', color: '#f8fafc' };
 
 export default function SignalPage() {
   const [signal, setSignal] = useState<Signal | null>(null);
