@@ -12,7 +12,7 @@ type Signal = {
   components: { label: string; score: number; detail: string }[];
   updatedAt: string;
   price: number;
-  flowMetrics: { buySharePct: number | null; imbalancePct: number | null };
+  flowMetrics: { buySharePct: number | null; imbalancePct: number | null; windows: Array<{ minutes: number; buySharePct: number | null; sellSharePct: number | null; count: number }> };
   entry: {
     status: 'READY_TO_WATCH' | 'WAIT' | 'BLOCKED';
     side: 'LONG' | 'SHORT' | 'NONE';
@@ -91,6 +91,7 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
   const buyShare = n(trades.buySharePct);
   const sellShare = n(trades.sellSharePct);
   const netTaker = n(trades.netTakerNotional);
+  const flowWindows = Array.isArray(trades.windows) ? trades.windows.map((w: AnyRecord) => ({ minutes: Number(w.minutes), buySharePct: n(w.buySharePct), sellSharePct: n(w.sellSharePct), count: Number(w.count) || 0 })) : [];
   if (buyShare !== null) {
     const s = Math.max(-1, Math.min(1, (buyShare - 50) / 20));
     total += s * 1.5; weight += 1.5;
@@ -216,7 +217,7 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
     verdict, score,
     confidence: Math.min(85, Math.round(Math.abs(score) * 0.75 + (components.length >= 6 ? 15 : 0))),
     reasons, warnings, components, updatedAt: new Date().toISOString(), price,
-    flowMetrics: { buySharePct: buyShare, imbalancePct: imbalance }, entry,
+    flowMetrics: { buySharePct: buyShare, imbalancePct: imbalance, windows: flowWindows }, entry,
   };
 }
 
@@ -233,6 +234,8 @@ export default function SignalPage() {
   const [leverage, setLeverage] = useState('1');
   const [conditionHistory, setConditionHistory] = useState<Array<{ label: string; from: boolean; to: boolean; at: string }>>([]);
   const [flowHistory, setFlowHistory] = useState<Array<{ buy: number | null; imbalance: number | null; at: string }>>([]);
+  const [notificationPermission, setNotificationPermission] = useState<'default' | 'granted' | 'denied' | 'unsupported'>('default');
+  const previousAllMet = useRef(false);
   const previousConditions = useRef<Record<string, boolean> | null>(null);
   const refresh = useCallback(async (showLoading = true) => {
     if (showLoading) setLoading(true);
@@ -248,6 +251,10 @@ export default function SignalPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : '분석 데이터 수집 실패');
     } finally { if (showLoading) setLoading(false); }
+  }, []);
+  useEffect(() => {
+    if (!('Notification' in window)) setNotificationPermission('unsupported');
+    else setNotificationPermission(Notification.permission);
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
@@ -272,6 +279,31 @@ export default function SignalPage() {
     }
     previousConditions.current = current;
   }, [signal]);
+
+  const allEntryConditionsMet = conditionItems.length > 0 && conditionItems.every(item => item.ok);
+  useEffect(() => {
+    if (allEntryConditionsMet && !previousAllMet.current && notificationPermission === 'granted' && signal) {
+      try {
+        new Notification(`BTC ${signal.entry.side} 진입 조건 모두 충족`, {
+          body: `필수 확인 항목 ${conditionItems.length}개가 모두 충족됐습니다. 차트와 가격 반응을 직접 확인하세요.`,
+          tag: 'btc-entry-conditions-met',
+        });
+      } catch { /* 브라우저 알림이 차단된 경우 화면 상태는 유지합니다. */ }
+    }
+    previousAllMet.current = allEntryConditionsMet;
+  }, [allEntryConditionsMet, notificationPermission, signal, conditionItems.length]);
+
+  const enableNotifications = async () => {
+    if (!('Notification' in window)) { setNotificationPermission('unsupported'); return; }
+    const permission = await Notification.requestPermission();
+    setNotificationPermission(permission);
+    if (permission === 'granted' && allEntryConditionsMet && signal) {
+      new Notification(`BTC ${signal.entry.side} 진입 조건 모두 충족`, {
+        body: '모든 확인 항목이 충족된 상태입니다. 차트와 가격 반응을 직접 확인하세요.',
+        tag: 'btc-entry-conditions-met',
+      });
+    }
+  };
 
   const verdictLabel = signal?.verdict === 'LONG' ? '상승 우세' : signal?.verdict === 'SHORT' ? '하락 우세' : '관망';
   const verdictColor = signal?.verdict === 'LONG' ? '#22c55e' : signal?.verdict === 'SHORT' ? '#ef4444' : '#fbbf24';
@@ -315,6 +347,12 @@ export default function SignalPage() {
             <h3 style={{ margin: 0, fontSize: 15 }}>진입 조건 실시간 추적</h3>
             <span style={{ color: '#94a3b8', fontSize: 12 }}>15초마다 자동 갱신 · 마지막 {new Date(signal.updatedAt).toLocaleTimeString('ko-KR')}</span>
           </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+            <button onClick={enableNotifications} disabled={notificationPermission === 'granted' || notificationPermission === 'unsupported'} style={{ background: notificationPermission === 'granted' ? '#166534' : '#334155', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, padding: '8px 12px', cursor: 'pointer' }}>
+              {notificationPermission === 'granted' ? '브라우저 알림 켜짐' : notificationPermission === 'denied' ? '브라우저 설정에서 알림 허용 필요' : notificationPermission === 'unsupported' ? '이 브라우저는 알림 미지원' : '조건 충족 알림 켜기'}
+            </button>
+            <span style={{ color: '#94a3b8', fontSize: 12 }}>{allEntryConditionsMet ? '모든 진입 확인 조건 충족' : `전체 ${conditionItems.length}개 중 ${conditionItems.filter(item => item.ok).length}개 충족`} · 모두 충족되면 알림</span>
+          </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 8, marginTop: 12 }}>
             {conditionItems.map((item, i) => <div key={item.label + i} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 8, background: '#1e293b' }}>
               <span aria-hidden='true' style={{ color: item.ok ? '#4ade80' : '#fbbf24', fontWeight: 800 }}>{item.ok ? '충족' : '대기'}</span>
@@ -323,6 +361,13 @@ export default function SignalPage() {
           </div>
           <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid #263244' }}>
             <h3 style={{ margin: '0 0 10px', fontSize: 14 }}>체결·호가 흐름 변화 (최근 {flowHistory.length}회)</h3>
+            {signal.flowMetrics.windows.length > 0 && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 8, marginBottom: 12 }}>
+              {signal.flowMetrics.windows.map(window => <div key={window.minutes} style={{ background: '#111827', borderRadius: 8, padding: 10 }}>
+                <div style={{ color: '#94a3b8', fontSize: 11 }}>최근 {window.minutes}분 · 체결 {window.count}건</div>
+                <b style={{ display: 'block', marginTop: 5, color: '#e2e8f0' }}>매수 {window.buySharePct === null ? '—' : window.buySharePct.toFixed(1) + '%'}</b>
+                <span style={{ color: '#94a3b8', fontSize: 12 }}>매도 {window.sellSharePct === null ? '—' : window.sellSharePct.toFixed(1) + '%'}</span>
+              </div>)}
+            </div>}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 12 }}>
               <div style={{ background: '#111827', borderRadius: 8, padding: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#cbd5e1' }}><span>공격적 매수 체결 비중</span><b>{signal.flowMetrics.buySharePct === null ? '데이터 없음' : signal.flowMetrics.buySharePct.toFixed(2) + '%'}</b></div>
