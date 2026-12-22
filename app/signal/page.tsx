@@ -12,7 +12,7 @@ type Signal = {
   components: { label: string; score: number; detail: string }[];
   updatedAt: string;
   price: number;
-  flowMetrics: { buySharePct: number | null; imbalancePct: number | null; windows: Array<{ minutes: number; buySharePct: number | null; sellSharePct: number | null; count: number }> };
+  flowMetrics: { buySharePct: number | null; imbalancePct: number | null; flowSource: string; windows: Array<{ minutes: number; buySharePct: number | null; sellSharePct: number | null; count: number; coverageMs: number; complete: boolean }> };
   entry: {
     status: 'READY_TO_WATCH' | 'WAIT' | 'BLOCKED';
     side: 'LONG' | 'SHORT' | 'NONE';
@@ -21,6 +21,8 @@ type Signal = {
     missing: string[];
     reference: string;
     invalidation: string;
+    zone: { lower: number | null; upper: number | null; distancePct: number | null; inside: boolean };
+    candleCloseTimes: { h1: number | null; m15: number | null; m5: number | null };
   };
 };
 
@@ -91,7 +93,7 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
   const buyShare = n(trades.buySharePct);
   const sellShare = n(trades.sellSharePct);
   const netTaker = n(trades.netTakerNotional);
-  const flowWindows = Array.isArray(trades.windows) ? trades.windows.map((w: AnyRecord) => ({ minutes: Number(w.minutes), buySharePct: n(w.buySharePct), sellSharePct: n(w.sellSharePct), count: Number(w.count) || 0 })) : [];
+  const flowWindows = Array.isArray(trades.windows) ? trades.windows.map((w: AnyRecord) => ({ minutes: Number(w.minutes), buySharePct: n(w.buySharePct), sellSharePct: n(w.sellSharePct), count: Number(w.count) || 0, coverageMs: Number(w.coverageMs) || 0, complete: Boolean(w.complete) })) : [];
   if (buyShare !== null) {
     const s = Math.max(-1, Math.min(1, (buyShare - 50) / 20));
     total += s * 1.5; weight += 1.5;
@@ -135,7 +137,10 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
   const h1Close = n(h1.close), h1Ema20 = n(h1.ema20), h1Ema50 = n(h1.ema50), h1Rsi = n(h1.rsi);
   const price = n(market.price) ?? n(flow.price) ?? h1Close ?? 0;
   // Use live spot price to locate the 1H pullback zone; candle confirmation comes from closed 15m/5m bars.
-  const nearEma = price > 0 && h1Ema20 !== null && Math.abs(price - h1Ema20) / h1Ema20 <= 0.0035;
+  const zoneLower = h1Ema20 !== null ? h1Ema20 * (1 - 0.0035) : null;
+  const zoneUpper = h1Ema20 !== null ? h1Ema20 * (1 + 0.0035) : null;
+  const distancePct = h1Ema20 !== null && h1Ema20 > 0 ? (price / h1Ema20 - 1) * 100 : null;
+  const nearEma = price > 0 && zoneLower !== null && zoneUpper !== null && price >= zoneLower && price <= zoneUpper;
   const m15 = candles['15m'] ?? {};
   const m5 = candles['5m'] ?? {};
   const m15Close = n(m15.close), m15Ema20 = n(m15.ema20), m15Rsi = n(m15.rsi);
@@ -163,39 +168,31 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
 
   if (verdict === 'SHORT') {
     entrySide = 'SHORT';
-    entryConditions.push('주봉·일봉·4시간봉 하락 방향과 일치');
-    if (!higherBearish) missing.push('일봉과 4시간봉 모두 EMA20 아래인지 확인');
-    if (!nearEma) missing.push('현재 BTC 가격이 1시간봉 EMA20의 ±0.35% 진입 관찰 구간에 들어오는지 확인');
-    if (!shortRsi) missing.push('1시간봉 RSI가 45~62 범위인지 확인');
-    if (!shortFlow) missing.push('최근 실제 체결의 매도 비중이 55% 이상인지 확인');
-    if (!short15m) missing.push('15분봉 종가가 EMA20 아래이고 RSI가 52 이하인지 확인');
-    if (!short5m) missing.push('5분봉 음봉이 EMA20 아래에서 마감하고 RSI가 50 이하인지 확인');
-    if (higherBearish && nearEma && shortRsi && shortFlow && short15m && short5m) {
+    const checks = [
+      { ok: higherBearish, label: '주봉·일봉·4시간봉 하락 방향 일치' },
+      { ok: nearEma && shortRsi, label: '가격이 1시간봉 EMA20 ±0.35% 구간이며 RSI 45~62' },
+      { ok: short15m, label: '15분봉 종가 EMA20 아래 · RSI 52 이하' },
+      { ok: short5m && shortFlow, label: '5분봉 음봉 EMA20 아래 마감 · RSI 50 이하 · 매도 체결 55% 이상' },
+    ];
+    checks.forEach(check => { if (check.ok) entryConditions.push(check.label); else missing.push(check.label); });
+    if (checks.every(check => check.ok)) {
       entryStatus = 'READY_TO_WATCH';
       title = 'SHORT 진입 후보 확인';
-      entryConditions.push('1시간봉 EMA20 관찰 구간 도달');
-      entryConditions.push('15분봉 하락 흐름 및 5분봉 음봉 마감 확인');
-      entryConditions.push('RSI와 최근 매도 체결 조건 충족');
-      missing.push('다음 5분봉에서 EMA20 재돌파 없이 저항이 유지되는지 확인');
-      reference = `1시간봉 EMA20 ${h1Ema20 === null ? '데이터 없음' : money(h1Ema20)} 부근 · 5분봉 재확인 필요`;
+      reference = '4개 조건 충족 · 실제 가격 반응과 손절 위치를 직접 확인';
     }
   } else if (verdict === 'LONG') {
     entrySide = 'LONG';
-    entryConditions.push('주봉·일봉·4시간봉 상승 방향과 일치');
-    if (!higherBullish) missing.push('일봉과 4시간봉 모두 EMA20 위인지 확인');
-    if (!nearEma) missing.push('현재 BTC 가격이 1시간봉 EMA20의 ±0.35% 진입 관찰 구간에 들어오는지 확인');
-    if (!longRsi) missing.push('1시간봉 RSI가 38~55 범위인지 확인');
-    if (!longFlow) missing.push('최근 실제 체결의 매수 비중이 55% 이상인지 확인');
-    if (!long15m) missing.push('15분봉 종가가 EMA20 위이고 RSI가 48 이상인지 확인');
-    if (!long5m) missing.push('5분봉 양봉이 EMA20 위에서 마감하고 RSI가 50 이상인지 확인');
-    if (higherBullish && nearEma && longRsi && longFlow && long15m && long5m) {
+    const checks = [
+      { ok: higherBullish, label: '주봉·일봉·4시간봉 상승 방향 일치' },
+      { ok: nearEma && longRsi, label: '가격이 1시간봉 EMA20 ±0.35% 구간이며 RSI 38~55' },
+      { ok: long15m, label: '15분봉 종가 EMA20 위 · RSI 48 이상' },
+      { ok: long5m && longFlow, label: '5분봉 양봉 EMA20 위 마감 · RSI 50 이상 · 매수 체결 55% 이상' },
+    ];
+    checks.forEach(check => { if (check.ok) entryConditions.push(check.label); else missing.push(check.label); });
+    if (checks.every(check => check.ok)) {
       entryStatus = 'READY_TO_WATCH';
       title = 'LONG 진입 후보 확인';
-      entryConditions.push('1시간봉 EMA20 관찰 구간 도달');
-      entryConditions.push('15분봉 상승 흐름 및 5분봉 양봉 마감 확인');
-      entryConditions.push('RSI와 최근 매수 체결 조건 충족');
-      missing.push('다음 5분봉에서 EMA20 아래로 재이탈하지 않고 지지가 유지되는지 확인');
-      reference = `1시간봉 EMA20 ${h1Ema20 === null ? '데이터 없음' : money(h1Ema20)} 부근 · 5분봉 재확인 필요`;
+      reference = '4개 조건 충족 · 실제 가격 반응과 손절 위치를 직접 확인';
     }
   } else {
     missing.push('시장 방향이 명확해질 때까지 LONG/SHORT 진입 조건을 계산하지 않음');
@@ -212,12 +209,14 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
   }
 
   const entry = { status: entryStatus, side: entrySide, title, conditions: entryConditions, missing, reference,
-    invalidation: h1Ema50 !== null ? `1시간봉 EMA50 ${money(h1Ema50)} 및 최근 스윙 구조 이탈 여부로 무효화 확인. 고정 손절가는 아직 산출하지 않음.` : invalidation };
+    invalidation: h1Ema50 !== null ? `1시간봉 EMA50 ${money(h1Ema50)} 및 최근 스윙 구조 이탈 여부로 무효화 확인. 고정 손절가는 아직 산출하지 않음.` : invalidation,
+    zone: { lower: zoneLower, upper: zoneUpper, distancePct, inside: nearEma },
+    candleCloseTimes: { h1: n(h1.ts), m15: n(m15.ts), m5: n(m5.ts) } };
   return {
     verdict, score,
     confidence: Math.min(85, Math.round(Math.abs(score) * 0.75 + (components.length >= 6 ? 15 : 0))),
     reasons, warnings, components, updatedAt: new Date().toISOString(), price,
-    flowMetrics: { buySharePct: buyShare, imbalancePct: imbalance, windows: flowWindows }, entry,
+    flowMetrics: { buySharePct: buyShare, imbalancePct: imbalance, flowSource: String(trades.source ?? 'OKX REST snapshot'), windows: flowWindows }, entry,
   };
 }
 
