@@ -95,6 +95,8 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
   const sellShare = n(trades.sellSharePct);
   const netTaker = n(trades.netTakerNotional);
   const flowWindows = Array.isArray(trades.windows) ? trades.windows.map((w: AnyRecord) => ({ minutes: Number(w.minutes), buySharePct: n(w.buySharePct), sellSharePct: n(w.sellSharePct), count: Number(w.count) || 0, coverageMs: Number(w.coverageMs) || 0, complete: Boolean(w.complete) })) : [];
+  const liveFiveMinuteFlowReady = trades.source === 'OKX WebSocket 실시간 체결' && flowWindows.some(window => window.minutes === 5 && window.complete);
+  if (!liveFiveMinuteFlowReady) warnings.push('실시간 WebSocket 5분 체결 누적이 완성되기 전입니다. 진입 확인은 보류합니다.');
   if (buyShare !== null) {
     const s = Math.max(-1, Math.min(1, (buyShare - 50) / 20));
     total += s * 1.5; weight += 1.5;
@@ -153,8 +155,8 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
   const higherBearish = ['1w', '1d', '4h'].every(key => n(candles[key]?.close) !== null && n(candles[key]?.ema20) !== null && (n(candles[key]?.close) as number) < (n(candles[key]?.ema20) as number));
   const higherBullish = ['1w', '1d', '4h'].every(key => n(candles[key]?.close) !== null && n(candles[key]?.ema20) !== null && (n(candles[key]?.close) as number) > (n(candles[key]?.ema20) as number));
   // 실제 체결을 우선하고 취소 가능한 호가 잔량은 보조 경고로만 사용합니다.
-  const shortFlow = sellShare !== null && sellShare >= 55;
-  const longFlow = buyShare !== null && buyShare >= 55;
+  const shortFlow = liveFiveMinuteFlowReady && sellShare !== null && sellShare >= 55;
+  const longFlow = liveFiveMinuteFlowReady && buyShare !== null && buyShare >= 55;
   const shortRsi = h1Rsi !== null && h1Rsi >= 45 && h1Rsi <= 62;
   const longRsi = h1Rsi !== null && h1Rsi >= 38 && h1Rsi <= 55;
   const entryConditions: string[] = [];
