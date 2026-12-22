@@ -95,7 +95,7 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
   const sellShare = n(trades.sellSharePct);
   const netTaker = n(trades.netTakerNotional);
   const flowWindows = Array.isArray(trades.windows) ? trades.windows.map((w: AnyRecord) => ({ minutes: Number(w.minutes), buySharePct: n(w.buySharePct), sellSharePct: n(w.sellSharePct), count: Number(w.count) || 0, coverageMs: Number(w.coverageMs) || 0, complete: Boolean(w.complete) })) : [];
-  const liveFiveMinuteFlowReady = trades.source === 'OKX WebSocket 실시간 체결' && flowWindows.some(window => window.minutes === 5 && window.complete);
+  const liveFiveMinuteFlowReady = trades.source === 'OKX WebSocket 실시간 체결' && flowWindows.some((window: { minutes: number; complete: boolean }) => window.minutes === 5 && window.complete);
   if (!liveFiveMinuteFlowReady) warnings.push('실시간 WebSocket 5분 체결 누적이 완성되기 전입니다. 진입 확인은 보류합니다.');
   if (buyShare !== null) {
     const s = Math.max(-1, Math.min(1, (buyShare - 50) / 20));
