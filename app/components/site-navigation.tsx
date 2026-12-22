@@ -7,6 +7,11 @@ import { useState } from 'react';
 
 const navigation = [
   {
+    href: '/signal',
+    label: '종합 시장 판단',
+    description: '규칙 기반 LONG·SHORT·WAIT',
+  },
+  {
     href: '/market',
     label: '실시간 시장 분석',
     description: '호가창·실시간 체결 흐름',
