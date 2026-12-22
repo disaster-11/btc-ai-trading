@@ -12,6 +12,7 @@ type Signal = {
   components: { label: string; score: number; detail: string }[];
   updatedAt: string;
   price: number;
+  flowMetrics: { buySharePct: number | null; imbalancePct: number | null };
   entry: {
     status: 'READY_TO_WATCH' | 'WAIT' | 'BLOCKED';
     side: 'LONG' | 'SHORT' | 'NONE';
@@ -165,7 +166,7 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
     if (!higherBearish) missing.push('일봉과 4시간봉 모두 EMA20 아래인지 확인');
     if (!nearEma) missing.push('현재 BTC 가격이 1시간봉 EMA20의 ±0.35% 진입 관찰 구간에 들어오는지 확인');
     if (!shortRsi) missing.push('1시간봉 RSI가 45~62 범위인지 확인');
-    if (!shortFlow) missing.push('최근 체결에서 매도 비중 55% 이상이며 호가 충돌이 없는지 확인');
+    if (!shortFlow) missing.push('최근 실제 체결의 매도 비중이 55% 이상인지 확인');
     if (!short15m) missing.push('15분봉 종가가 EMA20 아래이고 RSI가 52 이하인지 확인');
     if (!short5m) missing.push('5분봉 음봉이 EMA20 아래에서 마감하고 RSI가 50 이하인지 확인');
     if (higherBearish && nearEma && shortRsi && shortFlow && short15m && short5m) {
@@ -183,7 +184,7 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
     if (!higherBullish) missing.push('일봉과 4시간봉 모두 EMA20 위인지 확인');
     if (!nearEma) missing.push('현재 BTC 가격이 1시간봉 EMA20의 ±0.35% 진입 관찰 구간에 들어오는지 확인');
     if (!longRsi) missing.push('1시간봉 RSI가 38~55 범위인지 확인');
-    if (!longFlow) missing.push('최근 체결에서 매수 비중 55% 이상이며 호가 충돌이 없는지 확인');
+    if (!longFlow) missing.push('최근 실제 체결의 매수 비중이 55% 이상인지 확인');
     if (!long15m) missing.push('15분봉 종가가 EMA20 위이고 RSI가 48 이상인지 확인');
     if (!long5m) missing.push('5분봉 양봉이 EMA20 위에서 마감하고 RSI가 50 이상인지 확인');
     if (higherBullish && nearEma && longRsi && longFlow && long15m && long5m) {
@@ -199,8 +200,7 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
     missing.push('시장 방향이 명확해질 때까지 LONG/SHORT 진입 조건을 계산하지 않음');
   }
   if (flowConflict) {
-    warnings.push('호가 잔량과 실제 체결이 반대입니다. 호가는 취소될 수 있으므로 실제 체결 흐름을 우선하되, 진입 전 가격 반응을 추가 확인하세요.');
-    missing.push('호가 충돌이 있으므로 5분봉 추가 마감과 가격 반응 확인');
+    warnings.push('호가 잔량과 실제 체결 방향이 충돌합니다. 호가 물량은 취소될 수 있으므로 체결 흐름과 가격 반응을 함께 확인하세요.');
   }
   if (h1Close === null || h1Ema20 === null || h1Ema50 === null || h1Rsi === null ||
       m15Close === null || m15Ema20 === null || m15Rsi === null ||
@@ -215,7 +215,8 @@ function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
   return {
     verdict, score,
     confidence: Math.min(85, Math.round(Math.abs(score) * 0.75 + (components.length >= 6 ? 15 : 0))),
-    reasons, warnings, components, updatedAt: new Date().toISOString(), price, entry,
+    reasons, warnings, components, updatedAt: new Date().toISOString(), price,
+    flowMetrics: { buySharePct: buyShare, imbalancePct: imbalance }, entry,
   };
 }
 
@@ -231,6 +232,7 @@ export default function SignalPage() {
   const [stopPrice, setStopPrice] = useState('');
   const [leverage, setLeverage] = useState('1');
   const [conditionHistory, setConditionHistory] = useState<Array<{ label: string; from: boolean; to: boolean; at: string }>>([]);
+  const [flowHistory, setFlowHistory] = useState<Array<{ buy: number | null; imbalance: number | null; at: string }>>([]);
   const previousConditions = useRef<Record<string, boolean> | null>(null);
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -259,6 +261,7 @@ export default function SignalPage() {
   ] : [];
   useEffect(() => {
     if (!signal) return;
+    setFlowHistory(old => [...old, { buy: signal.flowMetrics.buySharePct, imbalance: signal.flowMetrics.imbalancePct, at: signal.updatedAt }].slice(-20));
     const current = Object.fromEntries(conditionItems.map(item => [item.label, item.ok])) as Record<string, boolean>;
     const previous = previousConditions.current;
     if (previous) {
@@ -310,13 +313,33 @@ export default function SignalPage() {
         <div style={{ marginTop: 18, padding: 14, borderRadius: 10, background: '#0b1220', border: '1px solid #334155' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <h3 style={{ margin: 0, fontSize: 15 }}>진입 조건 실시간 추적</h3>
-            <span style={{ color: '#94a3b8', fontSize: 12 }}>15초마다 자동 갱신</span>
+            <span style={{ color: '#94a3b8', fontSize: 12 }}>15초마다 자동 갱신 · 마지막 {new Date(signal.updatedAt).toLocaleTimeString('ko-KR')}</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 8, marginTop: 12 }}>
             {conditionItems.map((item, i) => <div key={item.label + i} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 8, background: '#1e293b' }}>
-              <span style={{ color: item.ok ? '#4ade80' : '#fbbf24', fontWeight: 800 }}>{item.ok ? '✓' : '○'}</span>
+              <span aria-hidden='true' style={{ color: item.ok ? '#4ade80' : '#fbbf24', fontWeight: 800 }}>{item.ok ? '충족' : '대기'}</span>
               <span style={{ color: item.ok ? '#bbf7d0' : '#cbd5e1', fontSize: 13, lineHeight: 1.5 }}>{item.label}</span>
             </div>)}
+          </div>
+          <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid #263244' }}>
+            <h3 style={{ margin: '0 0 10px', fontSize: 14 }}>체결·호가 흐름 변화 (최근 {flowHistory.length}회)</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 12 }}>
+              <div style={{ background: '#111827', borderRadius: 8, padding: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#cbd5e1' }}><span>공격적 매수 체결 비중</span><b>{signal.flowMetrics.buySharePct === null ? '데이터 없음' : signal.flowMetrics.buySharePct.toFixed(2) + '%'}</b></div>
+                <div style={{ display: 'flex', alignItems: 'end', gap: 3, height: 48, marginTop: 8 }}>
+                  {flowHistory.map((point, i) => <div key={'buy'+i} title={point.buy === null ? '데이터 없음' : point.buy.toFixed(2)+'%'} style={{ flex: 1, minWidth: 3, height: point.buy === null ? '2px' : Math.max(2, Math.min(100, point.buy)) + '%', background: '#22c55e', opacity: 0.45 + (i / Math.max(1, flowHistory.length)) * 0.55, borderRadius: '3px 3px 0 0' }} />)}
+                </div>
+                <div style={{ color: '#64748b', fontSize: 10, marginTop: 4 }}>기준선: 55% 이상이면 매수 체결 우세 조건 충족</div>
+              </div>
+              <div style={{ background: '#111827', borderRadius: 8, padding: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#cbd5e1' }}><span>호가 매수/매도 불균형</span><b>{signal.flowMetrics.imbalancePct === null ? '데이터 없음' : (signal.flowMetrics.imbalancePct > 0 ? '+' : '') + signal.flowMetrics.imbalancePct.toFixed(2) + '%'}</b></div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 3, height: 48, marginTop: 8 }}>
+                  {flowHistory.map((point, i) => <div key={'book'+i} title={point.imbalance === null ? '데이터 없음' : point.imbalance.toFixed(2)+'%'} style={{ flex: 1, minWidth: 3, height: Math.max(2, Math.min(100, Math.abs(point.imbalance ?? 0) * 2)) + '%', alignSelf: 'center', background: (point.imbalance ?? 0) >= 0 ? '#38bdf8' : '#f97316', opacity: 0.45 + (i / Math.max(1, flowHistory.length)) * 0.55, borderRadius: 3 }} />)}
+                </div>
+                <div style={{ color: '#64748b', fontSize: 10, marginTop: 4 }}>양수: 매수 잔량 우세 · 음수: 매도 잔량 우세</div>
+              </div>
+            </div>
+            <p style={{ color: '#64748b', fontSize: 11, margin: '8px 0 0' }}>최근 20회 스냅샷을 표시합니다. 새로고침하면 기록은 초기화됩니다.</p>
           </div>
           <h3 style={{ margin: '16px 0 8px', fontSize: 14 }}>조건 변경 기록</h3>
           {conditionHistory.length ? conditionHistory.map((item, i) => <div key={item.at + item.label + i} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '8px 0', borderTop: '1px solid #263244', fontSize: 12 }}>
