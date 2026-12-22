@@ -257,11 +257,9 @@ export default function SignalPage() {
         ...flow,
         trades: {
           ...restTrades,
-          ...(wsFiveComplete ? {
-            buySharePct: ws.buySharePct,
-            sellSharePct: ws.sellSharePct,
-            netTakerNotional: ws.netTakerNotional,
-          } : {}),
+          buySharePct: wsFiveComplete ? ws.buySharePct : null,
+          sellSharePct: wsFiveComplete ? ws.sellSharePct : null,
+          netTakerNotional: wsFiveComplete ? ws.netTakerNotional : null,
           windows: ws.windows,
           source: wsFiveComplete ? ws.source : 'OKX REST (WebSocket 5분 누적 대기 중)',
         },
@@ -284,6 +282,7 @@ export default function SignalPage() {
       socket = new WebSocket('wss://ws.okx.com:8443/ws/v5/public');
       socket.onopen = () => {
         setWsConnected(true);
+        wsFlowRef.current = { windows: [], source: 'OKX WebSocket 5분 누적 대기 중', buySharePct: null, sellSharePct: null, netTakerNotional: null };
         socket?.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'trades', instId: 'BTC-USDT' }] }));
       };
       socket.onmessage = (event) => {
@@ -333,6 +332,7 @@ export default function SignalPage() {
       socket.onerror = () => socket?.close();
       socket.onclose = () => {
         setWsConnected(false);
+        wsFlowRef.current = null;
         if (!stopped) reconnectTimer = window.setTimeout(connect, 3000);
       };
     };
