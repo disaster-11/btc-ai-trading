@@ -33,6 +33,7 @@ const n = (v: unknown): number | null => {
 };
 const money = (v: number) => '$' + v.toLocaleString('en-US', { maximumFractionDigits: 2 });
 const pct = (v: number) => (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+const candleCloseLabel = (ts: number | null, durationMs: number) => ts === null ? '데이터 없음' : new Date(ts + durationMs).toLocaleString('ko-KR', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 function buildSignal(market: AnyRecord, flow: AnyRecord): Signal {
   const components: Signal['components'] = [];
@@ -432,6 +433,19 @@ export default function SignalPage() {
         <h2 style={{ margin: '8px 0', color: entryColor }}>{signal.entry.title}</h2>
         <p style={{ color: '#cbd5e1' }}>방향: {signal.entry.side === 'NONE' ? '아직 없음' : signal.entry.side} · 상태: {signal.entry.status === 'READY_TO_WATCH' ? '확인 단계' : signal.entry.status === 'BLOCKED' ? '진입 보류' : '대기'}</p>
         <p style={{ color: '#94a3b8' }}>참고 구간: {signal.entry.reference}</p>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 8, marginTop: 10 }}>
+          <div style={{ padding: 10, borderRadius: 8, background: '#0b1220' }}>
+            <div style={{ color: '#94a3b8', fontSize: 11 }}>1시간봉 EMA20 관찰 가격대 (±0.35%)</div>
+            <b style={{ display: 'block', marginTop: 5 }}>{signal.entry.zone.lower === null || signal.entry.zone.upper === null ? '계산 불가' : money(signal.entry.zone.lower) + ' ~ ' + money(signal.entry.zone.upper)}</b>
+            <span style={{ color: signal.entry.zone.inside ? '#4ade80' : '#fbbf24', fontSize: 12 }}>{signal.entry.zone.distancePct === null ? '거리 데이터 없음' : 'EMA20 대비 ' + pct(signal.entry.zone.distancePct)} · {signal.entry.zone.inside ? '관찰 구간 안' : '관찰 구간 밖'}</span>
+          </div>
+          <div style={{ padding: 10, borderRadius: 8, background: '#0b1220' }}>
+            <div style={{ color: '#94a3b8', fontSize: 11 }}>마지막 확정봉 마감 시각</div>
+            <span style={{ display: 'block', marginTop: 5, fontSize: 12 }}>1시간봉 · {candleCloseLabel(signal.entry.candleCloseTimes.h1, 60*60*1000)}</span>
+            <span style={{ display: 'block', fontSize: 12 }}>15분봉 · {candleCloseLabel(signal.entry.candleCloseTimes.m15, 15*60*1000)}</span>
+            <span style={{ display: 'block', fontSize: 12 }}>5분봉 · {candleCloseLabel(signal.entry.candleCloseTimes.m5, 5*60*1000)}</span>
+          </div>
+        </div>
         <h3 style={{ fontSize: 15 }}>충족한 조건</h3>
         {signal.entry.conditions.map((x,i)=><p key={'c'+i} style={{ color: '#86efac', margin: '6px 0' }}>✓ {x}</p>)}
         <h3 style={{ fontSize: 15 }}>아직 필요한 확인</h3>
@@ -446,7 +460,7 @@ export default function SignalPage() {
             <button onClick={enableNotifications} disabled={notificationPermission === 'granted' || notificationPermission === 'unsupported'} style={{ background: notificationPermission === 'granted' ? '#166534' : '#334155', color: '#f8fafc', border: '1px solid #475569', borderRadius: 8, padding: '8px 12px', cursor: 'pointer' }}>
               {notificationPermission === 'granted' ? '브라우저 알림 켜짐' : notificationPermission === 'denied' ? '브라우저 설정에서 알림 허용 필요' : notificationPermission === 'unsupported' ? '이 브라우저는 알림 미지원' : '조건 충족 알림 켜기'}
             </button>
-            <span style={{ color: '#94a3b8', fontSize: 12 }}>{allEntryConditionsMet ? '모든 진입 확인 조건 충족' : `전체 ${conditionItems.length}개 중 ${conditionItems.filter(item => item.ok).length}개 충족`} · 모두 충족되면 알림</span>
+            <span style={{ color: '#94a3b8', fontSize: 12 }}>{allEntryConditionsMet ? '4개 진입 확인 조건 충족' : `전체 ${conditionItems.length}개 중 ${conditionItems.filter(item => item.ok).length}개 충족`} · 15초 간격 2회 연속 충족 시 알림</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 8, marginTop: 12 }}>
             {conditionItems.map((item, i) => <div key={item.label + i} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 8, background: '#1e293b' }}>
@@ -456,9 +470,11 @@ export default function SignalPage() {
           </div>
           <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid #263244' }}>
             <h3 style={{ margin: '0 0 10px', fontSize: 14 }}>체결·호가 흐름 변화 (최근 {flowHistory.length}회)</h3>
+            <p style={{ margin: '0 0 10px', color: wsConnected ? '#4ade80' : '#fbbf24', fontSize: 11 }}>OKX WebSocket {wsConnected ? '연결됨 · 실시간 체결 수집 중' : '연결 대기/재연결 중'} · 체결 누적은 이 페이지를 열어 둔 동안 진행됩니다.</p>
             {signal.flowMetrics.windows.length > 0 && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(120px,1fr))', gap: 8, marginBottom: 12 }}>
               {signal.flowMetrics.windows.map(window => <div key={window.minutes} style={{ background: '#111827', borderRadius: 8, padding: 10 }}>
                 <div style={{ color: '#94a3b8', fontSize: 11 }}>최근 {window.minutes}분 · 체결 {window.count}건</div>
+                <div style={{ color: window.complete ? '#4ade80' : '#fbbf24', fontSize: 10, marginTop: 3 }}>{window.complete ? '전체 구간 수집 완료' : `누적 중 · 약 ${(window.coverageMs / 60000).toFixed(1)}분 수집`}</div>
                 <b style={{ display: 'block', marginTop: 5, color: '#e2e8f0' }}>매수 {window.buySharePct === null ? '—' : window.buySharePct.toFixed(1) + '%'}</b>
                 <span style={{ color: '#94a3b8', fontSize: 12 }}>매도 {window.sellSharePct === null ? '—' : window.sellSharePct.toFixed(1) + '%'}</span>
               </div>)}
@@ -479,7 +495,7 @@ export default function SignalPage() {
                 <div style={{ color: '#64748b', fontSize: 10, marginTop: 4 }}>양수: 매수 잔량 우세 · 음수: 매도 잔량 우세</div>
               </div>
             </div>
-            <p style={{ color: '#64748b', fontSize: 11, margin: '8px 0 0' }}>최근 20회 스냅샷을 표시합니다. 새로고침하면 기록은 초기화됩니다.</p>
+            <p style={{ color: '#64748b', fontSize: 11, margin: '8px 0 0' }}>호가 기록은 최근 20회 스냅샷이며 새로고침하면 초기화됩니다. 체결 누적은 WebSocket 연결 후부터 시작하므로 5분·15분 전체 구간이 쌓이기 전에는 수집 중으로 표시합니다.</p>
           </div>
           <h3 style={{ margin: '16px 0 8px', fontSize: 14 }}>조건 변경 기록</h3>
           {conditionHistory.length ? conditionHistory.map((item, i) => <div key={item.at + item.label + i} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '8px 0', borderTop: '1px solid #263244', fontSize: 12 }}>
