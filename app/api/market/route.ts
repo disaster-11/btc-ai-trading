@@ -13,6 +13,8 @@ const intervals = [
   { key: '1d', bar: '1Dutc' },
   { key: '4h', bar: '4H' },
   { key: '1h', bar: '1H' },
+  { key: '15m', bar: '15m' },
+  { key: '5m', bar: '5m' },
 ] as const;
 
 type IntervalKey = (typeof intervals)[number]['key'];
@@ -532,7 +534,11 @@ export async function GET() {
     const candles: Record<
       string,
       {
+        open: number;
+        high: number;
+        low: number;
         close: number;
+        previousClose: number | null;
         rsi: number;
         ema20: number;
         ema50: number;
@@ -567,8 +573,15 @@ export async function GET() {
       const ema20Values = emaSeries(closes, 20);
       const ema50Values = emaSeries(closes, 50);
 
+      const latestCandle = ohlcv[ohlcv.length - 1];
+      const previousCandle = ohlcv[ohlcv.length - 2];
+
       candles[key] = {
-        close: closes[closes.length - 1],
+        open: latestCandle.open,
+        high: latestCandle.high,
+        low: latestCandle.low,
+        close: latestCandle.close,
+        previousClose: previousCandle?.close ?? null,
         rsi: rsiValues[rsiValues.length - 1],
         ema20: ema20Values[ema20Values.length - 1],
         ema50: ema50Values[ema50Values.length - 1],
