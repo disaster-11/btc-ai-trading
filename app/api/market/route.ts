@@ -534,6 +534,7 @@ export async function GET() {
     const candles: Record<
       string,
       {
+        ts: number;
         open: number;
         high: number;
         low: number;
@@ -577,6 +578,7 @@ export async function GET() {
       const previousCandle = ohlcv[ohlcv.length - 2];
 
       candles[key] = {
+        ts: latestCandle.ts,
         open: latestCandle.open,
         high: latestCandle.high,
         low: latestCandle.low,
