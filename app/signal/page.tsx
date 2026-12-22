@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 type AnyRecord = Record<string, any>;
 type Signal = {
@@ -230,6 +230,8 @@ export default function SignalPage() {
   const [entryPrice, setEntryPrice] = useState('');
   const [stopPrice, setStopPrice] = useState('');
   const [leverage, setLeverage] = useState('1');
+  const [conditionHistory, setConditionHistory] = useState<Array<{ label: string; from: boolean; to: boolean; at: string }>>([]);
+  const previousConditions = useRef<Record<string, boolean> | null>(null);
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
@@ -246,6 +248,27 @@ export default function SignalPage() {
     } finally { setLoading(false); }
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    const timer = window.setInterval(() => { refresh(); }, 15000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  const conditionItems = signal ? [
+    ...signal.entry.conditions.map(label => ({ label, ok: true })),
+    ...signal.entry.missing.map(label => ({ label, ok: false })),
+  ] : [];
+  useEffect(() => {
+    if (!signal) return;
+    const current = Object.fromEntries(conditionItems.map(item => [item.label, item.ok])) as Record<string, boolean>;
+    const previous = previousConditions.current;
+    if (previous) {
+      const changed = Object.keys(current)
+        .filter(label => previous[label] !== undefined && previous[label] !== current[label])
+        .map(label => ({ label, from: previous[label], to: current[label], at: new Date().toISOString() }));
+      if (changed.length) setConditionHistory(old => [...changed, ...old].slice(0, 10));
+    }
+    previousConditions.current = current;
+  }, [signal]);
 
   const verdictLabel = signal?.verdict === 'LONG' ? '상승 우세' : signal?.verdict === 'SHORT' ? '하락 우세' : '관망';
   const verdictColor = signal?.verdict === 'LONG' ? '#22c55e' : signal?.verdict === 'SHORT' ? '#ef4444' : '#fbbf24';
@@ -284,7 +307,24 @@ export default function SignalPage() {
         <h3 style={{ fontSize: 15 }}>아직 필요한 확인</h3>
         {signal.entry.missing.map((x,i)=><p key={'m'+i} style={{ color: '#fbbf24', margin: '6px 0' }}>• {x}</p>)}
         <p style={{ color: '#94a3b8', fontSize: 13 }}>무효화 참고: {signal.entry.invalidation}</p>
-        <p style={{ color: '#fbbf24', fontSize: 12, lineHeight: 1.6 }}>이 페이지는 확정된 봉과 최근 체결 스냅샷만으로 분석합니다. EMA 반응 후 봉 마감 확인 전에는 진입 신호로 취급하지 않습니다. 고정 손절가·목표가는 아직 제시하지 않습니다.</p>
+        <div style={{ marginTop: 18, padding: 14, borderRadius: 10, background: '#0b1220', border: '1px solid #334155' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h3 style={{ margin: 0, fontSize: 15 }}>진입 조건 실시간 추적</h3>
+            <span style={{ color: '#94a3b8', fontSize: 12 }}>15초마다 자동 갱신</span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 8, marginTop: 12 }}>
+            {conditionItems.map((item, i) => <div key={item.label + i} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 8, background: '#1e293b' }}>
+              <span style={{ color: item.ok ? '#4ade80' : '#fbbf24', fontWeight: 800 }}>{item.ok ? '✓' : '○'}</span>
+              <span style={{ color: item.ok ? '#bbf7d0' : '#cbd5e1', fontSize: 13, lineHeight: 1.5 }}>{item.label}</span>
+            </div>)}
+          </div>
+          <h3 style={{ margin: '16px 0 8px', fontSize: 14 }}>조건 변경 기록</h3>
+          {conditionHistory.length ? conditionHistory.map((item, i) => <div key={item.at + item.label + i} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '8px 0', borderTop: '1px solid #263244', fontSize: 12 }}>
+            <span style={{ color: '#cbd5e1' }}>{item.label}</span>
+            <span style={{ color: item.to ? '#4ade80' : '#fbbf24', whiteSpace: 'nowrap' }}>{item.to ? '미충족 → 충족' : '충족 → 미충족'} · {new Date(item.at).toLocaleTimeString('ko-KR')}</span>
+          </div>) : <p style={{ color: '#94a3b8', fontSize: 12, margin: 0 }}>아직 조건 변화가 없습니다. 첫 분석 결과를 기준으로 이후 변경을 기록합니다.</p>}
+        </div>
+        <p style={{ color: '#fbbf24', fontSize: 12, lineHeight: 1.6, marginBottom: 0 }}>확정된 봉과 최근 체결 스냅샷을 15초마다 확인합니다. 봉 마감 직후가 아닌 중간 시점에는 이전 확정봉 값이 유지될 수 있습니다. EMA 반응과 가격 움직임을 직접 확인하기 전에는 진입 신호로 취급하지 않습니다.</p>
       </section>
       <section style={{ marginTop: 16, padding: 20, borderRadius: 14, background: '#111827', border: '1px solid #263244' }}>
         <div style={{ color: '#38bdf8', fontSize: 12, letterSpacing: 1 }}>POSITION RISK · 주문 전 손실 한도 계산</div>
