@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
 import {
@@ -15,10 +16,10 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
-const REQUEST_TIMEOUT_MS = 40_000;
-const MAX_RETRIES = 3;
 const MAX_CANDIDATES = 10;
 const MAX_GENERATION = 5;
+const GEMINI_MAX_ATTEMPTS = 3;
+const GEMINI_ATTEMPT_TIMEOUT_MS = 45_000;
 
 type ResearchCycle = {
   id: string;
@@ -46,18 +47,6 @@ type GeneratedItem = {
   strategy?: unknown;
 };
 
-class GeminiRequestError extends Error {
-  status: number;
-  retryable: boolean;
-
-  constructor(message: string, status: number, retryable: boolean) {
-    super(message);
-    this.name = 'GeminiRequestError';
-    this.status = status;
-    this.retryable = retryable;
-  }
-}
-
 function jsonResponse(
   data: Record<string, unknown>,
   status = 200,
@@ -69,7 +58,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function sleep(ms: number) {
+function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -123,6 +112,133 @@ function strategyFingerprint(strategy: StrategySpec): string {
     exit: strategy.exit,
     risk: strategy.risk,
   });
+}
+
+function isRetryableStatus(status: number): boolean {
+  return (
+    status === 408 ||
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504
+  );
+}
+
+async function requestGeminiWithRetry(
+  apiKey: string,
+  requestPayload: Record<string, unknown>,
+): Promise<string> {
+  const url =
+    `https://generativelanguage.googleapis.com/v1beta/models/` +
+    `${GEMINI_MODEL}:generateContent`;
+
+  let lastError = '알 수 없는 Gemini 오류';
+
+  for (let attempt = 1; attempt <= GEMINI_MAX_ATTEMPTS; attempt++) {
+    const controller = new AbortController();
+
+    const timeout = setTimeout(
+      () => controller.abort(),
+      GEMINI_ATTEMPT_TIMEOUT_MS,
+    );
+
+    try {
+      console.log(
+        `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}`,
+      );
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify(requestPayload),
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+
+      const responseText = await response.text();
+
+      if (!response.ok) {
+        let detail = responseText.slice(0, 1000);
+
+        try {
+          const parsed = JSON.parse(responseText);
+          detail =
+            parsed?.error?.message ??
+            parsed?.message ??
+            detail;
+        } catch {
+          // Keep the original response text.
+        }
+
+        lastError =
+          `Gemini API 오류 (HTTP ${response.status}): ${detail}`;
+
+        console.error(
+          `Gemini API error on attempt ${attempt}:`,
+          response.status,
+          detail,
+        );
+
+        if (
+          !isRetryableStatus(response.status) ||
+          attempt === GEMINI_MAX_ATTEMPTS
+        ) {
+          throw new Error(lastError);
+        }
+      } else {
+        return responseText;
+      }
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.startsWith('Gemini API 오류')
+      ) {
+        lastError = error.message;
+
+        const statusMatch = error.message.match(/HTTP (\d+)/);
+        const status = statusMatch ? Number(statusMatch[1]) : 0;
+
+        if (
+          !isRetryableStatus(status) ||
+          attempt === GEMINI_MAX_ATTEMPTS
+        ) {
+          throw error;
+        }
+      } else {
+        lastError =
+          error instanceof Error
+            ? error.name === 'AbortError'
+              ? 'Gemini 응답 시간이 초과되었습니다.'
+              : error.message
+            : 'Gemini 네트워크 요청에 실패했습니다.';
+
+        console.error(
+          `Gemini network error on attempt ${attempt}:`,
+          lastError,
+        );
+
+        if (attempt === GEMINI_MAX_ATTEMPTS) {
+          throw new Error(lastError);
+        }
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    const delayMs = attempt === 1 ? 2000 : 5000;
+
+    console.log(
+      `Gemini retry scheduled after ${delayMs}ms`,
+    );
+
+    await sleep(delayMs);
+  }
+
+  throw new Error(lastError);
 }
 
 function buildSystemInstruction(
@@ -260,119 +376,6 @@ ${JSON.stringify(parents.map((parent, index) => ({
 `;
 }
 
-/**
- * Gemini 요청
- * 일시적인 서버 오류와 네트워크 오류만 재시도한다.
- */
-async function requestGemini(
-  apiKey: string,
-  requestPayload: Record<string, unknown>,
-): Promise<string> {
-  let lastError: Error = new Error('Gemini 요청에 실패했습니다.');
-
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    const controller = new AbortController();
-    const timeout = setTimeout(
-      () => controller.abort(),
-      REQUEST_TIMEOUT_MS,
-    );
-
-    try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: JSON.stringify(requestPayload),
-          signal: controller.signal,
-        },
-      );
-
-      const responseText = await response.text();
-
-      if (!response.ok) {
-        let providerMessage = responseText.slice(0, 1200);
-
-        try {
-          const parsed = JSON.parse(responseText);
-          if (typeof parsed?.error?.message === 'string') {
-            providerMessage = parsed.error.message;
-          }
-        } catch {
-          // 원문 오류 메시지를 사용한다.
-        }
-
-        const retryable = [
-          429, 500, 502, 503, 504,
-        ].includes(response.status);
-
-        lastError = new GeminiRequestError(
-          `Gemini API 오류 ${response.status}: ${providerMessage}`,
-          response.status,
-          retryable,
-        );
-
-        console.error('Gemini API error:', {
-          status: response.status,
-          attempt: attempt + 1,
-          retryable,
-          message: providerMessage,
-        });
-
-        if (!retryable || attempt >= MAX_RETRIES) {
-          throw lastError;
-        }
-      } else {
-        return responseText;
-      }
-    } catch (error) {
-      if (error instanceof GeminiRequestError) {
-        lastError = error;
-
-        if (!error.retryable || attempt >= MAX_RETRIES) {
-          throw error;
-        }
-      } else {
-        const timedOut =
-          error instanceof Error &&
-          error.name === 'AbortError';
-
-        lastError = new Error(
-          timedOut
-            ? 'Gemini 요청 시간이 초과되었습니다.'
-            : error instanceof Error
-              ? `Gemini 네트워크 오류: ${error.message}`
-              : 'Gemini 네트워크 오류가 발생했습니다.',
-        );
-
-        console.error('Gemini network error:', {
-          attempt: attempt + 1,
-          message: lastError.message,
-        });
-
-        if (attempt >= MAX_RETRIES) {
-          throw lastError;
-        }
-      }
-    } finally {
-      clearTimeout(timeout);
-    }
-
-    const waitMs = Math.min(2000 * (2 ** attempt), 8000);
-
-    console.log(
-      `Gemini 재시도 ${attempt + 1}/${MAX_RETRIES}, ${waitMs}ms 대기`,
-    );
-
-    await sleep(waitMs);
-  }
-
-  throw lastError;
-}
-
 export async function POST(request: NextRequest) {
   if (!isResearchAuthorized(request)) {
     return unauthorizedResearchResponse();
@@ -383,12 +386,24 @@ export async function POST(request: NextRequest) {
 
     if (!apiKey) {
       return jsonResponse(
-        { success: false, error: 'Gemini API 키가 등록되지 않았습니다.' },
+        {
+          success: false,
+          error: 'Gemini API 키가 등록되지 않았습니다.',
+        },
         500,
       );
     }
 
-    const body: unknown = await request.json();
+    let body: unknown;
+
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse(
+        { success: false, error: '요청 JSON이 올바르지 않습니다.' },
+        400,
+      );
+    }
 
     if (!isRecord(body)) {
       return jsonResponse(
@@ -402,8 +417,7 @@ export async function POST(request: NextRequest) {
 
     if (
       !(
-        (typeof cycleIdValue === 'string' &&
-          /^[1-9]\d*$/.test(cycleIdValue)) ||
+        (typeof cycleIdValue === 'string' && /^[1-9]\d*$/.test(cycleIdValue)) ||
         (typeof cycleIdValue === 'number' &&
           Number.isSafeInteger(cycleIdValue) &&
           cycleIdValue > 0)
@@ -469,15 +483,16 @@ export async function POST(request: NextRequest) {
       !['1H', '4H', '1D'].includes(cycle.timeframe)
     ) {
       return jsonResponse(
-        { success: false, error: '지원하지 않는 연구 대상 또는 시간봉입니다.' },
+        {
+          success: false,
+          error: '지원하지 않는 연구 대상 또는 시간봉입니다.',
+        },
         400,
       );
     }
 
     const existingGenerationRows = await sql`
-      SELECT
-        COUNT(*)::int AS count,
-        COUNT(*) FILTER (WHERE status = 'GENERATED')::int AS pending
+      SELECT COUNT(*)::int AS count
       FROM ai_strategy_candidates
       WHERE cycle_id = ${cycleId}
         AND generation = ${generation}
@@ -485,10 +500,6 @@ export async function POST(request: NextRequest) {
 
     const existingGenerationCount = Number(
       existingGenerationRows[0]?.count ?? 0,
-    );
-
-    const existingPendingCount = Number(
-      existingGenerationRows[0]?.pending ?? 0,
     );
 
     if (existingGenerationCount > 0) {
@@ -499,8 +510,6 @@ export async function POST(request: NextRequest) {
           cycleId,
           generation,
           existingCandidates: existingGenerationCount,
-          pendingCandidates: existingPendingCount,
-          resumable: existingPendingCount > 0,
         },
         409,
       );
@@ -580,7 +589,8 @@ export async function POST(request: NextRequest) {
         return jsonResponse(
           {
             success: false,
-            error: '이전 세대에서 TRAIN 평가를 통과한 전략이 없어 개선 전략을 만들 수 없습니다.',
+            error:
+              '이전 세대에서 TRAIN 평가를 통과한 전략이 없어 개선 전략을 만들 수 없습니다.',
           },
           422,
         );
@@ -651,7 +661,10 @@ export async function POST(request: NextRequest) {
       },
     };
 
-    const responseText = await requestGemini(apiKey, requestPayload);
+    const responseText = await requestGeminiWithRetry(
+      apiKey,
+      requestPayload,
+    );
 
     let geminiData: {
       candidates?: Array<{
@@ -880,19 +893,6 @@ export async function POST(request: NextRequest) {
     });
   } catch (error) {
     console.error('AI research generation error:', error);
-
-    if (error instanceof GeminiRequestError) {
-      return jsonResponse(
-        {
-          success: false,
-          error: error.message,
-          provider: 'Gemini',
-          providerStatus: error.status,
-          retryable: error.retryable,
-        },
-        502,
-      );
-    }
 
     return jsonResponse(
       {
