@@ -1,4 +1,3 @@
-
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
 import {
@@ -6,15 +5,18 @@ import {
   validateStrategySpec,
   type StrategySpec,
 } from '../../../../lib/strategy-spec';
-
-import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
+import {
+  isResearchAuthorized,
+  unauthorizedResearchResponse,
+} from '../../../../lib/research-auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
-const REQUEST_TIMEOUT_MS = 150_000;
+const REQUEST_TIMEOUT_MS = 40_000;
+const MAX_RETRIES = 3;
 const MAX_CANDIDATES = 10;
 const MAX_GENERATION = 5;
 
@@ -44,6 +46,18 @@ type GeneratedItem = {
   strategy?: unknown;
 };
 
+class GeminiRequestError extends Error {
+  status: number;
+  retryable: boolean;
+
+  constructor(message: string, status: number, retryable: boolean) {
+    super(message);
+    this.name = 'GeminiRequestError';
+    this.status = status;
+    this.retryable = retryable;
+  }
+}
+
 function jsonResponse(
   data: Record<string, unknown>,
   status = 200,
@@ -53,6 +67,10 @@ function jsonResponse(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function extractJson(text: string): string | null {
@@ -242,11 +260,123 @@ ${JSON.stringify(parents.map((parent, index) => ({
 `;
 }
 
-export async function POST(request: NextRequest) {
-  if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
+/**
+ * Gemini 요청
+ * 일시적인 서버 오류와 네트워크 오류만 재시도한다.
+ */
+async function requestGemini(
+  apiKey: string,
+  requestPayload: Record<string, unknown>,
+): Promise<string> {
+  let lastError: Error = new Error('Gemini 요청에 실패했습니다.');
 
-  const controller = new AbortController();
-  let timeout: ReturnType<typeof setTimeout> | undefined;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(
+      () => controller.abort(),
+      REQUEST_TIMEOUT_MS,
+    );
+
+    try {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify(requestPayload),
+          signal: controller.signal,
+        },
+      );
+
+      const responseText = await response.text();
+
+      if (!response.ok) {
+        let providerMessage = responseText.slice(0, 1200);
+
+        try {
+          const parsed = JSON.parse(responseText);
+          if (typeof parsed?.error?.message === 'string') {
+            providerMessage = parsed.error.message;
+          }
+        } catch {
+          // 원문 오류 메시지를 사용한다.
+        }
+
+        const retryable = [
+          429, 500, 502, 503, 504,
+        ].includes(response.status);
+
+        lastError = new GeminiRequestError(
+          `Gemini API 오류 ${response.status}: ${providerMessage}`,
+          response.status,
+          retryable,
+        );
+
+        console.error('Gemini API error:', {
+          status: response.status,
+          attempt: attempt + 1,
+          retryable,
+          message: providerMessage,
+        });
+
+        if (!retryable || attempt >= MAX_RETRIES) {
+          throw lastError;
+        }
+      } else {
+        return responseText;
+      }
+    } catch (error) {
+      if (error instanceof GeminiRequestError) {
+        lastError = error;
+
+        if (!error.retryable || attempt >= MAX_RETRIES) {
+          throw error;
+        }
+      } else {
+        const timedOut =
+          error instanceof Error &&
+          error.name === 'AbortError';
+
+        lastError = new Error(
+          timedOut
+            ? 'Gemini 요청 시간이 초과되었습니다.'
+            : error instanceof Error
+              ? `Gemini 네트워크 오류: ${error.message}`
+              : 'Gemini 네트워크 오류가 발생했습니다.',
+        );
+
+        console.error('Gemini network error:', {
+          attempt: attempt + 1,
+          message: lastError.message,
+        });
+
+        if (attempt >= MAX_RETRIES) {
+          throw lastError;
+        }
+      }
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    const waitMs = Math.min(2000 * (2 ** attempt), 8000);
+
+    console.log(
+      `Gemini 재시도 ${attempt + 1}/${MAX_RETRIES}, ${waitMs}ms 대기`,
+    );
+
+    await sleep(waitMs);
+  }
+
+  throw lastError;
+}
+
+export async function POST(request: NextRequest) {
+  if (!isResearchAuthorized(request)) {
+    return unauthorizedResearchResponse();
+  }
 
   try {
     const apiKey = process.env.GEMINI_API_KEY;
@@ -272,7 +402,8 @@ export async function POST(request: NextRequest) {
 
     if (
       !(
-        (typeof cycleIdValue === 'string' && /^\d+$/.test(cycleIdValue)) ||
+        (typeof cycleIdValue === 'string' &&
+          /^[1-9]\d*$/.test(cycleIdValue)) ||
         (typeof cycleIdValue === 'number' &&
           Number.isSafeInteger(cycleIdValue) &&
           cycleIdValue > 0)
@@ -344,7 +475,9 @@ export async function POST(request: NextRequest) {
     }
 
     const existingGenerationRows = await sql`
-      SELECT COUNT(*)::int AS count
+      SELECT
+        COUNT(*)::int AS count,
+        COUNT(*) FILTER (WHERE status = 'GENERATED')::int AS pending
       FROM ai_strategy_candidates
       WHERE cycle_id = ${cycleId}
         AND generation = ${generation}
@@ -352,6 +485,10 @@ export async function POST(request: NextRequest) {
 
     const existingGenerationCount = Number(
       existingGenerationRows[0]?.count ?? 0,
+    );
+
+    const existingPendingCount = Number(
+      existingGenerationRows[0]?.pending ?? 0,
     );
 
     if (existingGenerationCount > 0) {
@@ -362,6 +499,8 @@ export async function POST(request: NextRequest) {
           cycleId,
           generation,
           existingCandidates: existingGenerationCount,
+          pendingCandidates: existingPendingCount,
+          resumable: existingPendingCount > 0,
         },
         409,
       );
@@ -402,8 +541,6 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      // TRAIN 평가를 통과한 전략만 다음 세대의 부모로 사용한다.
-      // VALIDATION 및 TEST 결과는 조회하거나 AI에 전달하지 않는다.
       const parentRows = await sql`
         SELECT
           c.id,
@@ -514,39 +651,7 @@ export async function POST(request: NextRequest) {
       },
     };
 
-    timeout = setTimeout(
-      () => controller.abort(),
-      REQUEST_TIMEOUT_MS,
-    );
-
-    const geminiResponse = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify(requestPayload),
-        signal: controller.signal,
-      },
-    );
-
-    const responseText = await geminiResponse.text();
-
-    if (!geminiResponse.ok) {
-      console.error(
-        'Gemini generation error:',
-        geminiResponse.status,
-        responseText.slice(0, 1500),
-      );
-
-      throw new Error(
-        geminiResponse.status === 429
-          ? 'Gemini 요청 한도에 도달했습니다.'
-          : 'Gemini 전략 생성 요청에 실패했습니다.',
-      );
-    }
+    const responseText = await requestGemini(apiKey, requestPayload);
 
     let geminiData: {
       candidates?: Array<{
@@ -776,10 +881,16 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error('AI research generation error:', error);
 
-    if (controller.signal.aborted) {
+    if (error instanceof GeminiRequestError) {
       return jsonResponse(
-        { success: false, error: 'AI 전략 생성 시간이 초과되었습니다.' },
-        504,
+        {
+          success: false,
+          error: error.message,
+          provider: 'Gemini',
+          providerStatus: error.status,
+          retryable: error.retryable,
+        },
+        502,
       );
     }
 
@@ -793,7 +904,5 @@ export async function POST(request: NextRequest) {
       },
       500,
     );
-  } finally {
-    if (timeout) clearTimeout(timeout);
   }
 }
