@@ -234,8 +234,8 @@ export default function SignalPage() {
   const [conditionHistory, setConditionHistory] = useState<Array<{ label: string; from: boolean; to: boolean; at: string }>>([]);
   const [flowHistory, setFlowHistory] = useState<Array<{ buy: number | null; imbalance: number | null; at: string }>>([]);
   const previousConditions = useRef<Record<string, boolean> | null>(null);
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(async (showLoading = true) => {
+    if (showLoading) setLoading(true);
     try {
       const [m, f] = await Promise.all([
         fetch('/api/market', { cache: 'no-store' }),
@@ -247,11 +247,11 @@ export default function SignalPage() {
       setSignal(buildSignal(market, flow)); setError('');
     } catch (e) {
       setError(e instanceof Error ? e.message : '분석 데이터 수집 실패');
-    } finally { setLoading(false); }
+    } finally { if (showLoading) setLoading(false); }
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
-    const timer = window.setInterval(() => { refresh(); }, 15000);
+    const timer = window.setInterval(() => { refresh(false); }, 15000);
     return () => window.clearInterval(timer);
   }, [refresh]);
 
