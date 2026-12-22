@@ -31,7 +31,7 @@ export async function GET() {
   try {
     const [bookResponse, tradeResponse, tickerResponse] = await Promise.all([
       getOkx('/api/v5/market/books?instId=BTC-USDT&sz=50'),
-      getOkx('/api/v5/market/trades?instId=BTC-USDT&limit=100'),
+      getOkx('/api/v5/market/trades?instId=BTC-USDT&limit=500'),
       getOkx('/api/v5/market/ticker?instId=BTC-USDT'),
     ]);
 
@@ -56,11 +56,26 @@ export async function GET() {
     const buyNotional = trades.filter((trade) => trade.side === 'buy').reduce((sum, trade) => sum + trade.notional, 0);
     const sellNotional = trades.filter((trade) => trade.side === 'sell').reduce((sum, trade) => sum + trade.notional, 0);
     const tradeTotal = buyNotional + sellNotional;
+    const now = Date.now();
+    const windows = [1, 5, 15].map((minutes) => {
+      const cutoff = now - minutes * 60 * 1000;
+      const recent = trades.filter((trade) => trade.timestamp >= cutoff && trade.timestamp <= now);
+      const buy = recent.filter((trade) => trade.side === 'buy').reduce((sum, trade) => sum + trade.notional, 0);
+      const sell = recent.filter((trade) => trade.side === 'sell').reduce((sum, trade) => sum + trade.notional, 0);
+      const total = buy + sell;
+      return {
+        minutes,
+        count: recent.length,
+        buyNotional: buy,
+        sellNotional: sell,
+        buySharePct: total > 0 ? buy / total * 100 : null,
+        sellSharePct: total > 0 ? sell / total * 100 : null,
+        netTakerNotional: buy - sell,
+      };
+    });
 
     const bookTimestamp = num(book.ts);
     const latestTradeTimestamp = trades.reduce((latest, trade) => Math.max(latest, trade.timestamp), 0);
-    const now = Date.now();
-
     return NextResponse.json({
       instrument: 'BTC-USDT',
       price: num(ticker.last),
@@ -78,6 +93,7 @@ export async function GET() {
       },
       trades: {
         count: trades.length,
+        windows,
         buyNotional,
         sellNotional,
         buySharePct: tradeTotal > 0 ? buyNotional / tradeTotal * 100 : null,
@@ -88,7 +104,7 @@ export async function GET() {
       },
       updatedAt: new Date(now).toISOString(),
       source: 'OKX public market API',
-      note: '호가 잔량은 취소될 수 있는 순간 스냅샷이며, 체결 흐름은 최근 100건 기준입니다.',
+      note: '호가 잔량은 취소될 수 있는 순간 스냅샷이며, 체결 흐름은 최근 최대 500건 중 최근 1·5·15분 데이터로 집계합니다. API가 제공하는 최근 체결 범위에 한정됩니다.',
     }, { headers: { 'Cache-Control': 'no-store, max-age=0' } });
   } catch (error) {
     return NextResponse.json({
