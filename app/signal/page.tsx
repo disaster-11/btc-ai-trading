@@ -287,7 +287,7 @@ export default function SignalPage() {
   return <main style={{ maxWidth: 1120, margin: '0 auto', padding: '28px 20px 60px', color: '#f8fafc' }}>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
       <div><div style={{ color: '#38bdf8', fontSize: 12, letterSpacing: 1.5 }}>RULE-BASED MARKET ENGINE</div><h1 style={{ margin: '8px 0' }}>BTC 종합 시장 판단</h1><p style={{ color: '#94a3b8', margin: 0 }}>시장 방향과 실제 진입 타이밍을 분리해서 분석합니다.</p></div>
-      <button onClick={refresh} disabled={loading} style={{ background: '#2563eb', color: 'white', border: 0, borderRadius: 9, padding: '11px 16px', fontWeight: 700 }}>{loading ? '분석 중...' : '시장 다시 분석'}</button>
+      <button onClick={() => refresh()} disabled={loading} style={{ background: '#2563eb', color: 'white', border: 0, borderRadius: 9, padding: '11px 16px', fontWeight: 700 }}>{loading ? '분석 중...' : '시장 다시 분석'}</button>
     </div>
     {error && <p role="alert" style={{ padding: 14, background: '#451a1a', borderRadius: 10 }}>{error}</p>}
     {signal && <>
