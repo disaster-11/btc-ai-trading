@@ -162,6 +162,44 @@ function MarketRegimeAnalysis({ trades }: { trades: Trade[] }) {
     <p className="mt-3 text-xs text-slate-500">주의: 이 분류는 시장 국면의 근사치야. SMA20 규칙 하나로 장세를 확정할 수 없고, 분류 기준을 바꾸면 결과도 달라질 수 있어. UNKNOWN은 SMA 계산에 필요한 과거 봉이 부족한 경우야.</p>
   </section>;
 }
+type SplitStats = { count: number; returnPct: number; winRate: number; pf: number | null; tradeMdd: number; };
+
+function splitStats(trades: Trade[]): SplitStats {
+  const ordered = [...trades].sort((a, b) => a.entryTime - b.entryTime);
+  let equity = 10000;
+  let peak = equity;
+  let tradeMdd = 0;
+  let grossProfit = 0;
+  let grossLoss = 0;
+  let wins = 0;
+  for (const trade of ordered) {
+    equity *= 1 + trade.netReturnPct / 100;
+    if (trade.netPnl > 0) { wins++; grossProfit += trade.netPnl; }
+    if (trade.netPnl < 0) grossLoss += Math.abs(trade.netPnl);
+    peak = Math.max(peak, equity);
+    if (peak > 0) tradeMdd = Math.max(tradeMdd, (peak - equity) / peak * 100);
+  }
+  return { count: ordered.length, returnPct: (equity / 10000 - 1) * 100, winRate: ordered.length ? wins / ordered.length * 100 : 0, pf: grossLoss > 0 ? grossProfit / grossLoss : null, tradeMdd };
+}
+
+function OutOfSampleAnalysis({ startTime, endTime, strategies }: { startTime: number; endTime: number; strategies: { label: string; result: Summary }[] }) {
+  const cutTime = startTime + (endTime - startTime) * 0.7;
+  const rows = strategies.map(({ label, result }) => ({
+    label,
+    train: splitStats(result.trades.filter(t => t.entryTime < cutTime)),
+    test: splitStats(result.trades.filter(t => t.entryTime >= cutTime)),
+  }));
+  const cell = (stats: SplitStats) => <>{stats.count}회 · {number(stats.returnPct)}% · PF {number(stats.pf)}</>;
+  return <section className="rounded-2xl border border-amber-800/60 bg-slate-900 p-5">
+    <h2 className="text-lg font-bold">시간순 분리 검증 · 앞 70% / 뒤 30%</h2>
+    <p className="mt-2 text-xs text-slate-400">거래 진입 시각 기준으로 전체 기간의 앞 70%와 뒤 30%를 나눴어. 뒤 30%는 전략을 고르는 데 사용하지 않을 검증 구간으로 취급해야 해. 수익률은 거래별 순수익률을 복리 적용했고, PF는 거래별 순손익으로 계산했어.</p>
+    <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm">
+      <thead className="text-xs text-slate-400"><tr><th className="p-2">전략</th><th className="p-2">앞 70% 성과</th><th className="p-2">뒤 30% 성과</th><th className="p-2">뒤 30% 거래종료 MDD</th></tr></thead>
+      <tbody>{rows.map(row => <tr key={row.label} className="border-t border-slate-800"><td className="p-2 font-semibold">{row.label}</td><td className="p-2 tabular-nums">{cell(row.train)}</td><td className="p-2 tabular-nums">{cell(row.test)}</td><td className="p-2 tabular-nums">{number(row.test.tradeMdd)}%</td></tr>)}</tbody>
+    </table></div>
+    <p className="mt-3 text-xs text-slate-500">분할 기준: {date(cutTime)}. MDD는 거래 종료 시점 기준이라 봉 내부의 미실현 낙폭은 포함하지 않아. 거래 수가 적은 구간의 PF·수익률은 신뢰도가 낮아.</p>
+  </section>;
+}
 function StrategyCard({ title, result }: { title: string; result: Summary }) {
   return <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
     <h2 className="text-lg font-bold text-slate-100">{title}</h2>
@@ -252,6 +290,8 @@ export default function StrategyComparisonPage() {
           <StrategyCard title="V4 · 하락장 일반 숏만" result={v4ShortDowntrend} />
           <StrategyCard title="V4 · 상승장 롱만" result={v4LongUptrend} />
         </div>
+
+        <OutOfSampleAnalysis startTime={data?.data?.startTime ?? 0} endTime={data?.data?.endTime ?? 0} strategies={[{ label: 'V4 기존', result: v4 }, { label: 'V4 + 1% 손절', result: v4HardStop1Pct }, { label: 'V4 + 2% 손절', result: v4HardStop2Pct }, { label: 'V4 장세 필터', result: v4TrendFilter }, { label: '하락장 숏 전용', result: v4ShortDowntrend }, { label: '상승장 롱 전용', result: v4LongUptrend }]} />
 
         <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
           <V4Breakdown trades={v4.trades} />
