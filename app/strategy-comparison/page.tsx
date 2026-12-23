@@ -310,6 +310,8 @@ export default function StrategyComparisonPage() {
   const v4NormalShortSl075 = data?.results?.v4NormalShortSl075;
   const v4NormalShortSl100 = data?.results?.v4NormalShortSl100;
   const v4NormalShortSl150 = data?.results?.v4NormalShortSl150;
+  const v4NormalShortSl150Fee075 = data?.results?.v4NormalShortSl150Fee075;
+  const v4NormalShortSl150Fee100 = data?.results?.v4NormalShortSl150Fee100;
 
   return <main className="min-h-screen px-4 py-8 text-slate-100 sm:px-6">
     <div className="mx-auto max-w-6xl space-y-6">
@@ -341,7 +343,7 @@ export default function StrategyComparisonPage() {
         <b>사용 데이터:</b> {data.data.candleCount.toLocaleString('ko-KR')}개 확정봉 · {date(data.data.startTime)} ~ {date(data.data.endTime)}
       </div>}
 
-      {v7 && v4 && v4HardStop1Pct && v4HardStop2Pct && v4TrendFilter && v4ShortDowntrend && v4LongUptrend && v4NormalShortAll && v4NormalShortDown && v4NormalShortSideways && v4NormalShortDownside && v4SShortDown && v4NormalShortSl075 && v4NormalShortSl100 && v4NormalShortSl150 && data.results.v4NormalShortSl150Fee075 && data.results.v4NormalShortSl150Fee100 && <>
+      {v7 && v4 && v4HardStop1Pct && v4HardStop2Pct && v4TrendFilter && v4ShortDowntrend && v4LongUptrend && v4NormalShortAll && v4NormalShortDown && v4NormalShortSideways && v4NormalShortDownside && v4SShortDown && v4NormalShortSl075 && v4NormalShortSl100 && v4NormalShortSl150 && v4NormalShortSl150Fee075 && v4NormalShortSl150Fee100 && <>
         <div className="grid gap-4 lg:grid-cols-2">
           <StrategyCard title="V7 Faster HL · 롱 전용" result={v7} />
           <StrategyCard title="V4 · 롱·숏 양방향 (기존)" result={v4} />
@@ -361,7 +363,7 @@ export default function StrategyComparisonPage() {
         </div>
 
         <AnnualPerformance result={v4NormalShortSl150} />
-        <FeeSensitivity base={v4NormalShortSl150} fee075={data.results.v4NormalShortSl150Fee075} fee100={data.results.v4NormalShortSl150Fee100} />
+        <FeeSensitivity base={v4NormalShortSl150} fee075={v4NormalShortSl150Fee075} fee100={v4NormalShortSl150Fee100} />
 
         <OutOfSampleAnalysis startTime={data?.data?.startTime ?? 0} endTime={data?.data?.endTime ?? 0} strategies={[{ label: 'V4 기존', result: v4 }, { label: 'V4 + 1% 손절', result: v4HardStop1Pct }, { label: 'V4 + 2% 손절', result: v4HardStop2Pct }, { label: 'V4 장세 필터', result: v4TrendFilter }, { label: '하락장 숏 전용', result: v4ShortDowntrend }, { label: '상승장 롱 전용', result: v4LongUptrend }, { label: '일반 숏 전체', result: v4NormalShortAll }, { label: '하락장 일반 숏', result: v4NormalShortDown }, { label: '횡보장 일반 숏', result: v4NormalShortSideways }, { label: '하락+횡보 일반 숏', result: v4NormalShortDownside }, { label: '하락장 S급 숏', result: v4SShortDown }, { label: '일반 숏 SL 0.75%', result: v4NormalShortSl075 }, { label: '일반 숏 SL 1.0%', result: v4NormalShortSl100 }, { label: '일반 숏 SL 1.5%', result: v4NormalShortSl150 }]} />
 
