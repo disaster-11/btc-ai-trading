@@ -134,7 +134,7 @@ export default function HistoryPage() {
       </h1>
 
       <p style={{ color: '#9ca3af', marginTop: '10px' }}>
-        OKX 과거 BTC 1시간봉·4시간봉·1일봉 데이터를 OKX에서 Neon 데이터베이스로 수집합니다.
+        OKX에서 제공하는 가장 오래된 BTC 1시간봉·4시간봉·1일봉 데이터를 확인 가능한 범위까지 반복 수집해 Neon 데이터베이스에 저장합니다.
       </p>
 
       <section
