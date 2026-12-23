@@ -312,6 +312,41 @@ function StopAndCostSensitivity({ base, sl100, sl125, sl175, sl200, moderate, co
   </>;
 }
 
+function BestCandidateSummary({ base, moderate, conservative }: { base: Summary; moderate: Summary; conservative: Summary }) {
+  const scenarios = [
+    { label: '기본 가정', fee: '편도 0.05%', slip: '0%', result: base },
+    { label: '중간 비용', fee: '편도 0.075%', slip: '0.02%', result: moderate },
+    { label: '보수적 비용', fee: '편도 0.10%', slip: '0.05%', result: conservative },
+  ];
+  return <section className="rounded-2xl border border-cyan-700 bg-slate-900 p-5 sm:p-6">
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="rounded-full bg-cyan-950 px-3 py-1 text-xs font-bold text-cyan-300">현재 검토 후보</span>
+      <span className="text-xs text-slate-400">실전 확정 전략 아님</span>
+    </div>
+    <h2 className="mt-3 text-xl font-bold">V4 일반 숏 · 고정 손절 1.5%</h2>
+    <p className="mt-2 text-sm text-slate-300">S급 신호를 제외한 일반 숏만 진입하고, 시장 국면 필터는 두지 않는 후보야. 목표 수익은 기존 V4 일반 신호의 0.85% 규칙을 유지해.</p>
+    <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <Metric label="기본 가정 수익률" value={`${base.totalReturnPct >= 0 ? '+' : ''}${number(base.totalReturnPct)}`} suffix="%" />
+      <Metric label="승률" value={number(base.winRatePct)} suffix="%" />
+      <Metric label="Profit Factor" value={number(base.profitFactor)} />
+      <Metric label="봉 내부 MDD" value={number(base.intrabarMaxDrawdownPct)} suffix="%" />
+    </div>
+    <div className="mt-5 overflow-x-auto">
+      <table className="w-full min-w-[580px] text-left text-sm">
+        <thead className="text-xs text-slate-400"><tr><th className="p-2">비용 가정</th><th className="p-2">수수료</th><th className="p-2">슬리피지</th><th className="p-2">수익률</th><th className="p-2">PF</th><th className="p-2">거래 수</th></tr></thead>
+        <tbody>{scenarios.map(row => <tr key={row.label} className="border-t border-slate-800">
+          <td className="p-2 font-semibold">{row.label}</td><td className="p-2">{row.fee}</td><td className="p-2">{row.slip}</td>
+          <td className={`p-2 tabular-nums ${row.result.totalReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{row.result.totalReturnPct >= 0 ? '+' : ''}{number(row.result.totalReturnPct)}%</td>
+          <td className="p-2 tabular-nums">{number(row.result.profitFactor)}</td><td className="p-2 tabular-nums">{row.result.totalTrades}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <div className="mt-4 rounded-lg border border-amber-800/70 bg-amber-950/20 p-3 text-sm text-amber-100">
+      주의: 보수적 비용 가정에서 손익이 악화되거나 음수로 바뀔 수 있어. 거래 수가 69회 수준으로 많지 않고, 손절 폭을 여러 번 비교한 결과이므로 최적화 과적합 가능성도 있어. 당장은 기록·검토용 후보로만 두고 실전 자동매매나 실계좌 진입에 사용하지 마.
+    </div>
+  </section>;
+}
+
 function StrategyCard({ title, result }: { title: string; result: Summary }) {
   return <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
     <h2 className="text-lg font-bold text-slate-100">{title}</h2>
@@ -411,6 +446,8 @@ export default function StrategyComparisonPage() {
       </div>}
 
       {v7 && v4 && v4HardStop1Pct && v4HardStop2Pct && v4TrendFilter && v4ShortDowntrend && v4LongUptrend && v4NormalShortAll && v4NormalShortDown && v4NormalShortSideways && v4NormalShortDownside && v4SShortDown && v4NormalShortSl075 && v4NormalShortSl100 && v4NormalShortSl150 && v4NormalShortSl150Fee075 && v4NormalShortSl150Fee100 && v4NormalShortSl150Slip002 && v4NormalShortSl150Slip005 && <>
+        <BestCandidateSummary base={v4NormalShortSl150} moderate={v4NormalShortSl150CostModerate ?? v4NormalShortSl150} conservative={v4NormalShortSl150CostConservative ?? v4NormalShortSl150} />
+
         <div className="grid gap-4 lg:grid-cols-2">
           <StrategyCard title="V7 Faster HL · 롱 전용" result={v7} />
           <StrategyCard title="V4 · 롱·숏 양방향 (기존)" result={v4} />
