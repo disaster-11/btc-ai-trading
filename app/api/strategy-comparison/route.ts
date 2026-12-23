@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../lib/db';
 import {
   runDoubleEngulfingComparison,
+  runNormalShortSl150Backtest,
   type OhlcvCandle,
 } from '../../../lib/double-engulfing-backtest';
 
@@ -101,14 +102,14 @@ export async function GET() {
       feeRatePct,
     });
     // 비용 민감도: 같은 전략을 편도 수수료 0.075%, 0.10%로 다시 실행한다.
-    const v4NormalShortSl150Fee075 = runDoubleEngulfingComparison(candles, {
+    const v4NormalShortSl150Fee075 = runNormalShortSl150Backtest(candles, {
       initialCapital,
       feeRatePct: 0.075,
-    }).v4NormalShortSl150;
-    const v4NormalShortSl150Fee100 = runDoubleEngulfingComparison(candles, {
+    });
+    const v4NormalShortSl150Fee100 = runNormalShortSl150Backtest(candles, {
       initialCapital,
       feeRatePct: 0.10,
-    }).v4NormalShortSl150;
+    });
 
     return NextResponse.json({
       success: true,
