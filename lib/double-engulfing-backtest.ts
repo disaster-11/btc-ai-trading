@@ -20,6 +20,7 @@ export interface BacktestTrade {
   netReturnPct: number;
   netPnl: number;
   exitReason: 'TAKE_PROFIT' | 'STOP_LOSS' | 'OB_CLOSE' | 'END_OF_DATA';
+  marketRegime: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' | 'UNKNOWN';
 }
 
 export interface BacktestSummary {
@@ -50,6 +51,7 @@ type Position = {
   isSGrade: boolean;
   quantity: number;
   entryFee: number;
+  marketRegime: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' | 'UNKNOWN';
 };
 
 type EngineConfig = {
@@ -151,6 +153,7 @@ function finishTrade(
       netReturnPct,
       netPnl,
       exitReason: reason,
+      marketRegime: position.marketRegime,
     },
   };
 }
@@ -178,6 +181,7 @@ function runEngine(
   let ambiguousBars = 0;
   const trades: BacktestTrade[] = [];
   const volumes = candles.map((c) => c.volume);
+  const closes = candles.map((c) => c.close);
 
   const pivotLength = strategy === 'V7_LONG' ? 10 : 20;
   const volumeMultiplier = strategy === 'V7_LONG' ? 1.5 : 1.5;
@@ -298,6 +302,18 @@ function runEngine(
         stopPrice = obTop ?? candle.close;
       }
 
+      const currentSma20 = smaAt(closes, i, 20);
+      const previousSma20 = smaAt(closes, i - 5, 20);
+      let marketRegime: Position['marketRegime'] = 'UNKNOWN';
+      if (currentSma20 !== null && previousSma20 !== null) {
+        if (candle.close > currentSma20 && currentSma20 > previousSma20) {
+          marketRegime = 'UPTREND';
+        } else if (candle.close < currentSma20 && currentSma20 < previousSma20) {
+          marketRegime = 'DOWNTREND';
+        } else {
+          marketRegime = 'SIDEWAYS';
+        }
+      }
       const quantity = capital / candle.close;
       const entryFee = candle.close * quantity * settings.feeRatePct / 100;
       position = {
@@ -311,6 +327,7 @@ function runEngine(
         isSGrade: obIsS,
         quantity,
         entryFee,
+        marketRegime,
       };
     }
 
