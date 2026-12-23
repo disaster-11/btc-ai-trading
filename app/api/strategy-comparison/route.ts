@@ -3,6 +3,7 @@ import { getDatabase } from '../../../lib/db';
 import {
   runDoubleEngulfingComparison,
   runNormalShortSl150Backtest,
+  runNormalShortFixedStopBacktest,
   type OhlcvCandle,
 } from '../../../lib/double-engulfing-backtest';
 
@@ -122,6 +123,19 @@ export async function GET() {
       slippagePct: 0.05,
     });
 
+    // Fixed-stop width sensitivity: same normal-short signals, only stop distance changes.
+    const v4NormalShortSl125 = runNormalShortFixedStopBacktest(candles, 1.25, { initialCapital, feeRatePct });
+    const v4NormalShortSl175 = runNormalShortFixedStopBacktest(candles, 1.75, { initialCapital, feeRatePct });
+    const v4NormalShortSl200 = runNormalShortFixedStopBacktest(candles, 2.0, { initialCapital, feeRatePct });
+
+    // Combined execution-cost stress: fee and adverse slippage are increased together.
+    const v4NormalShortSl150CostModerate = runNormalShortSl150Backtest(candles, {
+      initialCapital, feeRatePct: 0.075, slippagePct: 0.02,
+    });
+    const v4NormalShortSl150CostConservative = runNormalShortSl150Backtest(candles, {
+      initialCapital, feeRatePct: 0.10, slippagePct: 0.05,
+    });
+
     return NextResponse.json({
       success: true,
       instrument: INSTRUMENT,
@@ -144,7 +158,7 @@ export async function GET() {
         sameCandleExit: '진입 신호가 발생한 봉의 고가·저가로 청산하지 않음',
         ambiguousBars: '같은 봉에서 손절과 익절이 모두 충족되면 보수적으로 손절 우선',
       },
-      results: { ...comparison, v4NormalShortSl150Fee075, v4NormalShortSl150Fee100, v4NormalShortSl150Slip002, v4NormalShortSl150Slip005 },
+      results: { ...comparison, v4NormalShortSl150Fee075, v4NormalShortSl150Fee100, v4NormalShortSl150Slip002, v4NormalShortSl150Slip005, v4NormalShortSl125, v4NormalShortSl175, v4NormalShortSl200, v4NormalShortSl150CostModerate, v4NormalShortSl150CostConservative },
       notes: [
         'V7은 제공된 Pine 전략의 롱 전용, HL 필터, 24시간 OB 만료, 1% 강제 손절 및 OB 하단 종가 이탈을 구현했습니다.',
         'V4는 제공된 Pine 지표의 중간 캔들 몸통 필터, 24시간 OB 만료, 롱·숏 진입, HL 상승추세 중 숏 제한, S급 1% / 일반 0.85% 목표 및 종가 손절을 구현했습니다.',
