@@ -59,6 +59,7 @@ type EngineConfig = {
   initialCapital: number;
   feeRatePct: number;
   slippagePct: number;
+  shortFixedStopPct?: number;
 };
 
 const DEFAULT_CONFIG: EngineConfig = {
@@ -200,7 +201,7 @@ function runEngine(
   const volumeMultiplier = strategy === 'V7_LONG' ? 1.5 : 1.5;
   const normalTargetPct = 0.85;
   const sTargetPct = 1.0;
-  const fixedShortStopPct = strategy === 'V4_NORMAL_SHORT_ALL_SL_075' ? 0.75 : strategy === 'V4_NORMAL_SHORT_ALL_SL_100' ? 1.0 : strategy === 'V4_NORMAL_SHORT_ALL_SL_150' ? 1.5 : null;
+  const fixedShortStopPct = settings.shortFixedStopPct ?? (strategy === 'V4_NORMAL_SHORT_ALL_SL_075' ? 0.75 : strategy === 'V4_NORMAL_SHORT_ALL_SL_100' ? 1.0 : strategy === 'V4_NORMAL_SHORT_ALL_SL_150' ? 1.5 : null);
 
   for (let i = 0; i < candles.length; i++) {
     const candle = candles[i];
@@ -520,11 +521,22 @@ function runEngine(
   };
 }
 
+export function runNormalShortFixedStopBacktest(
+  candles: OhlcvCandle[],
+  stopPct: number,
+  config: Partial<EngineConfig> = {},
+): BacktestSummary {
+  if (!Number.isFinite(stopPct) || stopPct <= 0 || stopPct > 10) {
+    throw new Error('고정 손절 폭은 0 초과 10 이하의 숫자여야 합니다.');
+  }
+  return runEngine(candles, 'V4_NORMAL_SHORT_ALL_SL_150', { ...config, shortFixedStopPct: stopPct });
+}
+
 export function runNormalShortSl150Backtest(
   candles: OhlcvCandle[],
   config: Partial<EngineConfig> = {},
 ): BacktestSummary {
-  return runEngine(candles, 'V4_NORMAL_SHORT_ALL_SL_150', config);
+  return runNormalShortFixedStopBacktest(candles, 1.5, config);
 }
 
 export function runDoubleEngulfingComparison(
