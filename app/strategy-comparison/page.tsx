@@ -35,7 +35,7 @@ type ResponseData = {
   message?: string;
   data?: { candleCount: number; startTime: number; endTime: number };
   assumptions?: Record<string, string | number>;
-  results?: { v7: Summary; v4: Summary };
+  results?: { v7: Summary; v4: Summary; v4HardStop1Pct: Summary };
   notes?: string[];
 };
 
@@ -96,13 +96,14 @@ export default function StrategyComparisonPage() {
 
   const v7 = data?.results?.v7;
   const v4 = data?.results?.v4;
+  const v4HardStop1Pct = data?.results?.v4HardStop1Pct;
 
   return <main className="min-h-screen px-4 py-8 text-slate-100 sm:px-6">
     <div className="mx-auto max-w-6xl space-y-6">
       <header>
         <p className="text-xs font-bold tracking-widest text-cyan-400">STRATEGY LAB</p>
-        <h1 className="mt-2 text-3xl font-bold">V7 · V4 전략 비교</h1>
-        <p className="mt-2 text-sm text-slate-400">BTC-USDT 1시간봉의 동일한 과거 데이터로 롱 전용 V7과 롱·숏 V4를 비교합니다.</p>
+        <h1 className="mt-2 text-3xl font-bold">V7 · V4 · V4 + 1% 손절 비교</h1>
+        <p className="mt-2 text-sm text-slate-400">동일한 BTC-USDT 1시간봉 데이터로 V7, 기존 V4, V4 + 진입가 대비 1% 강제손절을 비교합니다.</p>
       </header>
 
       <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
@@ -127,10 +128,11 @@ export default function StrategyComparisonPage() {
         <b>사용 데이터:</b> {data.data.candleCount.toLocaleString('ko-KR')}개 확정봉 · {date(data.data.startTime)} ~ {date(data.data.endTime)}
       </div>}
 
-      {v7 && v4 && <>
+      {v7 && v4 && v4HardStop1Pct && <>
         <div className="grid gap-4 lg:grid-cols-2">
           <StrategyCard title="V7 Faster HL · 롱 전용" result={v7} />
-          <StrategyCard title="V4 · 롱·숏 양방향" result={v4} />
+          <StrategyCard title="V4 · 롱·숏 양방향 (기존)" result={v4} />
+          <StrategyCard title="V4 + 1% 강제손절 · 롱·숏" result={v4HardStop1Pct} />
         </div>
 
         <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
