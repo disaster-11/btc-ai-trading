@@ -24,7 +24,7 @@ export interface BacktestTrade {
 }
 
 export interface BacktestSummary {
-  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT' | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND' | 'V4_NORMAL_SHORT_ALL' | 'V4_NORMAL_SHORT_DOWN' | 'V4_NORMAL_SHORT_SIDEWAYS' | 'V4_NORMAL_SHORT_DOWNSIDE' | 'V4_S_SHORT_DOWN';
+  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT' | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND' | 'V4_NORMAL_SHORT_ALL' | 'V4_NORMAL_SHORT_DOWN' | 'V4_NORMAL_SHORT_SIDEWAYS' | 'V4_NORMAL_SHORT_DOWNSIDE' | 'V4_S_SHORT_DOWN' | 'V4_NORMAL_SHORT_ALL_SL_075' | 'V4_NORMAL_SHORT_ALL_SL_100' | 'V4_NORMAL_SHORT_ALL_SL_150';
   totalReturnPct: number;
   finalCapital: number;
   maxDrawdownPct: number;
@@ -196,6 +196,7 @@ function runEngine(
   const volumeMultiplier = strategy === 'V7_LONG' ? 1.5 : 1.5;
   const normalTargetPct = 0.85;
   const sTargetPct = 1.0;
+  const fixedShortStopPct = strategy === 'V4_NORMAL_SHORT_ALL_SL_075' ? 0.75 : strategy === 'V4_NORMAL_SHORT_ALL_SL_100' ? 1.0 : strategy === 'V4_NORMAL_SHORT_ALL_SL_150' ? 1.5 : null;
 
   for (let i = 0; i < candles.length; i++) {
     const candle = candles[i];
@@ -310,6 +311,9 @@ function runEngine(
     } else if (strategy === 'V4_S_SHORT_DOWN') {
       longSignal = false;
       shortSignal = shortSignal && obIsS && marketRegime === 'DOWNTREND';
+    } else if (strategy === 'V4_NORMAL_SHORT_ALL_SL_075' || strategy === 'V4_NORMAL_SHORT_ALL_SL_100' || strategy === 'V4_NORMAL_SHORT_ALL_SL_150') {
+      longSignal = false;
+      shortSignal = shortSignal && !obIsS;
     }
 
     // V7 is long-only. A rejected HL signal still consumes its OB,
@@ -337,7 +341,9 @@ function runEngine(
         stopPrice = obBottom ?? candle.close;
       } else {
         targetPrice = candle.close * (1 - (obIsS ? sTargetPct : normalTargetPct) / 100);
-        stopPrice = obTop ?? candle.close;
+        stopPrice = fixedShortStopPct !== null
+          ? candle.close * (1 + fixedShortStopPct / 100)
+          : obTop ?? candle.close;
       }
 
 
@@ -394,8 +400,8 @@ function runEngine(
           exitReason = 'TAKE_PROFIT';
         }
       } else {
-        const hardStopPrice = position.entryPrice * (strategy === 'V4_LONG_SHORT_HARD_2PCT' ? 1.02 : 1.01);
-        const hardStopHit = (strategy === 'V4_LONG_SHORT_HARD_1PCT' || strategy === 'V4_LONG_SHORT_HARD_2PCT') && candle.high >= hardStopPrice;
+        const hardStopPrice = position.stopPrice;
+        const hardStopHit = (strategy === 'V4_LONG_SHORT_HARD_1PCT' || strategy === 'V4_LONG_SHORT_HARD_2PCT' || strategy === 'V4_NORMAL_SHORT_ALL_SL_075' || strategy === 'V4_NORMAL_SHORT_ALL_SL_100' || strategy === 'V4_NORMAL_SHORT_ALL_SL_150') && candle.high >= hardStopPrice;
         const obStopHit = candle.close >= position.stopPrice;
         const targetHit = candle.low <= position.targetPrice;
         if ((hardStopHit || obStopHit) && targetHit) ambiguousBars++;
@@ -499,5 +505,8 @@ export function runDoubleEngulfingComparison(
     v4NormalShortSideways: runEngine(candles, 'V4_NORMAL_SHORT_SIDEWAYS', config),
     v4NormalShortDownside: runEngine(candles, 'V4_NORMAL_SHORT_DOWNSIDE', config),
     v4SShortDown: runEngine(candles, 'V4_S_SHORT_DOWN', config),
+    v4NormalShortSl075: runEngine(candles, 'V4_NORMAL_SHORT_ALL_SL_075', config),
+    v4NormalShortSl100: runEngine(candles, 'V4_NORMAL_SHORT_ALL_SL_100', config),
+    v4NormalShortSl150: runEngine(candles, 'V4_NORMAL_SHORT_ALL_SL_150', config),
   };
 }
