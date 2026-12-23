@@ -28,6 +28,7 @@ export interface BacktestSummary {
   totalReturnPct: number;
   finalCapital: number;
   maxDrawdownPct: number;
+  intrabarMaxDrawdownPct: number;
   totalTrades: number;
   wins: number;
   losses: number;
@@ -57,11 +58,13 @@ type Position = {
 type EngineConfig = {
   initialCapital: number;
   feeRatePct: number;
+  slippagePct: number;
 };
 
 const DEFAULT_CONFIG: EngineConfig = {
   initialCapital: 10000,
   feeRatePct: 0.05,
+  slippagePct: 0,
 };
 
 function bodyHigh(c: OhlcvCandle) {
@@ -176,6 +179,7 @@ function runEngine(
   let capital = settings.initialCapital;
   let peak = capital;
   let maxDrawdownPct = 0;
+  let intrabarMaxDrawdownPct = 0;
   let feesPaid = 0;
   let grossWins = 0;
   let grossLosses = 0;
@@ -330,30 +334,33 @@ function runEngine(
     // The signal candle's earlier high/low is not used for an exit.
     if (position === null && (longSignal || shortSignal)) {
       const side: 'LONG' | 'SHORT' = longSignal ? 'LONG' : 'SHORT';
+      const entryPrice = side === 'LONG'
+        ? candle.close * (1 + settings.slippagePct / 100)
+        : candle.close * (1 - settings.slippagePct / 100);
       let targetPrice: number;
       let stopPrice: number;
 
       if (strategy === 'V7_LONG') {
-        targetPrice = candle.close * (1 + (obIsS ? sTargetPct : normalTargetPct) / 100);
-        stopPrice = candle.close * (1 - 1.0 / 100);
+        targetPrice = entryPrice * (1 + (obIsS ? sTargetPct : normalTargetPct) / 100);
+        stopPrice = entryPrice * (1 - 1.0 / 100);
       } else if (side === 'LONG') {
-        targetPrice = candle.close * (1 + (obIsS ? sTargetPct : normalTargetPct) / 100);
+        targetPrice = entryPrice * (1 + (obIsS ? sTargetPct : normalTargetPct) / 100);
         stopPrice = obBottom ?? candle.close;
       } else {
-        targetPrice = candle.close * (1 - (obIsS ? sTargetPct : normalTargetPct) / 100);
+        targetPrice = entryPrice * (1 - (obIsS ? sTargetPct : normalTargetPct) / 100);
         stopPrice = fixedShortStopPct !== null
-          ? candle.close * (1 + fixedShortStopPct / 100)
+          ? entryPrice * (1 + fixedShortStopPct / 100)
           : obTop ?? candle.close;
       }
 
 
-      const quantity = capital / candle.close;
-      const entryFee = candle.close * quantity * settings.feeRatePct / 100;
+      const quantity = capital / entryPrice;
+      const entryFee = entryPrice * quantity * settings.feeRatePct / 100;
       position = {
         side,
         entryIndex: i,
         entryTime: candle.time,
-        entryPrice: candle.close,
+        entryPrice,
         stopPrice,
         targetPrice,
         obBottom: obBottom ?? candle.close,
@@ -362,6 +369,23 @@ function runEngine(
         entryFee,
         marketRegime,
       };
+    }
+
+    // Measure the adverse intrabar excursion before resolving this candle's exit.
+    // The peak is the prior confirmed close-equity peak; candle ordering is unknown.
+    if (position !== null && i > position.entryIndex) {
+      const adverseRawPrice = position.side === 'LONG' ? candle.low : candle.high;
+      const adverseFillPrice = position.side === 'LONG'
+        ? adverseRawPrice * (1 - settings.slippagePct / 100)
+        : adverseRawPrice * (1 + settings.slippagePct / 100);
+      const adverseGross = position.side === 'LONG'
+        ? (adverseFillPrice - position.entryPrice) * position.quantity
+        : (position.entryPrice - adverseFillPrice) * position.quantity;
+      const adverseEquity = capital + adverseGross - position.entryFee -
+        (adverseFillPrice * position.quantity * settings.feeRatePct / 100);
+      if (peak > 0) {
+        intrabarMaxDrawdownPct = Math.max(intrabarMaxDrawdownPct, (peak - adverseEquity) / peak * 100);
+      }
     }
 
     // Do not evaluate exit against the signal candle's pre-entry high/low.
@@ -422,8 +446,11 @@ function runEngine(
       }
 
       if (exitPrice !== null && exitReason !== null) {
+        const slippedExitPrice = position.side === 'LONG'
+          ? exitPrice * (1 - settings.slippagePct / 100)
+          : exitPrice * (1 + settings.slippagePct / 100);
         const closed = finishTrade(
-          position, candle, exitPrice, exitReason,
+          position, candle, slippedExitPrice, exitReason,
           capital, settings.feeRatePct, trades.length + 1,
         );
         capital = closed.capital;
@@ -435,12 +462,17 @@ function runEngine(
       }
     }
 
+    const closeMarkPrice = position
+      ? (position.side === 'LONG'
+          ? candle.close * (1 - settings.slippagePct / 100)
+          : candle.close * (1 + settings.slippagePct / 100))
+      : candle.close;
     const markedEquity = position
       ? capital + (
           position.side === 'LONG'
-            ? (candle.close - position.entryPrice) * position.quantity
-            : (position.entryPrice - candle.close) * position.quantity
-        ) - position.entryFee - (candle.close * position.quantity * settings.feeRatePct / 100)
+            ? (closeMarkPrice - position.entryPrice) * position.quantity
+            : (position.entryPrice - closeMarkPrice) * position.quantity
+        ) - position.entryFee - (closeMarkPrice * position.quantity * settings.feeRatePct / 100)
       : capital;
     peak = Math.max(peak, markedEquity);
     if (peak > 0) {
@@ -471,6 +503,7 @@ function runEngine(
     totalReturnPct: (capital / settings.initialCapital - 1) * 100,
     finalCapital: capital,
     maxDrawdownPct,
+    intrabarMaxDrawdownPct,
     totalTrades: trades.length,
     wins,
     losses,
