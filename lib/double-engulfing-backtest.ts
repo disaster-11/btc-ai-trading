@@ -23,7 +23,7 @@ export interface BacktestTrade {
 }
 
 export interface BacktestSummary {
-  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT';
+  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT';
   totalReturnPct: number;
   finalCapital: number;
   maxDrawdownPct: number;
@@ -255,7 +255,7 @@ function runEngine(
     }
 
     if (
-      (strategy === 'V4_LONG_SHORT' || strategy === 'V4_LONG_SHORT_HARD_1PCT') &&
+      (strategy === 'V4_LONG_SHORT' || strategy === 'V4_LONG_SHORT_HARD_1PCT' || strategy === 'V4_LONG_SHORT_HARD_2PCT') &&
       !newPattern &&
       !expired &&
       obTop !== null &&
@@ -334,8 +334,8 @@ function runEngine(
           exitReason = 'OB_CLOSE';
         }
       } else if (position.side === 'LONG') {
-        const hardStopPrice = position.entryPrice * 0.99;
-        const hardStopHit = strategy === 'V4_LONG_SHORT_HARD_1PCT' && candle.low <= hardStopPrice;
+        const hardStopPrice = position.entryPrice * (strategy === 'V4_LONG_SHORT_HARD_2PCT' ? 0.98 : 0.99);
+        const hardStopHit = (strategy === 'V4_LONG_SHORT_HARD_1PCT' || strategy === 'V4_LONG_SHORT_HARD_2PCT') && candle.low <= hardStopPrice;
         const obStopHit = candle.close <= position.stopPrice;
         const targetHit = candle.high >= position.targetPrice;
         if ((hardStopHit || obStopHit) && targetHit) ambiguousBars++;
@@ -350,8 +350,8 @@ function runEngine(
           exitReason = 'TAKE_PROFIT';
         }
       } else {
-        const hardStopPrice = position.entryPrice * 1.01;
-        const hardStopHit = strategy === 'V4_LONG_SHORT_HARD_1PCT' && candle.high >= hardStopPrice;
+        const hardStopPrice = position.entryPrice * (strategy === 'V4_LONG_SHORT_HARD_2PCT' ? 1.02 : 1.01);
+        const hardStopHit = (strategy === 'V4_LONG_SHORT_HARD_1PCT' || strategy === 'V4_LONG_SHORT_HARD_2PCT') && candle.high >= hardStopPrice;
         const obStopHit = candle.close >= position.stopPrice;
         const targetHit = candle.low <= position.targetPrice;
         if ((hardStopHit || obStopHit) && targetHit) ambiguousBars++;
@@ -446,5 +446,6 @@ export function runDoubleEngulfingComparison(
     v7: runEngine(candles, 'V7_LONG', config),
     v4: runEngine(candles, 'V4_LONG_SHORT', config),
     v4HardStop1Pct: runEngine(candles, 'V4_LONG_SHORT_HARD_1PCT', config),
+    v4HardStop2Pct: runEngine(candles, 'V4_LONG_SHORT_HARD_2PCT', config),
   };
 }
