@@ -246,7 +246,7 @@ function FeeSensitivity({ base, fee075, fee100 }: { base: Summary; fee075: Summa
   ];
   return <section className="rounded-2xl border border-amber-800/60 bg-slate-900 p-5">
     <h2 className="text-lg font-bold">거래 비용 민감도 · 일반 숏 SL 1.5%</h2>
-    <p className="mt-2 text-xs text-slate-400">동일한 신호와 손절·익절 규칙을 유지하고 편도 수수료만 높여 다시 계산했어. 슬리피지는 아직 0%로 가정하므로 다음 검증 항목이야.</p>
+    <p className="mt-2 text-xs text-slate-400">동일한 신호와 손절·익절 규칙을 유지하고 편도 수수료만 높여 다시 계산했어. 이 표에서는 슬리피지를 0%로 고정했어.</p>
     <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm">
       <thead className="text-xs text-slate-400"><tr><th className="p-2">편도 수수료</th><th className="p-2">수익률</th><th className="p-2">PF</th><th className="p-2">최대 낙폭</th><th className="p-2">거래 수</th></tr></thead>
       <tbody>{rows.map(row => <tr key={row.label} className="border-t border-slate-800"><td className="p-2">{row.label}</td><td className={`p-2 ${row.result.totalReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{number(row.result.totalReturnPct)}%</td><td className="p-2">{number(row.result.profitFactor)}</td><td className="p-2">{number(row.result.maxDrawdownPct)}%</td><td className="p-2">{row.result.totalTrades}</td></tr>)}</tbody>
@@ -348,7 +348,7 @@ export default function StrategyComparisonPage() {
           <p>종목 / 시간봉: BTC-USDT / 1시간</p>
           <p>초기 자본: 10,000 USDT</p>
           <p>수수료: 편도 0.05%</p>
-          <p>슬리피지: 0% (원본 조건 우선)</p>
+          <p>기본 슬리피지: 0% (별도 민감도 실험 0.02% / 0.05%)</p>
           <p>포지션 크기: 당시 자본의 100%, 1배</p>
           <p>진입: 확정 신호 봉 종가</p>
         </div>
