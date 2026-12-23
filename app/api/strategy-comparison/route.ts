@@ -1,0 +1,142 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getDatabase } from '../../../lib/db';
+import {
+  runDoubleEngulfingComparison,
+  type OhlcvCandle,
+} from '../../../lib/double-engulfing-backtest';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 180;
+
+const INSTRUMENT = 'BTC-USDT';
+const TIMEFRAME = '1H';
+const BATCH_SIZE = 5000;
+const MAX_CANDLES = 100000;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function toNumber(value: unknown): number | null {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export async function GET() {
+  try {
+    const sql = getDatabase();
+    const countRows = await sql`
+      SELECT COUNT(*)::text AS total,
+             MIN(candle_time)::text AS oldest,
+             MAX(candle_time)::text AS newest
+      FROM market_candles
+      WHERE instrument = ${INSTRUMENT}
+        AND timeframe = ${TIMEFRAME}
+        AND confirmed = TRUE
+    ` as Array<{ total: string; oldest: string | null; newest: string | null }>;
+
+    const total = Number(countRows[0]?.total ?? 0);
+    if (!Number.isSafeInteger(total) || total < 100) {
+      return NextResponse.json({
+        success: false,
+        message: '백테스트 데이터가 부족합니다. 과거 데이터 수집 메뉴에서 BTC 1시간봉을 먼저 수집해 주세요.',
+        candleCount: total,
+      }, { status: 422 });
+    }
+    if (total > MAX_CANDLES) {
+      return NextResponse.json({
+        success: false,
+        message: '저장된 캔들 수가 현재 처리 한도보다 많습니다.',
+        candleCount: total,
+        maximumCandles: MAX_CANDLES,
+      }, { status: 413 });
+    }
+
+    const candles: OhlcvCandle[] = [];
+    for (let offset = 0; offset < total; offset += BATCH_SIZE) {
+      const rows = await sql`
+        SELECT candle_time, open, high, low, close, volume
+        FROM market_candles
+        WHERE instrument = ${INSTRUMENT}
+          AND timeframe = ${TIMEFRAME}
+          AND confirmed = TRUE
+        ORDER BY candle_time ASC
+        LIMIT ${BATCH_SIZE}
+        OFFSET ${offset}
+      ` as Array<Record<string, unknown>>;
+
+      for (const row of rows) {
+        if (!isRecord(row)) {
+          throw new Error('캔들 데이터 형식이 올바르지 않습니다.');
+        }
+        const time = toNumber(row.candle_time);
+        const open = toNumber(row.open);
+        const high = toNumber(row.high);
+        const low = toNumber(row.low);
+        const close = toNumber(row.close);
+        const volume = toNumber(row.volume);
+        if (
+          time === null || open === null || high === null ||
+          low === null || close === null || volume === null ||
+          time <= 0 || open <= 0 || high <= 0 || low <= 0 ||
+          close <= 0 || volume < 0 || high < low ||
+          high < open || high < close || low > open || low > close
+        ) {
+          throw new Error('비정상적인 OHLCV 캔들이 포함되어 있습니다.');
+        }
+        candles.push({ time, open, high, low, close, volume });
+      }
+      if (rows.length < BATCH_SIZE) break;
+    }
+
+    if (candles.length !== total) {
+      throw new Error(`DB 캔들 수 불일치: 예상 ${total}, 조회 ${candles.length}`);
+    }
+
+    const initialCapital = 10000;
+    const feeRatePct = 0.05;
+    const comparison = runDoubleEngulfingComparison(candles, {
+      initialCapital,
+      feeRatePct,
+    });
+
+    return NextResponse.json({
+      success: true,
+      instrument: INSTRUMENT,
+      timeframe: TIMEFRAME,
+      data: {
+        source: 'OKX history-candles → Neon market_candles',
+        candleCount: candles.length,
+        startTime: candles[0].time,
+        endTime: candles[candles.length - 1].time,
+        oldestAvailableInDatabase: countRows[0]?.oldest ?? null,
+        newestAvailableInDatabase: countRows[0]?.newest ?? null,
+      },
+      assumptions: {
+        initialCapital,
+        feeRatePct,
+        slippagePct: 0,
+        positionSizing: '각 거래에서 당시 자본의 100%를 현물 기준으로 사용, 1배',
+        timeframe: '두 전략 모두 동일한 BTC-USDT 1시간봉으로 평가',
+        entry: '확정 신호 봉 종가 진입',
+        sameCandleExit: '진입 신호가 발생한 봉의 고가·저가로 청산하지 않음',
+        ambiguousBars: '같은 봉에서 손절과 익절이 모두 충족되면 보수적으로 손절 우선',
+      },
+      results: comparison,
+      notes: [
+        'V7은 제공된 Pine 전략의 롱 전용, HL 필터, 24시간 OB 만료, 1% 강제 손절 및 OB 하단 종가 이탈을 구현했습니다.',
+        'V4는 제공된 Pine 지표의 롱·숏 진입, HL 상승추세 중 숏 제한, 종가 손절 및 목표가 터치를 구현했습니다.',
+        'V4 지표에는 별도 강제 손절률이 없으므로 임의의 2% 손절을 추가하지 않았습니다.',
+        'V4 지표는 진입 신호 봉의 고가·저가로 즉시 청산할 수 있는 코드 구조지만, 진입 전 가격 움직임을 청산으로 오인하지 않도록 신호 봉 청산은 제외했습니다.',
+        '원본 TradingView Pine과 100% 동일한 브로커 체결 시뮬레이션은 아니며, 비교 가정이 적용된 독립 백테스트입니다.',
+      ],
+    });
+  } catch (error) {
+    console.error('V7/V4 strategy comparison failed:', error);
+    return NextResponse.json({
+      success: false,
+      message: error instanceof Error ? error.message : '전략 비교 백테스트에 실패했습니다.',
+    }, { status: 500 });
+  }
+}
