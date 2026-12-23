@@ -1,0 +1,164 @@
+'use client';
+
+import { useState } from 'react';
+
+type Trade = {
+  number: number;
+  side: 'LONG' | 'SHORT';
+  entryTime: number;
+  exitTime: number;
+  entryPrice: number;
+  exitPrice: number;
+  netReturnPct: number;
+  netPnl: number;
+  exitReason: string;
+  isSGrade: boolean;
+};
+type Summary = {
+  strategy: string;
+  totalReturnPct: number;
+  finalCapital: number;
+  maxDrawdownPct: number;
+  totalTrades: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  profitFactor: number | null;
+  feesPaid: number;
+  longTrades: number;
+  shortTrades: number;
+  ambiguousBars: number;
+  trades: Trade[];
+};
+type ResponseData = {
+  success: boolean;
+  message?: string;
+  data?: { candleCount: number; startTime: number; endTime: number };
+  assumptions?: Record<string, string | number>;
+  results?: { v7: Summary; v4: Summary };
+  notes?: string[];
+};
+
+const number = (value: number | null | undefined, digits = 2) =>
+  value === null || value === undefined || !Number.isFinite(value)
+    ? '—'
+    : value.toLocaleString('ko-KR', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const date = (value: number) => new Date(value).toLocaleDateString('ko-KR');
+
+function Metric({ label, value, suffix = '' }: { label: string; value: string; suffix?: string }) {
+  return <div className="rounded-xl border border-slate-700 bg-slate-900 p-4">
+    <div className="text-xs text-slate-400">{label}</div>
+    <div className="mt-2 text-xl font-bold tabular-nums text-slate-100">{value}{suffix}</div>
+  </div>;
+}
+
+function StrategyCard({ title, result }: { title: string; result: Summary }) {
+  return <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
+    <h2 className="text-lg font-bold text-slate-100">{title}</h2>
+    <div className={`mt-3 text-3xl font-extrabold tabular-nums ${result.totalReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+      {result.totalReturnPct >= 0 ? '+' : ''}{number(result.totalReturnPct)}%
+    </div>
+    <div className="mt-1 text-xs text-slate-400">최종 자산 {number(result.finalCapital)} USDT</div>
+    <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <Metric label="승률" value={number(result.winRatePct)} suffix="%" />
+      <Metric label="Profit Factor" value={number(result.profitFactor)} />
+      <Metric label="최대 낙폭" value={number(result.maxDrawdownPct)} suffix="%" />
+      <Metric label="총 거래" value={number(result.totalTrades, 0)} suffix="회" />
+      <Metric label="롱 / 숏" value={`${result.longTrades} / ${result.shortTrades}`} />
+      <Metric label="수수료 합계" value={number(result.feesPaid)} suffix=" USDT" />
+    </div>
+    <p className="mt-4 text-xs text-slate-400">수익 {result.wins}회 · 손실 {result.losses}회 · 애매한 동시 터치 봉 {result.ambiguousBars}개</p>
+  </section>;
+}
+
+export default function StrategyComparisonPage() {
+  const [loading, setLoading] = useState(false);
+  const [data, setData] = useState<ResponseData | null>(null);
+  const [error, setError] = useState('');
+
+  async function run() {
+    setLoading(true);
+    setError('');
+    setData(null);
+    try {
+      const response = await fetch('/api/strategy-comparison', { cache: 'no-store' });
+      const body = (await response.json()) as ResponseData;
+      if (!response.ok || !body.success || !body.results) {
+        throw new Error(body.message || '전략 비교에 실패했습니다.');
+      }
+      setData(body);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '요청 중 오류가 발생했습니다.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const v7 = data?.results?.v7;
+  const v4 = data?.results?.v4;
+
+  return <main className="min-h-screen px-4 py-8 text-slate-100 sm:px-6">
+    <div className="mx-auto max-w-6xl space-y-6">
+      <header>
+        <p className="text-xs font-bold tracking-widest text-cyan-400">STRATEGY LAB</p>
+        <h1 className="mt-2 text-3xl font-bold">V7 · V4 전략 비교</h1>
+        <p className="mt-2 text-sm text-slate-400">BTC-USDT 1시간봉의 동일한 과거 데이터로 롱 전용 V7과 롱·숏 V4를 비교합니다.</p>
+      </header>
+
+      <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
+        <h2 className="font-semibold">백테스트 조건</h2>
+        <div className="mt-3 grid gap-2 text-sm text-slate-300 sm:grid-cols-2">
+          <p>종목 / 시간봉: BTC-USDT / 1시간</p>
+          <p>초기 자본: 10,000 USDT</p>
+          <p>수수료: 편도 0.05%</p>
+          <p>슬리피지: 0% (원본 조건 우선)</p>
+          <p>포지션 크기: 당시 자본의 100%, 1배</p>
+          <p>진입: 확정 신호 봉 종가</p>
+        </div>
+        <button onClick={run} disabled={loading} className="mt-5 rounded-lg bg-cyan-600 px-5 py-3 font-bold text-white disabled:cursor-wait disabled:opacity-60">
+          {loading ? '전체 과거 데이터 분석 중…' : '두 전략 백테스트 실행'}
+        </button>
+        <p className="mt-2 text-xs text-slate-500">먼저 과거 데이터 수집 메뉴에서 BTC 1시간봉을 가능한 가장 오래된 시점까지 수집해 주세요.</p>
+      </section>
+
+      {error && <div role="alert" className="rounded-xl border border-rose-800 bg-rose-950 p-4 text-sm text-rose-200">{error}</div>}
+
+      {data?.data && <div className="rounded-xl border border-slate-700 bg-slate-900 p-4 text-sm text-slate-300">
+        <b>사용 데이터:</b> {data.data.candleCount.toLocaleString('ko-KR')}개 확정봉 · {date(data.data.startTime)} ~ {date(data.data.endTime)}
+      </div>}
+
+      {v7 && v4 && <>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <StrategyCard title="V7 Faster HL · 롱 전용" result={v7} />
+          <StrategyCard title="V4 · 롱·숏 양방향" result={v4} />
+        </div>
+
+        <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
+          <h2 className="text-lg font-bold">거래 기록</h2>
+          <div className="mt-4 space-y-3">
+            {[{ title: 'V7', trades: v7.trades }, { title: 'V4', trades: v4.trades }].map((group) => (
+              <details key={group.title} className="rounded-lg border border-slate-700 p-3">
+                <summary className="cursor-pointer font-semibold">{group.title} 거래 내역 ({group.trades.length}회)</summary>
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full min-w-[720px] text-left text-xs">
+                    <thead className="text-slate-400"><tr><th className="p-2">#</th><th className="p-2">방향</th><th className="p-2">진입일</th><th className="p-2">청산일</th><th className="p-2">진입가</th><th className="p-2">청산가</th><th className="p-2">순손익</th><th className="p-2">청산 사유</th></tr></thead>
+                    <tbody>{group.trades.map((trade) => <tr key={trade.number} className="border-t border-slate-800">
+                      <td className="p-2">{trade.number}</td><td className="p-2">{trade.side}{trade.isSGrade ? ' · S' : ''}</td><td className="p-2">{new Date(trade.entryTime).toLocaleString('ko-KR')}</td><td className="p-2">{new Date(trade.exitTime).toLocaleString('ko-KR')}</td><td className="p-2">{number(trade.entryPrice)}</td><td className="p-2">{number(trade.exitPrice)}</td><td className={`p-2 ${trade.netPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{number(trade.netPnl)} USDT ({number(trade.netReturnPct)}%)</td><td className="p-2">{trade.exitReason}</td>
+                    </tr>)}</tbody>
+                  </table>
+                </div>
+              </details>
+            ))}
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-amber-800/60 bg-amber-950/20 p-5">
+          <h2 className="font-semibold text-amber-200">백테스트 해석 시 주의사항</h2>
+          <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-slate-300">
+            {(data.notes ?? []).map((note, index) => <li key={index}>{note}</li>)}
+          </ul>
+        </section>
+      </>}
+    </div>
+  </main>;
+}
