@@ -20,6 +20,7 @@ type Summary = {
   totalReturnPct: number;
   finalCapital: number;
   maxDrawdownPct: number;
+  intrabarMaxDrawdownPct: number;
   totalTrades: number;
   wins: number;
   losses: number;
@@ -36,7 +37,7 @@ type ResponseData = {
   message?: string;
   data?: { candleCount: number; startTime: number; endTime: number };
   assumptions?: Record<string, string | number>;
-  results?: { v7: Summary; v4: Summary; v4HardStop1Pct: Summary; v4HardStop2Pct: Summary; v4TrendFilter: Summary; v4ShortDowntrend: Summary; v4LongUptrend: Summary; v4NormalShortAll: Summary; v4NormalShortDown: Summary; v4NormalShortSideways: Summary; v4NormalShortDownside: Summary; v4SShortDown: Summary; v4NormalShortSl075: Summary; v4NormalShortSl100: Summary; v4NormalShortSl150: Summary; v4NormalShortSl150Fee075: Summary; v4NormalShortSl150Fee100: Summary };
+  results?: { v7: Summary; v4: Summary; v4HardStop1Pct: Summary; v4HardStop2Pct: Summary; v4TrendFilter: Summary; v4ShortDowntrend: Summary; v4LongUptrend: Summary; v4NormalShortAll: Summary; v4NormalShortDown: Summary; v4NormalShortSideways: Summary; v4NormalShortDownside: Summary; v4SShortDown: Summary; v4NormalShortSl075: Summary; v4NormalShortSl100: Summary; v4NormalShortSl150: Summary; v4NormalShortSl150Fee075: Summary; v4NormalShortSl150Fee100: Summary; v4NormalShortSl150Slip002: Summary; v4NormalShortSl150Slip005: Summary };
   notes?: string[];
 };
 
@@ -253,6 +254,23 @@ function FeeSensitivity({ base, fee075, fee100 }: { base: Summary; fee075: Summa
   </section>;
 }
 
+function SlippageSensitivity({ base, slip002, slip005 }: { base: Summary; slip002: Summary; slip005: Summary }) {
+  const rows = [
+    { label: '슬리피지 0% (기준)', result: base },
+    { label: '편도 0.02%', result: slip002 },
+    { label: '편도 0.05%', result: slip005 },
+  ];
+  return <section className="rounded-2xl border border-amber-800/60 bg-slate-900 p-5">
+    <h2 className="text-lg font-bold">슬리피지 민감도 · 일반 숏 SL 1.5%</h2>
+    <p className="mt-2 text-xs text-slate-400">진입과 청산 양쪽에 불리한 방향으로 슬리피지를 각각 적용했어. 목표가 청산에도 같은 값을 적용한 보수적 가정이야. 수수료는 편도 0.05%로 고정했어.</p>
+    <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm">
+      <thead className="text-xs text-slate-400"><tr><th className="p-2">편도 슬리피지</th><th className="p-2">수익률</th><th className="p-2">PF</th><th className="p-2">종가 MDD</th><th className="p-2">봉 내부 MDD</th><th className="p-2">거래 수</th></tr></thead>
+      <tbody>{rows.map(row => <tr key={row.label} className="border-t border-slate-800"><td className="p-2">{row.label}</td><td className={`p-2 ${row.result.totalReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{number(row.result.totalReturnPct)}%</td><td className="p-2">{number(row.result.profitFactor)}</td><td className="p-2">{number(row.result.maxDrawdownPct)}%</td><td className="p-2">{number(row.result.intrabarMaxDrawdownPct)}%</td><td className="p-2">{row.result.totalTrades}</td></tr>)}</tbody>
+    </table></div>
+    <p className="mt-3 text-xs text-slate-500">슬리피지는 실제 체결 기록으로 추정한 값이 아니라 스트레스 테스트 가정이야.</p>
+  </section>;
+}
+
 function StrategyCard({ title, result }: { title: string; result: Summary }) {
   return <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
     <h2 className="text-lg font-bold text-slate-100">{title}</h2>
@@ -263,7 +281,8 @@ function StrategyCard({ title, result }: { title: string; result: Summary }) {
     <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
       <Metric label="승률" value={number(result.winRatePct)} suffix="%" />
       <Metric label="Profit Factor" value={number(result.profitFactor)} />
-      <Metric label="최대 낙폭" value={number(result.maxDrawdownPct)} suffix="%" />
+      <Metric label="종가 기준 최대 낙폭" value={number(result.maxDrawdownPct)} suffix="%" />
+      <Metric label="봉 내부 불리한 낙폭" value={number(result.intrabarMaxDrawdownPct)} suffix="%" />
       <Metric label="총 거래" value={number(result.totalTrades, 0)} suffix="회" />
       <Metric label="롱 / 숏" value={`${result.longTrades} / ${result.shortTrades}`} />
       <Metric label="수수료 합계" value={number(result.feesPaid)} suffix=" USDT" />
@@ -312,6 +331,8 @@ export default function StrategyComparisonPage() {
   const v4NormalShortSl150 = data?.results?.v4NormalShortSl150;
   const v4NormalShortSl150Fee075 = data?.results?.v4NormalShortSl150Fee075;
   const v4NormalShortSl150Fee100 = data?.results?.v4NormalShortSl150Fee100;
+  const v4NormalShortSl150Slip002 = data?.results?.v4NormalShortSl150Slip002;
+  const v4NormalShortSl150Slip005 = data?.results?.v4NormalShortSl150Slip005;
 
   return <main className="min-h-screen px-4 py-8 text-slate-100 sm:px-6">
     <div className="mx-auto max-w-6xl space-y-6">
@@ -343,7 +364,7 @@ export default function StrategyComparisonPage() {
         <b>사용 데이터:</b> {data.data.candleCount.toLocaleString('ko-KR')}개 확정봉 · {date(data.data.startTime)} ~ {date(data.data.endTime)}
       </div>}
 
-      {v7 && v4 && v4HardStop1Pct && v4HardStop2Pct && v4TrendFilter && v4ShortDowntrend && v4LongUptrend && v4NormalShortAll && v4NormalShortDown && v4NormalShortSideways && v4NormalShortDownside && v4SShortDown && v4NormalShortSl075 && v4NormalShortSl100 && v4NormalShortSl150 && v4NormalShortSl150Fee075 && v4NormalShortSl150Fee100 && <>
+      {v7 && v4 && v4HardStop1Pct && v4HardStop2Pct && v4TrendFilter && v4ShortDowntrend && v4LongUptrend && v4NormalShortAll && v4NormalShortDown && v4NormalShortSideways && v4NormalShortDownside && v4SShortDown && v4NormalShortSl075 && v4NormalShortSl100 && v4NormalShortSl150 && v4NormalShortSl150Fee075 && v4NormalShortSl150Fee100 && v4NormalShortSl150Slip002 && v4NormalShortSl150Slip005 && <>
         <div className="grid gap-4 lg:grid-cols-2">
           <StrategyCard title="V7 Faster HL · 롱 전용" result={v7} />
           <StrategyCard title="V4 · 롱·숏 양방향 (기존)" result={v4} />
@@ -364,6 +385,7 @@ export default function StrategyComparisonPage() {
 
         <AnnualPerformance result={v4NormalShortSl150} />
         <FeeSensitivity base={v4NormalShortSl150} fee075={v4NormalShortSl150Fee075} fee100={v4NormalShortSl150Fee100} />
+        <SlippageSensitivity base={v4NormalShortSl150} slip002={v4NormalShortSl150Slip002} slip005={v4NormalShortSl150Slip005} />
 
         <OutOfSampleAnalysis startTime={data?.data?.startTime ?? 0} endTime={data?.data?.endTime ?? 0} strategies={[{ label: 'V4 기존', result: v4 }, { label: 'V4 + 1% 손절', result: v4HardStop1Pct }, { label: 'V4 + 2% 손절', result: v4HardStop2Pct }, { label: 'V4 장세 필터', result: v4TrendFilter }, { label: '하락장 숏 전용', result: v4ShortDowntrend }, { label: '상승장 롱 전용', result: v4LongUptrend }, { label: '일반 숏 전체', result: v4NormalShortAll }, { label: '하락장 일반 숏', result: v4NormalShortDown }, { label: '횡보장 일반 숏', result: v4NormalShortSideways }, { label: '하락+횡보 일반 숏', result: v4NormalShortDownside }, { label: '하락장 S급 숏', result: v4SShortDown }, { label: '일반 숏 SL 0.75%', result: v4NormalShortSl075 }, { label: '일반 숏 SL 1.0%', result: v4NormalShortSl100 }, { label: '일반 숏 SL 1.5%', result: v4NormalShortSl150 }]} />
 
