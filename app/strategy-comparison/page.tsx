@@ -101,6 +101,29 @@ function V4Breakdown({ trades }: { trades: Trade[] }) {
   </section>;
 }
 
+function ShortExitAnalysis({ trades }: { trades: Trade[] }) {
+  const shorts = trades.filter(t => t.side === 'SHORT' && !t.isSGrade);
+  const reasons = ['TAKE_PROFIT', 'STOP_LOSS', 'OB_CLOSE', 'END_OF_DATA'];
+  const rows = reasons.map(reason => {
+    const group = shorts.filter(t => t.exitReason === reason);
+    const wins = group.filter(t => t.netPnl > 0);
+    const losses = group.filter(t => t.netPnl < 0);
+    const profit = wins.reduce((sum, t) => sum + t.netPnl, 0);
+    const loss = Math.abs(losses.reduce((sum, t) => sum + t.netPnl, 0));
+    const avgHoldHours = group.length ? group.reduce((sum, t) => sum + (t.exitTime - t.entryTime) / 3600000, 0) / group.length : 0;
+    return { reason, count: group.length, wins: wins.length, losses: losses.length, winRate: group.length ? wins.length / group.length * 100 : 0, pnl: group.reduce((sum, t) => sum + t.netPnl, 0), pf: loss > 0 ? profit / loss : null, avgHoldHours };
+  }).filter(row => row.count > 0);
+  const totalPnl = shorts.reduce((sum, t) => sum + t.netPnl, 0);
+  return <section className="rounded-2xl border border-cyan-800/60 bg-slate-900 p-5">
+    <h2 className="text-lg font-bold">일반 숏 · 청산 사유 분석</h2>
+    <p className="mt-2 text-xs text-slate-400">원본 V4의 일반 숏 거래만 분석해. 보유 시간은 진입부터 청산까지의 경과 시간이야.</p>
+    <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm">
+      <thead className="text-xs text-slate-400"><tr><th className="p-2">청산 사유</th><th className="p-2">거래</th><th className="p-2">승 / 패</th><th className="p-2">승률</th><th className="p-2">총 순손익</th><th className="p-2">PF</th><th className="p-2">평균 보유</th></tr></thead>
+      <tbody>{rows.map(row => <tr key={row.reason} className="border-t border-slate-800"><td className="p-2 font-semibold">{row.reason}</td><td className="p-2 tabular-nums">{row.count}</td><td className="p-2 tabular-nums">{row.wins} / {row.losses}</td><td className="p-2 tabular-nums">{number(row.winRate)}%</td><td className={`p-2 tabular-nums ${row.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{number(row.pnl)} USDT</td><td className="p-2 tabular-nums">{number(row.pf)}</td><td className="p-2 tabular-nums">{number(row.avgHoldHours)}시간</td></tr>)}</tbody>
+    </table></div>
+    <p className="mt-3 text-xs text-slate-400">일반 숏 합계: {shorts.length}회 · 총 순손익 {number(totalPnl)} USDT</p>
+  </section>;
+}
 function StrategyCard({ title, result }: { title: string; result: Summary }) {
   return <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
     <h2 className="text-lg font-bold text-slate-100">{title}</h2>
@@ -188,6 +211,7 @@ export default function StrategyComparisonPage() {
 
         <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
           <V4Breakdown trades={v4.trades} />
+          <div className="mt-5"><ShortExitAnalysis trades={v4.trades} /></div>
 
         <h2 className="text-lg font-bold">거래 기록</h2>
           <div className="mt-4 space-y-3">
