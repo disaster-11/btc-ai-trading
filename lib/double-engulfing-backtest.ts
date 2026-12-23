@@ -376,7 +376,7 @@ function runEngine(
           position.side === 'LONG'
             ? (candle.close - position.entryPrice) * position.quantity
             : (position.entryPrice - candle.close) * position.quantity
-        ) - position.entryFee
+        ) - position.entryFee - (candle.close * position.quantity * settings.feeRatePct / 100)
       : capital;
     peak = Math.max(peak, markedEquity);
     if (peak > 0) {
