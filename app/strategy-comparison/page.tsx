@@ -36,7 +36,7 @@ type ResponseData = {
   message?: string;
   data?: { candleCount: number; startTime: number; endTime: number };
   assumptions?: Record<string, string | number>;
-  results?: { v7: Summary; v4: Summary; v4HardStop1Pct: Summary; v4HardStop2Pct: Summary; v4TrendFilter: Summary; v4ShortDowntrend: Summary; v4LongUptrend: Summary; v4NormalShortAll: Summary; v4NormalShortDown: Summary; v4NormalShortSideways: Summary; v4NormalShortDownside: Summary; v4SShortDown: Summary; v4NormalShortSl075: Summary; v4NormalShortSl100: Summary; v4NormalShortSl150: Summary };
+  results?: { v7: Summary; v4: Summary; v4HardStop1Pct: Summary; v4HardStop2Pct: Summary; v4TrendFilter: Summary; v4ShortDowntrend: Summary; v4LongUptrend: Summary; v4NormalShortAll: Summary; v4NormalShortDown: Summary; v4NormalShortSideways: Summary; v4NormalShortDownside: Summary; v4SShortDown: Summary; v4NormalShortSl075: Summary; v4NormalShortSl100: Summary; v4NormalShortSl150: Summary; v4NormalShortSl150Fee075: Summary; v4NormalShortSl150Fee100: Summary };
   notes?: string[];
 };
 
@@ -200,6 +200,59 @@ function OutOfSampleAnalysis({ startTime, endTime, strategies }: { startTime: nu
     <p className="mt-3 text-xs text-slate-500">분할 기준: {date(cutTime)}. MDD는 거래 종료 시점 기준이라 봉 내부의 미실현 낙폭은 포함하지 않아. 거래 수가 적은 구간의 PF·수익률은 신뢰도가 낮아.</p>
   </section>;
 }
+function AnnualPerformance({ result }: { result: Summary }) {
+  const years = new Map<number, Trade[]>();
+  for (const trade of [...result.trades].sort((a, b) => a.entryTime - b.entryTime)) {
+    const year = new Date(trade.entryTime).getFullYear();
+    years.set(year, [...(years.get(year) ?? []), trade]);
+  }
+  const rows = [...years.entries()].sort((a, b) => a[0] - b[0]).map(([year, trades]) => {
+    let equity = 10000;
+    let wins = 0;
+    let grossProfit = 0;
+    let grossLoss = 0;
+    let streak = 0;
+    let maxStreak = 0;
+    for (const trade of trades) {
+      equity *= 1 + trade.netReturnPct / 100;
+      if (trade.netPnl > 0) { wins++; grossProfit += trade.netPnl; streak = 0; }
+      else if (trade.netPnl < 0) { grossLoss += Math.abs(trade.netPnl); streak++; maxStreak = Math.max(maxStreak, streak); }
+    }
+    return { year, count: trades.length, returnPct: (equity / 10000 - 1) * 100, winRate: trades.length ? wins / trades.length * 100 : 0, pf: grossLoss > 0 ? grossProfit / grossLoss : null, maxStreak };
+  });
+  let streak = 0;
+  let maxStreak = 0;
+  for (const trade of [...result.trades].sort((a, b) => a.entryTime - b.entryTime)) {
+    if (trade.netPnl < 0) { streak++; maxStreak = Math.max(maxStreak, streak); }
+    else if (trade.netPnl > 0) streak = 0;
+  }
+  return <section className="rounded-2xl border border-cyan-800/60 bg-slate-900 p-5">
+    <h2 className="text-lg font-bold">일반 숏 SL 1.5% · 연도별 성과 및 연속 손실</h2>
+    <p className="mt-2 text-xs text-slate-400">진입 연도 기준으로 거래를 묶고, 각 연도 시작 자본을 10,000 USDT로 동일하게 두어 거래 수익률을 복리 적용했어. 연도별 성과끼리는 연결 수익률이 아니야.</p>
+    <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm">
+      <thead className="text-xs text-slate-400"><tr><th className="p-2">연도</th><th className="p-2">거래</th><th className="p-2">연도별 수익률</th><th className="p-2">승률</th><th className="p-2">PF</th><th className="p-2">최대 연속 손실</th></tr></thead>
+      <tbody>{rows.map(row => <tr key={row.year} className="border-t border-slate-800"><td className="p-2">{row.year}</td><td className="p-2">{row.count}</td><td className={`p-2 ${row.returnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{number(row.returnPct)}%</td><td className="p-2">{number(row.winRate)}%</td><td className="p-2">{number(row.pf)}</td><td className="p-2">{row.maxStreak}회</td></tr>)}</tbody>
+    </table></div>
+    <p className="mt-3 text-sm text-slate-300">전체 기간 최대 연속 손실: <b>{maxStreak}회</b></p>
+  </section>;
+}
+
+function FeeSensitivity({ base, fee075, fee100 }: { base: Summary; fee075: Summary; fee100: Summary }) {
+  const rows = [
+    { label: '편도 0.05% (기준)', result: base },
+    { label: '편도 0.075%', result: fee075 },
+    { label: '편도 0.10%', result: fee100 },
+  ];
+  return <section className="rounded-2xl border border-amber-800/60 bg-slate-900 p-5">
+    <h2 className="text-lg font-bold">거래 비용 민감도 · 일반 숏 SL 1.5%</h2>
+    <p className="mt-2 text-xs text-slate-400">동일한 신호와 손절·익절 규칙을 유지하고 편도 수수료만 높여 다시 계산했어. 슬리피지는 아직 0%로 가정하므로 다음 검증 항목이야.</p>
+    <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm">
+      <thead className="text-xs text-slate-400"><tr><th className="p-2">편도 수수료</th><th className="p-2">수익률</th><th className="p-2">PF</th><th className="p-2">최대 낙폭</th><th className="p-2">거래 수</th></tr></thead>
+      <tbody>{rows.map(row => <tr key={row.label} className="border-t border-slate-800"><td className="p-2">{row.label}</td><td className={`p-2 ${row.result.totalReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{number(row.result.totalReturnPct)}%</td><td className="p-2">{number(row.result.profitFactor)}</td><td className="p-2">{number(row.result.maxDrawdownPct)}%</td><td className="p-2">{row.result.totalTrades}</td></tr>)}</tbody>
+    </table></div>
+  </section>;
+}
+
 function StrategyCard({ title, result }: { title: string; result: Summary }) {
   return <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
     <h2 className="text-lg font-bold text-slate-100">{title}</h2>
@@ -288,7 +341,7 @@ export default function StrategyComparisonPage() {
         <b>사용 데이터:</b> {data.data.candleCount.toLocaleString('ko-KR')}개 확정봉 · {date(data.data.startTime)} ~ {date(data.data.endTime)}
       </div>}
 
-      {v7 && v4 && v4HardStop1Pct && v4HardStop2Pct && v4TrendFilter && v4ShortDowntrend && v4LongUptrend && v4NormalShortAll && v4NormalShortDown && v4NormalShortSideways && v4NormalShortDownside && v4SShortDown && v4NormalShortSl075 && v4NormalShortSl100 && v4NormalShortSl150 && <>
+      {v7 && v4 && v4HardStop1Pct && v4HardStop2Pct && v4TrendFilter && v4ShortDowntrend && v4LongUptrend && v4NormalShortAll && v4NormalShortDown && v4NormalShortSideways && v4NormalShortDownside && v4SShortDown && v4NormalShortSl075 && v4NormalShortSl100 && v4NormalShortSl150 && data.results.v4NormalShortSl150Fee075 && data.results.v4NormalShortSl150Fee100 && <>
         <div className="grid gap-4 lg:grid-cols-2">
           <StrategyCard title="V7 Faster HL · 롱 전용" result={v7} />
           <StrategyCard title="V4 · 롱·숏 양방향 (기존)" result={v4} />
@@ -306,6 +359,9 @@ export default function StrategyComparisonPage() {
           <StrategyCard title="일반 숏 · 고정 손절 1.0%" result={v4NormalShortSl100} />
           <StrategyCard title="일반 숏 · 고정 손절 1.5%" result={v4NormalShortSl150} />
         </div>
+
+        <AnnualPerformance result={v4NormalShortSl150} />
+        <FeeSensitivity base={v4NormalShortSl150} fee075={data.results.v4NormalShortSl150Fee075} fee100={data.results.v4NormalShortSl150Fee100} />
 
         <OutOfSampleAnalysis startTime={data?.data?.startTime ?? 0} endTime={data?.data?.endTime ?? 0} strategies={[{ label: 'V4 기존', result: v4 }, { label: 'V4 + 1% 손절', result: v4HardStop1Pct }, { label: 'V4 + 2% 손절', result: v4HardStop2Pct }, { label: 'V4 장세 필터', result: v4TrendFilter }, { label: '하락장 숏 전용', result: v4ShortDowntrend }, { label: '상승장 롱 전용', result: v4LongUptrend }, { label: '일반 숏 전체', result: v4NormalShortAll }, { label: '하락장 일반 숏', result: v4NormalShortDown }, { label: '횡보장 일반 숏', result: v4NormalShortSideways }, { label: '하락+횡보 일반 숏', result: v4NormalShortDownside }, { label: '하락장 S급 숏', result: v4SShortDown }, { label: '일반 숏 SL 0.75%', result: v4NormalShortSl075 }, { label: '일반 숏 SL 1.0%', result: v4NormalShortSl100 }, { label: '일반 숏 SL 1.5%', result: v4NormalShortSl150 }]} />
 
