@@ -400,7 +400,11 @@ function runEngine(
           exitReason = 'TAKE_PROFIT';
         }
       } else {
-        const hardStopPrice = position.stopPrice;
+        const hardStopPrice = strategy === 'V4_LONG_SHORT_HARD_2PCT'
+          ? position.entryPrice * 1.02
+          : strategy === 'V4_LONG_SHORT_HARD_1PCT'
+            ? position.entryPrice * 1.01
+            : position.stopPrice;
         const hardStopHit = (strategy === 'V4_LONG_SHORT_HARD_1PCT' || strategy === 'V4_LONG_SHORT_HARD_2PCT' || strategy === 'V4_NORMAL_SHORT_ALL_SL_075' || strategy === 'V4_NORMAL_SHORT_ALL_SL_100' || strategy === 'V4_NORMAL_SHORT_ALL_SL_150') && candle.high >= hardStopPrice;
         const obStopHit = candle.close >= position.stopPrice;
         const targetHit = candle.low <= position.targetPrice;
