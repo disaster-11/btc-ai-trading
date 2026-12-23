@@ -24,7 +24,7 @@ export interface BacktestTrade {
 }
 
 export interface BacktestSummary {
-  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT' | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND';
+  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT' | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND' | 'V4_NORMAL_SHORT_ALL' | 'V4_NORMAL_SHORT_DOWN' | 'V4_NORMAL_SHORT_SIDEWAYS' | 'V4_NORMAL_SHORT_DOWNSIDE' | 'V4_S_SHORT_DOWN';
   totalReturnPct: number;
   finalCapital: number;
   maxDrawdownPct: number;
@@ -169,7 +169,7 @@ function finishTrade(
 
 function runEngine(
   candles: OhlcvCandle[],
-  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT' | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND',
+  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT' | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND' | 'V4_NORMAL_SHORT_ALL' | 'V4_NORMAL_SHORT_DOWN' | 'V4_NORMAL_SHORT_SIDEWAYS' | 'V4_NORMAL_SHORT_DOWNSIDE' | 'V4_S_SHORT_DOWN',
   config: Partial<EngineConfig> = {},
 ): BacktestSummary {
   const settings = { ...DEFAULT_CONFIG, ...config };
@@ -294,6 +294,22 @@ function runEngine(
     } else if (strategy === 'V4_LONG_UPTREND') {
       longSignal = longSignal && marketRegime === 'UPTREND';
       shortSignal = false;
+    }
+    else if (strategy === 'V4_NORMAL_SHORT_ALL') {
+      longSignal = false;
+      shortSignal = shortSignal && !obIsS;
+    } else if (strategy === 'V4_NORMAL_SHORT_DOWN') {
+      longSignal = false;
+      shortSignal = shortSignal && !obIsS && marketRegime === 'DOWNTREND';
+    } else if (strategy === 'V4_NORMAL_SHORT_SIDEWAYS') {
+      longSignal = false;
+      shortSignal = shortSignal && !obIsS && marketRegime === 'SIDEWAYS';
+    } else if (strategy === 'V4_NORMAL_SHORT_DOWNSIDE') {
+      longSignal = false;
+      shortSignal = shortSignal && !obIsS && (marketRegime === 'DOWNTREND' || marketRegime === 'SIDEWAYS');
+    } else if (strategy === 'V4_S_SHORT_DOWN') {
+      longSignal = false;
+      shortSignal = shortSignal && obIsS && marketRegime === 'DOWNTREND';
     }
 
     // V7 is long-only. A rejected HL signal still consumes its OB,
@@ -478,5 +494,10 @@ export function runDoubleEngulfingComparison(
     v4TrendFilter: runEngine(candles, 'V4_TREND_FILTER', config),
     v4ShortDowntrend: runEngine(candles, 'V4_SHORT_DOWNTREND', config),
     v4LongUptrend: runEngine(candles, 'V4_LONG_UPTREND', config),
+    v4NormalShortAll: runEngine(candles, 'V4_NORMAL_SHORT_ALL', config),
+    v4NormalShortDown: runEngine(candles, 'V4_NORMAL_SHORT_DOWN', config),
+    v4NormalShortSideways: runEngine(candles, 'V4_NORMAL_SHORT_SIDEWAYS', config),
+    v4NormalShortDownside: runEngine(candles, 'V4_NORMAL_SHORT_DOWNSIDE', config),
+    v4SShortDown: runEngine(candles, 'V4_S_SHORT_DOWN', config),
   };
 }
