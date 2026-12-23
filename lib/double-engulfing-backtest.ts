@@ -157,7 +157,7 @@ function finishTrade(
 
 function runEngine(
   candles: OhlcvCandle[],
-  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT',
+  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT',
   config: Partial<EngineConfig> = {},
 ): BacktestSummary {
   const settings = { ...DEFAULT_CONFIG, ...config };
