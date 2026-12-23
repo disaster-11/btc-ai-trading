@@ -100,6 +100,15 @@ export async function GET() {
       initialCapital,
       feeRatePct,
     });
+    // 비용 민감도: 같은 전략을 편도 수수료 0.075%, 0.10%로 다시 실행한다.
+    const v4NormalShortSl150Fee075 = runDoubleEngulfingComparison(candles, {
+      initialCapital,
+      feeRatePct: 0.075,
+    }).v4NormalShortSl150;
+    const v4NormalShortSl150Fee100 = runDoubleEngulfingComparison(candles, {
+      initialCapital,
+      feeRatePct: 0.10,
+    }).v4NormalShortSl150;
 
     return NextResponse.json({
       success: true,
@@ -123,7 +132,7 @@ export async function GET() {
         sameCandleExit: '진입 신호가 발생한 봉의 고가·저가로 청산하지 않음',
         ambiguousBars: '같은 봉에서 손절과 익절이 모두 충족되면 보수적으로 손절 우선',
       },
-      results: comparison,
+      results: { ...comparison, v4NormalShortSl150Fee075, v4NormalShortSl150Fee100 },
       notes: [
         'V7은 제공된 Pine 전략의 롱 전용, HL 필터, 24시간 OB 만료, 1% 강제 손절 및 OB 하단 종가 이탈을 구현했습니다.',
         'V4는 제공된 Pine 지표의 중간 캔들 몸통 필터, 24시간 OB 만료, 롱·숏 진입, HL 상승추세 중 숏 제한, S급 1% / 일반 0.85% 목표 및 종가 손절을 구현했습니다.',
