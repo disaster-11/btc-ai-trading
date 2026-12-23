@@ -36,7 +36,7 @@ type ResponseData = {
   message?: string;
   data?: { candleCount: number; startTime: number; endTime: number };
   assumptions?: Record<string, string | number>;
-  results?: { v7: Summary; v4: Summary; v4HardStop1Pct: Summary; v4HardStop2Pct: Summary };
+  results?: { v7: Summary; v4: Summary; v4HardStop1Pct: Summary; v4HardStop2Pct: Summary; v4TrendFilter: Summary; v4ShortDowntrend: Summary; v4LongUptrend: Summary };
   notes?: string[];
 };
 
@@ -208,12 +208,15 @@ export default function StrategyComparisonPage() {
   const v4 = data?.results?.v4;
   const v4HardStop1Pct = data?.results?.v4HardStop1Pct;
   const v4HardStop2Pct = data?.results?.v4HardStop2Pct;
+  const v4TrendFilter = data?.results?.v4TrendFilter;
+  const v4ShortDowntrend = data?.results?.v4ShortDowntrend;
+  const v4LongUptrend = data?.results?.v4LongUptrend;
 
   return <main className="min-h-screen px-4 py-8 text-slate-100 sm:px-6">
     <div className="mx-auto max-w-6xl space-y-6">
       <header>
         <p className="text-xs font-bold tracking-widest text-cyan-400">STRATEGY LAB</p>
-        <h1 className="mt-2 text-3xl font-bold">V7 · V4 · 1% · 2% 손절 비교</h1>
+        <h1 className="mt-2 text-3xl font-bold">V4 장세 필터 실험 포함 · 전략 비교</h1>
         <p className="mt-2 text-sm text-slate-400">동일한 BTC-USDT 1시간봉 데이터로 V7, 기존 V4, V4 + 진입가 대비 1% 및 2% 강제손절을 비교합니다.</p>
       </header>
 
@@ -239,12 +242,15 @@ export default function StrategyComparisonPage() {
         <b>사용 데이터:</b> {data.data.candleCount.toLocaleString('ko-KR')}개 확정봉 · {date(data.data.startTime)} ~ {date(data.data.endTime)}
       </div>}
 
-      {v7 && v4 && v4HardStop1Pct && v4HardStop2Pct && <>
+      {v7 && v4 && v4HardStop1Pct && v4HardStop2Pct && v4TrendFilter && v4ShortDowntrend && v4LongUptrend && <>
         <div className="grid gap-4 lg:grid-cols-2">
           <StrategyCard title="V7 Faster HL · 롱 전용" result={v7} />
           <StrategyCard title="V4 · 롱·숏 양방향 (기존)" result={v4} />
           <StrategyCard title="V4 + 1% 강제손절 · 롱·숏" result={v4HardStop1Pct} />
           <StrategyCard title="V4 + 2% 강제손절 · 롱·숏" result={v4HardStop2Pct} />
+          <StrategyCard title="V4 + 장세 방향 필터 · 상승장 롱 / 하락장 숏" result={v4TrendFilter} />
+          <StrategyCard title="V4 · 하락장 일반 숏만" result={v4ShortDowntrend} />
+          <StrategyCard title="V4 · 상승장 롱만" result={v4LongUptrend} />
         </div>
 
         <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
@@ -254,7 +260,7 @@ export default function StrategyComparisonPage() {
 
         <h2 className="text-lg font-bold">거래 기록</h2>
           <div className="mt-4 space-y-3">
-            {[{ title: 'V7', trades: v7.trades }, { title: 'V4', trades: v4.trades }, { title: 'V4 + 1% 손절', trades: v4HardStop1Pct.trades }, { title: 'V4 + 2% 손절', trades: v4HardStop2Pct.trades }].map((group) => (
+            {[{ title: 'V7', trades: v7.trades }, { title: 'V4', trades: v4.trades }, { title: 'V4 + 1% 손절', trades: v4HardStop1Pct.trades }, { title: 'V4 + 2% 손절', trades: v4HardStop2Pct.trades }, { title: 'V4 장세 필터', trades: v4TrendFilter.trades }, { title: '하락장 숏 전용', trades: v4ShortDowntrend.trades }, { title: '상승장 롱 전용', trades: v4LongUptrend.trades }].map((group) => (
               <details key={group.title} className="rounded-lg border border-slate-700 p-3">
                 <summary className="cursor-pointer font-semibold">{group.title} 거래 내역 ({group.trades.length}회)</summary>
                 <div className="mt-3 overflow-x-auto">
