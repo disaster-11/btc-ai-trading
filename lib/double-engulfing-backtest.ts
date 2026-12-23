@@ -42,6 +42,7 @@ export interface BacktestSummary {
 type Position = {
   side: 'LONG' | 'SHORT';
   entryIndex: number;
+  entryTime: number;
   entryPrice: number;
   stopPrice: number;
   targetPrice: number;
@@ -140,7 +141,7 @@ function finishTrade(
     trade: {
       number,
       side: position.side,
-      entryTime: position.entryIndex,
+      entryTime: position.entryTime,
       exitTime: candle.time,
       entryPrice: position.entryPrice,
       exitPrice,
@@ -309,6 +310,7 @@ function runEngine(
       position = {
         side,
         entryIndex: i,
+        entryTime: candle.time,
         entryPrice: candle.close,
         stopPrice,
         targetPrice,
