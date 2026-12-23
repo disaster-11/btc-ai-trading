@@ -545,3 +545,75 @@ footer {
     padding: 20px;
   }
 }
+
+
+/* Collapsible five-section navigation */
+.site-nav-group {
+  margin-bottom: 5px;
+}
+
+.site-nav-group-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 11px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 13px;
+  font-weight: 750;
+  text-align: left;
+}
+
+.site-nav-group-toggle:hover,
+.site-nav-group-toggle.active {
+  background: #172235;
+  color: #f8fafc;
+}
+
+.site-nav-chevron {
+  color: #718096;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.site-nav-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 3px 0 5px 8px;
+}
+
+.site-nav-group-items .site-nav-link {
+  min-height: 48px;
+  padding: 8px 9px;
+}
+
+.site-nav-group-items .site-nav-copy strong {
+  font-size: 12px;
+}
+
+.site-nav-group-items .site-nav-copy small {
+  font-size: 9px;
+}
+
+@media (max-width: 760px) {
+  .mobile-site-menu {
+    max-height: calc(100vh - 58px);
+    overflow-y: auto;
+  }
+
+  .mobile-site-menu .site-nav-group-toggle {
+    color: #e2e8f0;
+  }
+
+  .mobile-site-menu .site-nav-group-items {
+    padding-left: 8px;
+  }
+
+  .mobile-site-menu .site-nav-link {
+    min-height: 44px;
+  }
+}
