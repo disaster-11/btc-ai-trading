@@ -52,6 +52,55 @@ function Metric({ label, value, suffix = '' }: { label: string; value: string; s
   </div>;
 }
 
+type GroupStats = {
+  label: string; count: number; wins: number; losses: number; winRate: number;
+  totalPnl: number; avgWin: number; avgLoss: number; profitFactor: number | null;
+};
+
+function groupStats(trades: Trade[]): GroupStats[] {
+  const groups = [
+    { label: '롱 · S급', rows: trades.filter(t => t.side === 'LONG' && t.isSGrade) },
+    { label: '롱 · 일반', rows: trades.filter(t => t.side === 'LONG' && !t.isSGrade) },
+    { label: '숏 · S급', rows: trades.filter(t => t.side === 'SHORT' && t.isSGrade) },
+    { label: '숏 · 일반', rows: trades.filter(t => t.side === 'SHORT' && !t.isSGrade) },
+  ];
+  return groups.map(({ label, rows }) => {
+    const wins = rows.filter(t => t.netPnl > 0);
+    const losses = rows.filter(t => t.netPnl < 0);
+    const grossProfit = wins.reduce((sum, t) => sum + t.netPnl, 0);
+    const grossLoss = Math.abs(losses.reduce((sum, t) => sum + t.netPnl, 0));
+    return {
+      label, count: rows.length, wins: wins.length, losses: losses.length,
+      winRate: rows.length ? wins.length / rows.length * 100 : 0,
+      totalPnl: rows.reduce((sum, t) => sum + t.netPnl, 0),
+      avgWin: wins.length ? grossProfit / wins.length : 0,
+      avgLoss: losses.length ? grossLoss / losses.length : 0,
+      profitFactor: grossLoss > 0 ? grossProfit / grossLoss : null,
+    };
+  });
+}
+
+function V4Breakdown({ trades }: { trades: Trade[] }) {
+  const stats = groupStats(trades);
+  return <section className="rounded-2xl border border-cyan-800/60 bg-slate-900 p-5">
+    <h2 className="text-lg font-bold">기존 V4 세부 성과 분석</h2>
+    <p className="mt-2 text-xs text-slate-400">원본 V4 거래만 방향과 신호 등급으로 분류했어. 순손익은 거래별 수수료 반영 후 값이야.</p>
+    <div className="mt-4 overflow-x-auto">
+      <table className="w-full min-w-[760px] text-left text-sm">
+        <thead className="text-xs text-slate-400"><tr>
+          <th className="p-2">구분</th><th className="p-2">거래</th><th className="p-2">승 / 패</th><th className="p-2">승률</th><th className="p-2">총 순손익</th><th className="p-2">평균 수익</th><th className="p-2">평균 손실</th><th className="p-2">PF</th>
+        </tr></thead>
+        <tbody>{stats.map(s => <tr key={s.label} className="border-t border-slate-800">
+          <td className="p-2 font-semibold">{s.label}</td><td className="p-2 tabular-nums">{s.count}</td><td className="p-2 tabular-nums">{s.wins} / {s.losses}</td><td className="p-2 tabular-nums">{number(s.winRate)}%</td>
+          <td className={`p-2 tabular-nums ${s.totalPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{number(s.totalPnl)} USDT</td>
+          <td className="p-2 tabular-nums">{number(s.avgWin)} USDT</td><td className="p-2 tabular-nums">{number(s.avgLoss)} USDT</td><td className="p-2 tabular-nums">{number(s.profitFactor)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <p className="mt-3 text-xs text-slate-500">평균 손실은 손실 거래의 절대 금액이야. PF는 해당 그룹의 총수익 ÷ 총손실로 계산했어.</p>
+  </section>;
+}
+
 function StrategyCard({ title, result }: { title: string; result: Summary }) {
   return <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
     <h2 className="text-lg font-bold text-slate-100">{title}</h2>
@@ -138,7 +187,9 @@ export default function StrategyComparisonPage() {
         </div>
 
         <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
-          <h2 className="text-lg font-bold">거래 기록</h2>
+          <V4Breakdown trades={v4.trades} />
+
+        <h2 className="text-lg font-bold">거래 기록</h2>
           <div className="mt-4 space-y-3">
             {[{ title: 'V7', trades: v7.trades }, { title: 'V4', trades: v4.trades }, { title: 'V4 + 1% 손절', trades: v4HardStop1Pct.trades }, { title: 'V4 + 2% 손절', trades: v4HardStop2Pct.trades }].map((group) => (
               <details key={group.title} className="rounded-lg border border-slate-700 p-3">
