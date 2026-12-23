@@ -207,7 +207,7 @@ function runEngine(
     const middleBodyPct = middle && middle.open > 0
       ? Math.abs(middle.close - middle.open) / middle.open * 100
       : 0;
-    const bodyFilter = strategy === 'V4_LONG_SHORT' || middleBodyPct >= 0.3;
+    const bodyFilter = middleBodyPct >= 0.3;
     const oneHourOnly = true;
 
     const newPattern = i >= 2 && oneHourOnly && pattern && bodyFilter;
@@ -220,8 +220,7 @@ function runEngine(
       obCreatedTime = candle.time;
     }
 
-    const expired = strategy === 'V7_LONG' &&
-      obCreatedTime !== null &&
+    const expired = obCreatedTime !== null &&
       candle.time - obCreatedTime >= 24 * 60 * 60 * 1000;
 
     if (expired && obState !== 2) obState = 2;
@@ -292,16 +291,10 @@ function runEngine(
         targetPrice = candle.close * (1 + (obIsS ? sTargetPct : normalTargetPct) / 100);
         stopPrice = candle.close * (1 - 1.0 / 100);
       } else if (side === 'LONG') {
-        const priorHigh = Math.max(...candles.slice(Math.max(0, i - 20), i).map((c) => c.high));
-        targetPrice = obIsS && priorHigh > candle.close
-          ? priorHigh
-          : candle.close * (1 + normalTargetPct / 100);
+        targetPrice = candle.close * (1 + (obIsS ? sTargetPct : normalTargetPct) / 100);
         stopPrice = obBottom ?? candle.close;
       } else {
-        const priorLow = Math.min(...candles.slice(Math.max(0, i - 20), i).map((c) => c.low));
-        targetPrice = obIsS && priorLow < candle.close
-          ? priorLow
-          : candle.close * (1 - normalTargetPct / 100);
+        targetPrice = candle.close * (1 - (obIsS ? sTargetPct : normalTargetPct) / 100);
         stopPrice = obTop ?? candle.close;
       }
 
