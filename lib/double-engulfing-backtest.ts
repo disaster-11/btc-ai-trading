@@ -23,7 +23,7 @@ export interface BacktestTrade {
 }
 
 export interface BacktestSummary {
-  strategy: 'V7_LONG' | 'V4_LONG_SHORT';
+  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT';
   totalReturnPct: number;
   finalCapital: number;
   maxDrawdownPct: number;
@@ -157,7 +157,7 @@ function finishTrade(
 
 function runEngine(
   candles: OhlcvCandle[],
-  strategy: 'V7_LONG' | 'V4_LONG_SHORT',
+  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT',
   config: Partial<EngineConfig> = {},
 ): BacktestSummary {
   const settings = { ...DEFAULT_CONFIG, ...config };
@@ -334,10 +334,15 @@ function runEngine(
           exitReason = 'OB_CLOSE';
         }
       } else if (position.side === 'LONG') {
-        const stopHit = candle.close <= position.stopPrice;
+        const hardStopPrice = position.entryPrice * 0.99;
+        const hardStopHit = strategy === 'V4_LONG_SHORT_HARD_1PCT' && candle.low <= hardStopPrice;
+        const obStopHit = candle.close <= position.stopPrice;
         const targetHit = candle.high >= position.targetPrice;
-        if (stopHit && targetHit) ambiguousBars++;
-        if (stopHit) {
+        if ((hardStopHit || obStopHit) && targetHit) ambiguousBars++;
+        if (hardStopHit) {
+          exitPrice = candle.open <= hardStopPrice ? candle.open : hardStopPrice;
+          exitReason = 'STOP_LOSS';
+        } else if (obStopHit) {
           exitPrice = candle.close;
           exitReason = 'STOP_LOSS';
         } else if (targetHit) {
@@ -345,10 +350,15 @@ function runEngine(
           exitReason = 'TAKE_PROFIT';
         }
       } else {
-        const stopHit = candle.close >= position.stopPrice;
+        const hardStopPrice = position.entryPrice * 1.01;
+        const hardStopHit = strategy === 'V4_LONG_SHORT_HARD_1PCT' && candle.high >= hardStopPrice;
+        const obStopHit = candle.close >= position.stopPrice;
         const targetHit = candle.low <= position.targetPrice;
-        if (stopHit && targetHit) ambiguousBars++;
-        if (stopHit) {
+        if ((hardStopHit || obStopHit) && targetHit) ambiguousBars++;
+        if (hardStopHit) {
+          exitPrice = candle.open >= hardStopPrice ? candle.open : hardStopPrice;
+          exitReason = 'STOP_LOSS';
+        } else if (obStopHit) {
           exitPrice = candle.close;
           exitReason = 'STOP_LOSS';
         } else if (targetHit) {
@@ -435,5 +445,6 @@ export function runDoubleEngulfingComparison(
   return {
     v7: runEngine(candles, 'V7_LONG', config),
     v4: runEngine(candles, 'V4_LONG_SHORT', config),
+    v4HardStop1Pct: runEngine(candles, 'V4_LONG_SHORT_HARD_1PCT', config),
   };
 }
