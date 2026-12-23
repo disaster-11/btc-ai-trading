@@ -484,6 +484,13 @@ function runEngine(
   };
 }
 
+export function runNormalShortSl150Backtest(
+  candles: OhlcvCandle[],
+  config: Partial<EngineConfig> = {},
+): BacktestSummary {
+  return runEngine(candles, 'V4_NORMAL_SHORT_ALL_SL_150', config);
+}
+
 export function runDoubleEngulfingComparison(
   candles: OhlcvCandle[],
   config: Partial<EngineConfig> = {},
