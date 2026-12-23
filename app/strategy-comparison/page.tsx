@@ -36,7 +36,7 @@ type ResponseData = {
   message?: string;
   data?: { candleCount: number; startTime: number; endTime: number };
   assumptions?: Record<string, string | number>;
-  results?: { v7: Summary; v4: Summary; v4HardStop1Pct: Summary; v4HardStop2Pct: Summary; v4TrendFilter: Summary; v4ShortDowntrend: Summary; v4LongUptrend: Summary };
+  results?: { v7: Summary; v4: Summary; v4HardStop1Pct: Summary; v4HardStop2Pct: Summary; v4TrendFilter: Summary; v4ShortDowntrend: Summary; v4LongUptrend: Summary; v4NormalShortAll: Summary; v4NormalShortDown: Summary; v4NormalShortSideways: Summary; v4NormalShortDownside: Summary; v4SShortDown: Summary };
   notes?: string[];
 };
 
@@ -249,6 +249,11 @@ export default function StrategyComparisonPage() {
   const v4TrendFilter = data?.results?.v4TrendFilter;
   const v4ShortDowntrend = data?.results?.v4ShortDowntrend;
   const v4LongUptrend = data?.results?.v4LongUptrend;
+  const v4NormalShortAll = data?.results?.v4NormalShortAll;
+  const v4NormalShortDown = data?.results?.v4NormalShortDown;
+  const v4NormalShortSideways = data?.results?.v4NormalShortSideways;
+  const v4NormalShortDownside = data?.results?.v4NormalShortDownside;
+  const v4SShortDown = data?.results?.v4SShortDown;
 
   return <main className="min-h-screen px-4 py-8 text-slate-100 sm:px-6">
     <div className="mx-auto max-w-6xl space-y-6">
@@ -280,7 +285,7 @@ export default function StrategyComparisonPage() {
         <b>사용 데이터:</b> {data.data.candleCount.toLocaleString('ko-KR')}개 확정봉 · {date(data.data.startTime)} ~ {date(data.data.endTime)}
       </div>}
 
-      {v7 && v4 && v4HardStop1Pct && v4HardStop2Pct && v4TrendFilter && v4ShortDowntrend && v4LongUptrend && <>
+      {v7 && v4 && v4HardStop1Pct && v4HardStop2Pct && v4TrendFilter && v4ShortDowntrend && v4LongUptrend && v4NormalShortAll && v4NormalShortDown && v4NormalShortSideways && v4NormalShortDownside && v4SShortDown && <>
         <div className="grid gap-4 lg:grid-cols-2">
           <StrategyCard title="V7 Faster HL · 롱 전용" result={v7} />
           <StrategyCard title="V4 · 롱·숏 양방향 (기존)" result={v4} />
@@ -289,9 +294,14 @@ export default function StrategyComparisonPage() {
           <StrategyCard title="V4 + 장세 방향 필터 · 상승장 롱 / 하락장 숏" result={v4TrendFilter} />
           <StrategyCard title="V4 · 하락장 일반 숏만" result={v4ShortDowntrend} />
           <StrategyCard title="V4 · 상승장 롱만" result={v4LongUptrend} />
+          <StrategyCard title="V4 · 일반 숏 전체 장세" result={v4NormalShortAll} />
+          <StrategyCard title="V4 · 하락장 일반 숏" result={v4NormalShortDown} />
+          <StrategyCard title="V4 · 횡보·전환장 일반 숏" result={v4NormalShortSideways} />
+          <StrategyCard title="V4 · 하락+횡보 일반 숏" result={v4NormalShortDownside} />
+          <StrategyCard title="V4 · 하락장 S급 숏" result={v4SShortDown} />
         </div>
 
-        <OutOfSampleAnalysis startTime={data?.data?.startTime ?? 0} endTime={data?.data?.endTime ?? 0} strategies={[{ label: 'V4 기존', result: v4 }, { label: 'V4 + 1% 손절', result: v4HardStop1Pct }, { label: 'V4 + 2% 손절', result: v4HardStop2Pct }, { label: 'V4 장세 필터', result: v4TrendFilter }, { label: '하락장 숏 전용', result: v4ShortDowntrend }, { label: '상승장 롱 전용', result: v4LongUptrend }]} />
+        <OutOfSampleAnalysis startTime={data?.data?.startTime ?? 0} endTime={data?.data?.endTime ?? 0} strategies={[{ label: 'V4 기존', result: v4 }, { label: 'V4 + 1% 손절', result: v4HardStop1Pct }, { label: 'V4 + 2% 손절', result: v4HardStop2Pct }, { label: 'V4 장세 필터', result: v4TrendFilter }, { label: '하락장 숏 전용', result: v4ShortDowntrend }, { label: '상승장 롱 전용', result: v4LongUptrend }, { label: '일반 숏 전체', result: v4NormalShortAll }, { label: '하락장 일반 숏', result: v4NormalShortDown }, { label: '횡보장 일반 숏', result: v4NormalShortSideways }, { label: '하락+횡보 일반 숏', result: v4NormalShortDownside }, { label: '하락장 S급 숏', result: v4SShortDown }]} />
 
         <section className="rounded-2xl border border-slate-700 bg-slate-900 p-5">
           <V4Breakdown trades={v4.trades} />
@@ -300,7 +310,7 @@ export default function StrategyComparisonPage() {
 
         <h2 className="text-lg font-bold">거래 기록</h2>
           <div className="mt-4 space-y-3">
-            {[{ title: 'V7', trades: v7.trades }, { title: 'V4', trades: v4.trades }, { title: 'V4 + 1% 손절', trades: v4HardStop1Pct.trades }, { title: 'V4 + 2% 손절', trades: v4HardStop2Pct.trades }, { title: 'V4 장세 필터', trades: v4TrendFilter.trades }, { title: '하락장 숏 전용', trades: v4ShortDowntrend.trades }, { title: '상승장 롱 전용', trades: v4LongUptrend.trades }].map((group) => (
+            {[{ title: 'V7', trades: v7.trades }, { title: 'V4', trades: v4.trades }, { title: 'V4 + 1% 손절', trades: v4HardStop1Pct.trades }, { title: 'V4 + 2% 손절', trades: v4HardStop2Pct.trades }, { title: 'V4 장세 필터', trades: v4TrendFilter.trades }, { title: '하락장 숏 전용', trades: v4ShortDowntrend.trades }, { title: '상승장 롱 전용', trades: v4LongUptrend.trades }, { title: '일반 숏 전체', trades: v4NormalShortAll.trades }, { title: '하락장 일반 숏', trades: v4NormalShortDown.trades }, { title: '횡보장 일반 숏', trades: v4NormalShortSideways.trades }, { title: '하락+횡보 일반 숏', trades: v4NormalShortDownside.trades }, { title: '하락장 S급 숏', trades: v4SShortDown.trades }].map((group) => (
               <details key={group.title} className="rounded-lg border border-slate-700 p-3">
                 <summary className="cursor-pointer font-semibold">{group.title} 거래 내역 ({group.trades.length}회)</summary>
                 <div className="mt-3 overflow-x-auto">
