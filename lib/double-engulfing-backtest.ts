@@ -255,7 +255,7 @@ function runEngine(
     }
 
     if (
-      strategy === 'V4_LONG_SHORT' &&
+      (strategy === 'V4_LONG_SHORT' || strategy === 'V4_LONG_SHORT_HARD_1PCT') &&
       !newPattern &&
       !expired &&
       obTop !== null &&
