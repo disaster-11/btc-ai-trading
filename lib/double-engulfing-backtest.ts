@@ -24,7 +24,7 @@ export interface BacktestTrade {
 }
 
 export interface BacktestSummary {
-  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND';
+  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT' | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND';
   totalReturnPct: number;
   finalCapital: number;
   maxDrawdownPct: number;
@@ -169,7 +169,7 @@ function finishTrade(
 
 function runEngine(
   candles: OhlcvCandle[],
-  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND',
+  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT' | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND',
   config: Partial<EngineConfig> = {},
 ): BacktestSummary {
   const settings = { ...DEFAULT_CONFIG, ...config };
