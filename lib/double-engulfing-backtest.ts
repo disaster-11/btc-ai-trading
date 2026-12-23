@@ -482,8 +482,11 @@ function runEngine(
 
   if (position !== null && candles.length > 0) {
     const last = candles[candles.length - 1];
+    const finalExitPrice = position.side === 'LONG'
+      ? last.close * (1 - settings.slippagePct / 100)
+      : last.close * (1 + settings.slippagePct / 100);
     const closed = finishTrade(
-      position, last, last.close, 'END_OF_DATA',
+      position, last, finalExitPrice, 'END_OF_DATA',
       capital, settings.feeRatePct, trades.length + 1,
     );
     capital = closed.capital;
