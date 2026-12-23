@@ -24,7 +24,7 @@ export interface BacktestTrade {
 }
 
 export interface BacktestSummary {
-  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT';
+  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND';
   totalReturnPct: number;
   finalCapital: number;
   maxDrawdownPct: number;
@@ -76,6 +76,15 @@ function smaAt(values: number[], index: number, period: number): number | null {
   let sum = 0;
   for (let i = index - period + 1; i <= index; i++) sum += values[i];
   return sum / period;
+}
+
+function marketRegimeAt(closes: number[], index: number): 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' | 'UNKNOWN' {
+  const currentSma20 = smaAt(closes, index, 20);
+  const previousSma20 = smaAt(closes, index - 5, 20);
+  if (currentSma20 === null || previousSma20 === null) return 'UNKNOWN';
+  if (closes[index] > currentSma20 && currentSma20 > previousSma20) return 'UPTREND';
+  if (closes[index] < currentSma20 && currentSma20 < previousSma20) return 'DOWNTREND';
+  return 'SIDEWAYS';
 }
 
 function updatePivot(
@@ -160,7 +169,7 @@ function finishTrade(
 
 function runEngine(
   candles: OhlcvCandle[],
-  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT',
+  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND',
   config: Partial<EngineConfig> = {},
 ): BacktestSummary {
   const settings = { ...DEFAULT_CONFIG, ...config };
@@ -259,7 +268,7 @@ function runEngine(
     }
 
     if (
-      (strategy === 'V4_LONG_SHORT' || strategy === 'V4_LONG_SHORT_HARD_1PCT' || strategy === 'V4_LONG_SHORT_HARD_2PCT') &&
+      strategy !== 'V7_LONG' &&
       !newPattern &&
       !expired &&
       obTop !== null &&
@@ -272,6 +281,19 @@ function runEngine(
         if (!uptrendV4) shortSignal = true;
         obState = 2;
       }
+    }
+
+    const marketRegime = marketRegimeAt(closes, i);
+
+    if (strategy === 'V4_TREND_FILTER') {
+      longSignal = longSignal && marketRegime === 'UPTREND';
+      shortSignal = shortSignal && marketRegime === 'DOWNTREND';
+    } else if (strategy === 'V4_SHORT_DOWNTREND') {
+      longSignal = false;
+      shortSignal = shortSignal && marketRegime === 'DOWNTREND';
+    } else if (strategy === 'V4_LONG_UPTREND') {
+      longSignal = longSignal && marketRegime === 'UPTREND';
+      shortSignal = false;
     }
 
     // V7 is long-only. A rejected HL signal still consumes its OB,
@@ -302,18 +324,7 @@ function runEngine(
         stopPrice = obTop ?? candle.close;
       }
 
-      const currentSma20 = smaAt(closes, i, 20);
-      const previousSma20 = smaAt(closes, i - 5, 20);
-      let marketRegime: Position['marketRegime'] = 'UNKNOWN';
-      if (currentSma20 !== null && previousSma20 !== null) {
-        if (candle.close > currentSma20 && currentSma20 > previousSma20) {
-          marketRegime = 'UPTREND';
-        } else if (candle.close < currentSma20 && currentSma20 < previousSma20) {
-          marketRegime = 'DOWNTREND';
-        } else {
-          marketRegime = 'SIDEWAYS';
-        }
-      }
+
       const quantity = capital / candle.close;
       const entryFee = candle.close * quantity * settings.feeRatePct / 100;
       position = {
@@ -464,5 +475,8 @@ export function runDoubleEngulfingComparison(
     v4: runEngine(candles, 'V4_LONG_SHORT', config),
     v4HardStop1Pct: runEngine(candles, 'V4_LONG_SHORT_HARD_1PCT', config),
     v4HardStop2Pct: runEngine(candles, 'V4_LONG_SHORT_HARD_2PCT', config),
+    v4TrendFilter: runEngine(candles, 'V4_TREND_FILTER', config),
+    v4ShortDowntrend: runEngine(candles, 'V4_SHORT_DOWNTREND', config),
+    v4LongUptrend: runEngine(candles, 'V4_LONG_UPTREND', config),
   };
 }
