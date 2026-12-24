@@ -156,9 +156,94 @@ function getBackoffDelayMs(attempt: number): number {
   return Math.min(exponential + jitter, GEMINI_RETRY_MAX_DELAY_MS);
 }
 
+const DAILY_GEMINI_REQUEST_LIMIT = 12;
+
+async function ensureGeminiUsageTable(
+  sql: ReturnType<typeof getDatabase>,
+): Promise<void> {
+  await sql`
+    CREATE TABLE IF NOT EXISTS gemini_api_usage (
+      id BIGSERIAL PRIMARY KEY,
+      model TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      http_status INTEGER,
+      prompt_tokens BIGINT,
+      output_tokens BIGINT,
+      total_tokens BIGINT,
+      error_message TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      completed_at TIMESTAMPTZ
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_gemini_api_usage_created_at
+    ON gemini_api_usage (created_at DESC)
+  `;
+}
+
+async function reserveGeminiRequest(
+  sql: ReturnType<typeof getDatabase>,
+): Promise<string> {
+  // Advisory lock serializes reservations so concurrent research cycles cannot
+  // exceed the application's rolling 24-hour request budget.
+  const rows = await sql`
+    WITH usage_lock AS (
+      SELECT pg_advisory_xact_lock(731942861)
+    ),
+    recent_usage AS (
+      SELECT COUNT(*)::int AS request_count
+      FROM gemini_api_usage, usage_lock
+      WHERE created_at >= NOW() - INTERVAL '24 hours'
+    ),
+    reservation AS (
+      INSERT INTO gemini_api_usage (model, status)
+      SELECT ${GEMINI_MODEL}, 'PENDING'
+      FROM recent_usage
+      WHERE request_count < ${DAILY_GEMINI_REQUEST_LIMIT}
+      RETURNING id
+    )
+    SELECT id FROM reservation
+  `;
+
+  if (rows.length === 0) {
+    throw new Error(
+      `최근 24시간 연구소 API 요청 한도(${DAILY_GEMINI_REQUEST_LIMIT}회)에 도달했습니다. 기존 연구 데이터는 보존되며, 한도 창이 갱신된 뒤 다시 실행할 수 있습니다.`,
+    );
+  }
+
+  return String(rows[0].id);
+}
+
+async function updateGeminiUsage(
+  sql: ReturnType<typeof getDatabase>,
+  usageId: string,
+  values: {
+    status: 'SUCCESS' | 'ERROR';
+    httpStatus?: number | null;
+    promptTokens?: number | null;
+    outputTokens?: number | null;
+    totalTokens?: number | null;
+    errorMessage?: string | null;
+  },
+): Promise<void> {
+  await sql`
+    UPDATE gemini_api_usage
+    SET
+      status = ${values.status},
+      http_status = ${values.httpStatus ?? null},
+      prompt_tokens = ${values.promptTokens ?? null},
+      output_tokens = ${values.outputTokens ?? null},
+      total_tokens = ${values.totalTokens ?? null},
+      error_message = ${values.errorMessage?.slice(0, 2000) ?? null},
+      completed_at = NOW()
+    WHERE id = ${usageId}
+  `;
+}
+
 async function requestGeminiWithRetry(
   apiKey: string,
   requestPayload: Record<string, unknown>,
+  sql: ReturnType<typeof getDatabase>,
 ): Promise<string> {
   const url =
     `https://generativelanguage.googleapis.com/v1beta/models/` +
@@ -167,6 +252,7 @@ async function requestGeminiWithRetry(
   let lastError = '알 수 없는 Gemini 오류';
 
   for (let attempt = 1; attempt <= GEMINI_MAX_ATTEMPTS; attempt++) {
+    const usageId = await reserveGeminiRequest(sql);
     const controller = new AbortController();
     const timeout = setTimeout(
       () => controller.abort(),
@@ -177,7 +263,7 @@ async function requestGeminiWithRetry(
 
     try {
       console.log(
-        `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}; model=${GEMINI_MODEL}`,
+        `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}; model=${GEMINI_MODEL}; usageId=${usageId}`,
       );
 
       const response = await fetch(url, {
@@ -209,14 +295,19 @@ async function requestGeminiWithRetry(
         lastError =
           `Gemini API 오류 (HTTP ${response.status}): ${detail}`;
 
+        await updateGeminiUsage(sql, usageId, {
+          status: 'ERROR',
+          httpStatus: response.status,
+          errorMessage: lastError,
+        });
+
         console.error(
           `Gemini API error on attempt ${attempt}:`,
           response.status,
           detail,
         );
 
-        // 429는 일일 한도 또는 분당 한도일 수 있어 무작정 재시도하지 않는다.
-        // 503 등 일시적 서버 오류에만 제한된 재시도를 적용한다.
+        // 429 may be a per-minute or daily quota limit. Do not burn more requests.
         if (response.status === 429) {
           throw new Error(
             `Gemini API 사용 한도 응답(HTTP 429). AI Studio에서 모델별 RPM/TPM/RPD를 확인하세요. 상세: ${detail}`,
@@ -234,6 +325,28 @@ async function requestGeminiWithRetry(
           getRetryAfterMs(response.headers.get('retry-after')) ??
           getBackoffDelayMs(attempt);
       } else {
+        let parsed: {
+          usageMetadata?: {
+            promptTokenCount?: number;
+            candidatesTokenCount?: number;
+            totalTokenCount?: number;
+          };
+        } | null = null;
+
+        try {
+          parsed = JSON.parse(responseText);
+        } catch {
+          // The caller will report malformed JSON. Keep the request accounted.
+        }
+
+        await updateGeminiUsage(sql, usageId, {
+          status: 'SUCCESS',
+          httpStatus: response.status,
+          promptTokens: parsed?.usageMetadata?.promptTokenCount ?? null,
+          outputTokens: parsed?.usageMetadata?.candidatesTokenCount ?? null,
+          totalTokens: parsed?.usageMetadata?.totalTokenCount ?? null,
+        });
+
         return responseText;
       }
     } catch (error) {
@@ -241,13 +354,15 @@ async function requestGeminiWithRetry(
         error instanceof Error &&
         (
           error.message.startsWith('Gemini API 오류') ||
-          error.message.startsWith('Gemini API 사용 한도 응답')
+          error.message.startsWith('Gemini API 사용 한도 응답') ||
+          error.message.startsWith('최근 24시간 연구소 API 요청 한도')
         )
       ) {
         lastError = error.message;
 
         if (
           error.message.startsWith('Gemini API 사용 한도 응답') ||
+          error.message.startsWith('최근 24시간 연구소 API 요청 한도') ||
           attempt === GEMINI_MAX_ATTEMPTS
         ) {
           throw error;
@@ -259,6 +374,11 @@ async function requestGeminiWithRetry(
               ? `Gemini 응답 시간이 초과되었습니다. (${GEMINI_ATTEMPT_TIMEOUT_MS / 1000}초 제한, ${attempt}/${GEMINI_MAX_ATTEMPTS}회차)`
               : error.message
             : 'Gemini 네트워크 요청에 실패했습니다.';
+
+        await updateGeminiUsage(sql, usageId, {
+          status: 'ERROR',
+          errorMessage: lastError,
+        });
 
         console.error(
           `Gemini network error on attempt ${attempt}:`,
@@ -490,6 +610,8 @@ export async function POST(request: NextRequest) {
     const generation = generationValue;
     const sql = getDatabase();
 
+    await ensureGeminiUsageTable(sql);
+
     const cycles = await sql`
       SELECT
         id,
@@ -709,6 +831,7 @@ export async function POST(request: NextRequest) {
     const responseText = await requestGeminiWithRetry(
       apiKey,
       requestPayload,
+      sql,
     );
 
     let geminiData: {
