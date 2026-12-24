@@ -19,7 +19,7 @@ const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_CANDIDATES = 3;
 const MAX_GENERATION = 2;
 // 3회 요청 × 40초 + 최대 대기 시간을 Vercel 실행 제한보다 짧게 유지한다.
-const GEMINI_MAX_ATTEMPTS = 3;
+const GEMINI_MAX_ATTEMPTS = 1;
 const GEMINI_ATTEMPT_TIMEOUT_MS = 40_000;
 const GEMINI_RETRY_BASE_DELAY_MS = 2_000;
 const GEMINI_RETRY_MAX_DELAY_MS = 15_000;
@@ -1080,15 +1080,24 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error('AI research generation error:', error);
 
+    const errorMessage =
+      error instanceof Error
+        ? error.message
+        : 'AI 전략 생성 중 서버 오류가 발생했습니다.';
+    const statusMatch = errorMessage.match(/Gemini API 오류 \\(HTTP (\\d{3})\\)/);
+    const upstreamStatus = statusMatch ? Number(statusMatch[1]) : null;
+    const responseStatus =
+      upstreamStatus === 503 ? 503 :
+      upstreamStatus === 429 ? 429 :
+      500;
+
     return jsonResponse(
       {
         success: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : 'AI 전략 생성 중 서버 오류가 발생했습니다.',
+        error: errorMessage,
+        retryable: upstreamStatus === 503,
       },
-      500,
+      responseStatus,
     );
   }
 }
