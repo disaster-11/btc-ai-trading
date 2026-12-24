@@ -18,7 +18,8 @@ export const maxDuration = 180;
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_CANDIDATES = 3;
 const MAX_GENERATION = 2;
-// 3회 요청 × 40초 + 최대 대기 시간을 Vercel 실행 제한보다 짧게 유지한다.
+// 503 발생 시 즉시 상위 오케스트레이터에 반환해 연구를 안전하게 일시 중지한다.
+// 재시도는 별도 요청으로 수행하므로 한 번의 Vercel 실행에서 한도를 소모하지 않는다.
 const GEMINI_MAX_ATTEMPTS = 1;
 const GEMINI_ATTEMPT_TIMEOUT_MS = 40_000;
 const GEMINI_RETRY_BASE_DELAY_MS = 2_000;
@@ -1084,7 +1085,7 @@ export async function POST(request: NextRequest) {
       error instanceof Error
         ? error.message
         : 'AI 전략 생성 중 서버 오류가 발생했습니다.';
-    const statusMatch = errorMessage.match(/Gemini API 오류 \\(HTTP (\\d{3})\\)/);
+    const statusMatch = errorMessage.match(/Gemini API 오류 \(HTTP (\d{3})\)/);
     const upstreamStatus = statusMatch ? Number(statusMatch[1]) : null;
     const responseStatus =
       upstreamStatus === 503 ? 503 :
