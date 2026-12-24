@@ -19,7 +19,9 @@ const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_CANDIDATES = 3;
 const MAX_GENERATION = 2;
 const GEMINI_MAX_ATTEMPTS = 2;
-const GEMINI_ATTEMPT_TIMEOUT_MS = 45_000;
+// 두 번의 요청과 대기 시간을 합쳐 Vercel의 180초 실행 제한 안에 머물도록 한다.
+const GEMINI_ATTEMPT_TIMEOUT_MS = 70_000;
+const GEMINI_RETRY_DELAY_MS = 5_000;
 
 type ResearchCycle = {
   id: string;
@@ -211,7 +213,7 @@ async function requestGeminiWithRetry(
         lastError =
           error instanceof Error
             ? error.name === 'AbortError'
-              ? 'Gemini 응답 시간이 초과되었습니다.'
+              ? `Gemini 응답 시간이 초과되었습니다. (${GEMINI_ATTEMPT_TIMEOUT_MS / 1000}초 제한, ${attempt}/${GEMINI_MAX_ATTEMPTS}회차)`
               : error.message
             : 'Gemini 네트워크 요청에 실패했습니다.';
 
@@ -228,7 +230,7 @@ async function requestGeminiWithRetry(
       clearTimeout(timeout);
     }
 
-    const delayMs = attempt === 1 ? 2000 : 5000;
+    const delayMs = GEMINI_RETRY_DELAY_MS;
 
     console.log(
       `Gemini retry scheduled after ${delayMs}ms`,
