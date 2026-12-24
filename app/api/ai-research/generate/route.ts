@@ -16,6 +16,8 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
+// 503/일시적 서버 오류에 한해 사용하는 보조 모델. 각 호출은 연구소 한도에 별도 집계된다.
+const GEMINI_FALLBACK_MODEL = 'gemini-helium';
 const MAX_CANDIDATES = 3;
 const MAX_GENERATION = 2;
 // 503 발생 시 즉시 상위 오케스트레이터에 반환해 연구를 안전하게 일시 중지한다.
@@ -184,6 +186,7 @@ async function ensureGeminiUsageTable(
 
 async function reserveGeminiRequest(
   sql: ReturnType<typeof getDatabase>,
+  model: string,
 ): Promise<string> {
   // Advisory lock serializes reservations so concurrent research cycles cannot
   // exceed the application's rolling 24-hour request budget.
@@ -198,7 +201,7 @@ async function reserveGeminiRequest(
     ),
     reservation AS (
       INSERT INTO gemini_api_usage (model, status)
-      SELECT ${GEMINI_MODEL}, 'PENDING'
+      SELECT ${model}, 'PENDING'
       FROM recent_usage
       WHERE request_count < ${DAILY_GEMINI_REQUEST_LIMIT}
       RETURNING id
@@ -245,26 +248,26 @@ async function requestGeminiWithRetry(
   apiKey: string,
   requestPayload: Record<string, unknown>,
   sql: ReturnType<typeof getDatabase>,
-): Promise<string> {
-  const url =
-    `https://generativelanguage.googleapis.com/v1beta/models/` +
-    `${GEMINI_MODEL}:generateContent`;
-
+): Promise<{ responseText: string; model: string }> {
+  const models = [GEMINI_MODEL, GEMINI_FALLBACK_MODEL];
   let lastError = '알 수 없는 Gemini 오류';
 
-  for (let attempt = 1; attempt <= GEMINI_MAX_ATTEMPTS; attempt++) {
-    const usageId = await reserveGeminiRequest(sql);
+  for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
+    const model = models[modelIndex];
+    const usageId = await reserveGeminiRequest(sql, model);
     const controller = new AbortController();
     const timeout = setTimeout(
       () => controller.abort(),
       GEMINI_ATTEMPT_TIMEOUT_MS,
     );
 
-    let retryDelayMs: number | null = null;
-
     try {
+      const url =
+        `https://generativelanguage.googleapis.com/v1beta/models/` +
+        `${model}:generateContent`;
+
       console.log(
-        `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}; model=${GEMINI_MODEL}; usageId=${usageId}`,
+        `Gemini request model=${model}; fallback=${modelIndex > 0}; usageId=${usageId}`,
       );
 
       const response = await fetch(url, {
@@ -294,7 +297,7 @@ async function requestGeminiWithRetry(
         }
 
         lastError =
-          `Gemini API 오류 (HTTP ${response.status}): ${detail}`;
+          `Gemini API 오류 (HTTP ${response.status}, model=${model}): ${detail}`;
 
         await updateGeminiUsage(sql, usageId, {
           status: 'ERROR',
@@ -303,53 +306,50 @@ async function requestGeminiWithRetry(
         });
 
         console.error(
-          `Gemini API error on attempt ${attempt}:`,
-          response.status,
-          detail,
+          `Gemini API error; model=${model}; status=${response.status}; detail=${detail}`,
         );
 
-        // 429 may be a per-minute or daily quota limit. Do not burn more requests.
+        // 429는 계정/모델별 사용 한도일 수 있으므로 다른 모델로 우회하지 않는다.
         if (response.status === 429) {
           throw new Error(
-            `Gemini API 사용 한도 응답(HTTP 429). AI Studio에서 모델별 RPM/TPM/RPD를 확인하세요. 상세: ${detail}`,
+            `Gemini API 사용 한도 응답(HTTP 429, model=${model}). AI Studio에서 모델별 RPM/TPM/RPD를 확인하세요. 상세: ${detail}`,
           );
         }
 
+        // 일시적 서버 오류에 한해 보조 모델로 한 번만 전환한다.
         if (
-          !isRetryableStatus(response.status) ||
-          attempt === GEMINI_MAX_ATTEMPTS
+          isRetryableStatus(response.status) &&
+          modelIndex < models.length - 1
         ) {
-          throw new Error(lastError);
+          continue;
         }
 
-        retryDelayMs =
-          getRetryAfterMs(response.headers.get('retry-after')) ??
-          getBackoffDelayMs(attempt);
-      } else {
-        let parsed: {
-          usageMetadata?: {
-            promptTokenCount?: number;
-            candidatesTokenCount?: number;
-            totalTokenCount?: number;
-          };
-        } | null = null;
-
-        try {
-          parsed = JSON.parse(responseText);
-        } catch {
-          // The caller will report malformed JSON. Keep the request accounted.
-        }
-
-        await updateGeminiUsage(sql, usageId, {
-          status: 'SUCCESS',
-          httpStatus: response.status,
-          promptTokens: parsed?.usageMetadata?.promptTokenCount ?? null,
-          outputTokens: parsed?.usageMetadata?.candidatesTokenCount ?? null,
-          totalTokens: parsed?.usageMetadata?.totalTokenCount ?? null,
-        });
-
-        return responseText;
+        throw new Error(lastError);
       }
+
+      let parsed: {
+        usageMetadata?: {
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+          totalTokenCount?: number;
+        };
+      } | null = null;
+
+      try {
+        parsed = JSON.parse(responseText);
+      } catch {
+        // The caller will report malformed JSON. Keep the request accounted.
+      }
+
+      await updateGeminiUsage(sql, usageId, {
+        status: 'SUCCESS',
+        httpStatus: response.status,
+        promptTokens: parsed?.usageMetadata?.promptTokenCount ?? null,
+        outputTokens: parsed?.usageMetadata?.candidatesTokenCount ?? null,
+        totalTokens: parsed?.usageMetadata?.totalTokenCount ?? null,
+      });
+
+      return { responseText, model };
     } catch (error) {
       if (
         error instanceof Error &&
@@ -359,48 +359,31 @@ async function requestGeminiWithRetry(
           error.message.startsWith('최근 24시간 연구소 API 요청 한도')
         )
       ) {
-        lastError = error.message;
-
-        if (
-          error.message.startsWith('Gemini API 사용 한도 응답') ||
-          error.message.startsWith('최근 24시간 연구소 API 요청 한도') ||
-          attempt === GEMINI_MAX_ATTEMPTS
-        ) {
-          throw error;
-        }
-      } else {
-        lastError =
-          error instanceof Error
-            ? error.name === 'AbortError'
-              ? `Gemini 응답 시간이 초과되었습니다. (${GEMINI_ATTEMPT_TIMEOUT_MS / 1000}초 제한, ${attempt}/${GEMINI_MAX_ATTEMPTS}회차)`
-              : error.message
-            : 'Gemini 네트워크 요청에 실패했습니다.';
-
-        await updateGeminiUsage(sql, usageId, {
-          status: 'ERROR',
-          errorMessage: lastError,
-        });
-
-        console.error(
-          `Gemini network error on attempt ${attempt}:`,
-          lastError,
-        );
-
-        if (attempt === GEMINI_MAX_ATTEMPTS) {
-          throw new Error(lastError);
-        }
-
-        retryDelayMs = getBackoffDelayMs(attempt);
+        throw error;
       }
+
+      lastError =
+        error instanceof Error
+          ? error.name === 'AbortError'
+            ? `Gemini 응답 시간이 초과되었습니다. (${GEMINI_ATTEMPT_TIMEOUT_MS / 1000}초 제한, model=${model})`
+            : `Gemini 네트워크 요청 실패 (model=${model}): ${error.message}`
+          : `Gemini 네트워크 요청 실패 (model=${model})`;
+
+      await updateGeminiUsage(sql, usageId, {
+        status: 'ERROR',
+        errorMessage: lastError,
+      });
+
+      console.error('Gemini network error:', lastError);
+
+      // 타임아웃/네트워크 오류도 보조 모델에서 한 번만 재시도한다.
+      if (modelIndex < models.length - 1) {
+        continue;
+      }
+
+      throw new Error(lastError);
     } finally {
       clearTimeout(timeout);
-    }
-
-    if (retryDelayMs !== null) {
-      console.log(
-        `Gemini retry scheduled after ${retryDelayMs}ms; attempt=${attempt + 1}`,
-      );
-      await sleep(retryDelayMs);
     }
   }
 
@@ -826,18 +809,19 @@ export async function POST(request: NextRequest) {
         responseMimeType: 'application/json',
         maxOutputTokens: 7000,
         temperature: generation === 1 ? 0.8 : 0.7,
-        // 전략 생성 응답 지연을 줄이기 위해 Gemini 3 계열의 사고 수준을 낮춘다.
+        // 전략 생성 응답 지연을 줄이기 위해 사고 수준을 낮춘다.
         thinkingConfig: {
           thinkingLevel: 'LOW',
         },
       },
     };
 
-    const responseText = await requestGeminiWithRetry(
+    const geminiResponse = await requestGeminiWithRetry(
       apiKey,
       requestPayload,
       sql,
     );
+    const responseText = geminiResponse.responseText;
 
     let geminiData: {
       candidates?: Array<{
@@ -864,7 +848,7 @@ export async function POST(request: NextRequest) {
 
     // 응답 토큰 사용량과 모델 식별자를 서버 로그에 남겨 사용량 추적의 기초 자료로 활용한다.
     console.log('Gemini usage:', {
-      model: GEMINI_MODEL,
+      model: geminiResponse.model,
       responseId: (geminiData as { responseId?: string }).responseId ?? null,
       promptTokens: usageMetadata?.promptTokenCount ?? null,
       outputTokens: usageMetadata?.candidatesTokenCount ?? null,
