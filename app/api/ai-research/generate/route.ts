@@ -826,6 +826,10 @@ export async function POST(request: NextRequest) {
         responseMimeType: 'application/json',
         maxOutputTokens: 7000,
         temperature: generation === 1 ? 0.8 : 0.7,
+        // 전략 생성 응답 지연을 줄이기 위해 Gemini 3 계열의 사고 수준을 낮춘다.
+        thinkingConfig: {
+          thinkingLevel: 'LOW',
+        },
       },
     };
 
