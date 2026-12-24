@@ -30,12 +30,16 @@ export async function POST(request: NextRequest) {
         ? body.timeframe.trim().toUpperCase()
         : '1H';
 
-    const researchConfig =
+    const suppliedResearchConfig =
       body.researchConfig &&
       typeof body.researchConfig === 'object' &&
       !Array.isArray(body.researchConfig)
         ? body.researchConfig
         : {};
+    const researchConfig = {
+      candidateCount: 3,
+      ...suppliedResearchConfig,
+    };
 
     if (!cycleName || cycleName.length > 100) {
       return NextResponse.json(

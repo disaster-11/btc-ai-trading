@@ -37,7 +37,7 @@ type ResearchStatus = {
   error: string | null;
 };
 
-const MAX_CALLS = 20;
+const MAX_CALLS = 10;
 
 export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
@@ -164,7 +164,7 @@ export default function AIResearchPage() {
           status.progress.runStatus === 'COMPLETED' ||
           status.cycle.status === 'COMPLETED'
         ) {
-          setMessage('최대 5세대 연구가 완료되었습니다.');
+          setMessage('최대 2세대 연구가 완료되었습니다.');
           break;
         }
 
@@ -370,7 +370,7 @@ export default function AIResearchPage() {
             disabled={loading}
             className="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white disabled:opacity-50"
           >
-            {autoRunning ? '연구 진행 중...' : '5세대 자동 연구 시작'}
+            {autoRunning ? '연구 진행 중...' : '2세대 자동 연구 시작'}
           </button>
 
           {autoRunning && (

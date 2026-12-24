@@ -24,10 +24,11 @@ export interface BacktestTrade {
 }
 
 export interface BacktestSummary {
-  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT' | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND' | 'V4_NORMAL_SHORT_ALL' | 'V4_NORMAL_SHORT_DOWN' | 'V4_NORMAL_SHORT_SIDEWAYS' | 'V4_NORMAL_SHORT_DOWNSIDE' | 'V4_S_SHORT_DOWN';
+  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT' | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND' | 'V4_NORMAL_SHORT_ALL' | 'V4_NORMAL_SHORT_DOWN' | 'V4_NORMAL_SHORT_SIDEWAYS' | 'V4_NORMAL_SHORT_DOWNSIDE' | 'V4_S_SHORT_DOWN' | 'V4_NORMAL_SHORT_ALL_SL_075' | 'V4_NORMAL_SHORT_ALL_SL_100' | 'V4_NORMAL_SHORT_ALL_SL_150';
   totalReturnPct: number;
   finalCapital: number;
   maxDrawdownPct: number;
+  intrabarMaxDrawdownPct: number;
   totalTrades: number;
   wins: number;
   losses: number;
@@ -57,11 +58,14 @@ type Position = {
 type EngineConfig = {
   initialCapital: number;
   feeRatePct: number;
+  slippagePct: number;
+  shortFixedStopPct?: number;
 };
 
 const DEFAULT_CONFIG: EngineConfig = {
   initialCapital: 10000,
   feeRatePct: 0.05,
+  slippagePct: 0,
 };
 
 function bodyHigh(c: OhlcvCandle) {
@@ -169,13 +173,14 @@ function finishTrade(
 
 function runEngine(
   candles: OhlcvCandle[],
-  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT' | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND' | 'V4_NORMAL_SHORT_ALL' | 'V4_NORMAL_SHORT_DOWN' | 'V4_NORMAL_SHORT_SIDEWAYS' | 'V4_NORMAL_SHORT_DOWNSIDE' | 'V4_S_SHORT_DOWN',
+  strategy: 'V7_LONG' | 'V4_LONG_SHORT' | 'V4_LONG_SHORT_HARD_1PCT' | 'V4_LONG_SHORT_HARD_2PCT' | 'V4_TREND_FILTER' | 'V4_SHORT_DOWNTREND' | 'V4_LONG_UPTREND' | 'V4_NORMAL_SHORT_ALL' | 'V4_NORMAL_SHORT_DOWN' | 'V4_NORMAL_SHORT_SIDEWAYS' | 'V4_NORMAL_SHORT_DOWNSIDE' | 'V4_S_SHORT_DOWN' | 'V4_NORMAL_SHORT_ALL_SL_075' | 'V4_NORMAL_SHORT_ALL_SL_100' | 'V4_NORMAL_SHORT_ALL_SL_150',
   config: Partial<EngineConfig> = {},
 ): BacktestSummary {
   const settings = { ...DEFAULT_CONFIG, ...config };
   let capital = settings.initialCapital;
   let peak = capital;
   let maxDrawdownPct = 0;
+  let intrabarMaxDrawdownPct = 0;
   let feesPaid = 0;
   let grossWins = 0;
   let grossLosses = 0;
@@ -196,6 +201,7 @@ function runEngine(
   const volumeMultiplier = strategy === 'V7_LONG' ? 1.5 : 1.5;
   const normalTargetPct = 0.85;
   const sTargetPct = 1.0;
+  const fixedShortStopPct = settings.shortFixedStopPct ?? (strategy === 'V4_NORMAL_SHORT_ALL_SL_075' ? 0.75 : strategy === 'V4_NORMAL_SHORT_ALL_SL_100' ? 1.0 : strategy === 'V4_NORMAL_SHORT_ALL_SL_150' ? 1.5 : null);
 
   for (let i = 0; i < candles.length; i++) {
     const candle = candles[i];
@@ -310,6 +316,9 @@ function runEngine(
     } else if (strategy === 'V4_S_SHORT_DOWN') {
       longSignal = false;
       shortSignal = shortSignal && obIsS && marketRegime === 'DOWNTREND';
+    } else if (strategy === 'V4_NORMAL_SHORT_ALL_SL_075' || strategy === 'V4_NORMAL_SHORT_ALL_SL_100' || strategy === 'V4_NORMAL_SHORT_ALL_SL_150') {
+      longSignal = false;
+      shortSignal = shortSignal && !obIsS;
     }
 
     // V7 is long-only. A rejected HL signal still consumes its OB,
@@ -326,28 +335,33 @@ function runEngine(
     // The signal candle's earlier high/low is not used for an exit.
     if (position === null && (longSignal || shortSignal)) {
       const side: 'LONG' | 'SHORT' = longSignal ? 'LONG' : 'SHORT';
+      const entryPrice = side === 'LONG'
+        ? candle.close * (1 + settings.slippagePct / 100)
+        : candle.close * (1 - settings.slippagePct / 100);
       let targetPrice: number;
       let stopPrice: number;
 
       if (strategy === 'V7_LONG') {
-        targetPrice = candle.close * (1 + (obIsS ? sTargetPct : normalTargetPct) / 100);
-        stopPrice = candle.close * (1 - 1.0 / 100);
+        targetPrice = entryPrice * (1 + (obIsS ? sTargetPct : normalTargetPct) / 100);
+        stopPrice = entryPrice * (1 - 1.0 / 100);
       } else if (side === 'LONG') {
-        targetPrice = candle.close * (1 + (obIsS ? sTargetPct : normalTargetPct) / 100);
+        targetPrice = entryPrice * (1 + (obIsS ? sTargetPct : normalTargetPct) / 100);
         stopPrice = obBottom ?? candle.close;
       } else {
-        targetPrice = candle.close * (1 - (obIsS ? sTargetPct : normalTargetPct) / 100);
-        stopPrice = obTop ?? candle.close;
+        targetPrice = entryPrice * (1 - (obIsS ? sTargetPct : normalTargetPct) / 100);
+        stopPrice = fixedShortStopPct !== null
+          ? entryPrice * (1 + fixedShortStopPct / 100)
+          : obTop ?? candle.close;
       }
 
 
-      const quantity = capital / candle.close;
-      const entryFee = candle.close * quantity * settings.feeRatePct / 100;
+      const quantity = capital / entryPrice;
+      const entryFee = entryPrice * quantity * settings.feeRatePct / 100;
       position = {
         side,
         entryIndex: i,
         entryTime: candle.time,
-        entryPrice: candle.close,
+        entryPrice,
         stopPrice,
         targetPrice,
         obBottom: obBottom ?? candle.close,
@@ -356,6 +370,23 @@ function runEngine(
         entryFee,
         marketRegime,
       };
+    }
+
+    // Measure the adverse intrabar excursion before resolving this candle's exit.
+    // The peak is the prior confirmed close-equity peak; candle ordering is unknown.
+    if (position !== null && i > position.entryIndex) {
+      const adverseRawPrice = position.side === 'LONG' ? candle.low : candle.high;
+      const adverseFillPrice = position.side === 'LONG'
+        ? adverseRawPrice * (1 - settings.slippagePct / 100)
+        : adverseRawPrice * (1 + settings.slippagePct / 100);
+      const adverseGross = position.side === 'LONG'
+        ? (adverseFillPrice - position.entryPrice) * position.quantity
+        : (position.entryPrice - adverseFillPrice) * position.quantity;
+      const adverseEquity = capital + adverseGross - position.entryFee -
+        (adverseFillPrice * position.quantity * settings.feeRatePct / 100);
+      if (peak > 0) {
+        intrabarMaxDrawdownPct = Math.max(intrabarMaxDrawdownPct, (peak - adverseEquity) / peak * 100);
+      }
     }
 
     // Do not evaluate exit against the signal candle's pre-entry high/low.
@@ -394,8 +425,12 @@ function runEngine(
           exitReason = 'TAKE_PROFIT';
         }
       } else {
-        const hardStopPrice = position.entryPrice * (strategy === 'V4_LONG_SHORT_HARD_2PCT' ? 1.02 : 1.01);
-        const hardStopHit = (strategy === 'V4_LONG_SHORT_HARD_1PCT' || strategy === 'V4_LONG_SHORT_HARD_2PCT') && candle.high >= hardStopPrice;
+        const hardStopPrice = strategy === 'V4_LONG_SHORT_HARD_2PCT'
+          ? position.entryPrice * 1.02
+          : strategy === 'V4_LONG_SHORT_HARD_1PCT'
+            ? position.entryPrice * 1.01
+            : position.stopPrice;
+        const hardStopHit = (strategy === 'V4_LONG_SHORT_HARD_1PCT' || strategy === 'V4_LONG_SHORT_HARD_2PCT' || strategy === 'V4_NORMAL_SHORT_ALL_SL_075' || strategy === 'V4_NORMAL_SHORT_ALL_SL_100' || strategy === 'V4_NORMAL_SHORT_ALL_SL_150') && candle.high >= hardStopPrice;
         const obStopHit = candle.close >= position.stopPrice;
         const targetHit = candle.low <= position.targetPrice;
         if ((hardStopHit || obStopHit) && targetHit) ambiguousBars++;
@@ -412,8 +447,11 @@ function runEngine(
       }
 
       if (exitPrice !== null && exitReason !== null) {
+        const slippedExitPrice = position.side === 'LONG'
+          ? exitPrice * (1 - settings.slippagePct / 100)
+          : exitPrice * (1 + settings.slippagePct / 100);
         const closed = finishTrade(
-          position, candle, exitPrice, exitReason,
+          position, candle, slippedExitPrice, exitReason,
           capital, settings.feeRatePct, trades.length + 1,
         );
         capital = closed.capital;
@@ -425,12 +463,17 @@ function runEngine(
       }
     }
 
+    const closeMarkPrice = position
+      ? (position.side === 'LONG'
+          ? candle.close * (1 - settings.slippagePct / 100)
+          : candle.close * (1 + settings.slippagePct / 100))
+      : candle.close;
     const markedEquity = position
       ? capital + (
           position.side === 'LONG'
-            ? (candle.close - position.entryPrice) * position.quantity
-            : (position.entryPrice - candle.close) * position.quantity
-        ) - position.entryFee - (candle.close * position.quantity * settings.feeRatePct / 100)
+            ? (closeMarkPrice - position.entryPrice) * position.quantity
+            : (position.entryPrice - closeMarkPrice) * position.quantity
+        ) - position.entryFee - (closeMarkPrice * position.quantity * settings.feeRatePct / 100)
       : capital;
     peak = Math.max(peak, markedEquity);
     if (peak > 0) {
@@ -440,8 +483,11 @@ function runEngine(
 
   if (position !== null && candles.length > 0) {
     const last = candles[candles.length - 1];
+    const finalExitPrice = position.side === 'LONG'
+      ? last.close * (1 - settings.slippagePct / 100)
+      : last.close * (1 + settings.slippagePct / 100);
     const closed = finishTrade(
-      position, last, last.close, 'END_OF_DATA',
+      position, last, finalExitPrice, 'END_OF_DATA',
       capital, settings.feeRatePct, trades.length + 1,
     );
     capital = closed.capital;
@@ -461,6 +507,7 @@ function runEngine(
     totalReturnPct: (capital / settings.initialCapital - 1) * 100,
     finalCapital: capital,
     maxDrawdownPct,
+    intrabarMaxDrawdownPct,
     totalTrades: trades.length,
     wins,
     losses,
@@ -472,6 +519,24 @@ function runEngine(
     ambiguousBars,
     trades,
   };
+}
+
+export function runNormalShortFixedStopBacktest(
+  candles: OhlcvCandle[],
+  stopPct: number,
+  config: Partial<EngineConfig> = {},
+): BacktestSummary {
+  if (!Number.isFinite(stopPct) || stopPct <= 0 || stopPct > 10) {
+    throw new Error('고정 손절 폭은 0 초과 10 이하의 숫자여야 합니다.');
+  }
+  return runEngine(candles, 'V4_NORMAL_SHORT_ALL_SL_150', { ...config, shortFixedStopPct: stopPct });
+}
+
+export function runNormalShortSl150Backtest(
+  candles: OhlcvCandle[],
+  config: Partial<EngineConfig> = {},
+): BacktestSummary {
+  return runNormalShortFixedStopBacktest(candles, 1.5, config);
 }
 
 export function runDoubleEngulfingComparison(
@@ -499,5 +564,8 @@ export function runDoubleEngulfingComparison(
     v4NormalShortSideways: runEngine(candles, 'V4_NORMAL_SHORT_SIDEWAYS', config),
     v4NormalShortDownside: runEngine(candles, 'V4_NORMAL_SHORT_DOWNSIDE', config),
     v4SShortDown: runEngine(candles, 'V4_S_SHORT_DOWN', config),
+    v4NormalShortSl075: runEngine(candles, 'V4_NORMAL_SHORT_ALL_SL_075', config),
+    v4NormalShortSl100: runEngine(candles, 'V4_NORMAL_SHORT_ALL_SL_100', config),
+    v4NormalShortSl150: runEngine(candles, 'V4_NORMAL_SHORT_ALL_SL_150', config),
   };
 }
