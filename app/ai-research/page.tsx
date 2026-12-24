@@ -68,14 +68,33 @@ export default function AIResearchPage() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ secret: adminSecret }),
       });
-      const result = await response.json();
-      if (!response.ok || result.success !== true) throw new Error(result.error || '로그인에 실패했습니다.');
+      const responseText = await response.text();
+      let result: { success?: boolean; error?: string } = {};
+      try {
+        result = responseText ? JSON.parse(responseText) : {};
+      } catch {
+        throw new Error(`서버 응답을 해석하지 못했습니다. (HTTP ${response.status})`);
+      }
+
+      if (!response.ok || result.success !== true) {
+        const detail = result.error || '서버에서 로그인 요청을 거부했습니다.';
+        throw new Error(`${detail} (HTTP ${response.status})`);
+      }
+
       setAuthenticated(true);
       setAdminSecret('');
+      setError('');
       setMessage('관리자 인증이 완료되었습니다.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : '로그인에 실패했습니다.');
-    } finally { setAuthLoading(false); }
+      setAuthenticated(false);
+      setError(
+        err instanceof Error
+          ? err.message
+          : '로그인 요청 중 알 수 없는 오류가 발생했습니다.'
+      );
+    } finally {
+      setAuthLoading(false);
+    }
   }
 
   async function logout() {
