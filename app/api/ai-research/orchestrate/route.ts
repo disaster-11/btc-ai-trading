@@ -496,6 +496,7 @@ export async function POST(request: NextRequest) {
         current_step = 'COMPLETED',
         completed_at = NOW(),
         last_error = NULL,
+        retry_after_at = NULL,
         last_heartbeat_at = NOW(),
         locked_until = NULL,
         updated_at = NOW()
