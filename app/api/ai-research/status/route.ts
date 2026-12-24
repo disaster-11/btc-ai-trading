@@ -21,6 +21,19 @@ export async function GET(request: NextRequest) {
 
     const sql = getDatabase();
 
+    // 기존 5세대 연구의 상태를 조회할 때도 현재 2세대 파일럿 상한을
+    // 적용한다. 현재 세대가 1~2인 실행만 상한을 낮추며,
+    // 전략/평가 기록과 현재 세대 값은 변경하지 않는다.
+    await sql`
+      UPDATE ai_research_runs
+      SET
+        max_generations = 2,
+        updated_at = NOW()
+      WHERE cycle_id = ${cycleId}
+        AND current_generation BETWEEN 1 AND 2
+        AND max_generations > 2
+    `;
+
     const [cycleRows, runRows, candidateRows, evaluationRows] =
       await Promise.all([
         sql`
@@ -102,7 +115,7 @@ export async function GET(request: NextRequest) {
       run,
       progress: {
         currentGeneration: run?.current_generation ?? 0,
-        maxGenerations: run?.max_generations ?? 5,
+        maxGenerations: run?.max_generations ?? 2,
         currentStep: run?.current_step ?? 'NOT_STARTED',
         runStatus: run?.status ?? 'NOT_STARTED',
       },
