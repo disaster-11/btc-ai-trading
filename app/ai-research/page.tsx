@@ -39,6 +39,19 @@ type ResearchStatus = {
 
 const MAX_CALLS = 10;
 
+type GeminiUsage = {
+  limit: number;
+  totalRequests: number;
+  remainingRequests: number;
+  successfulRequests: number;
+  failedRequests: number;
+  pendingRequests: number;
+  promptTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  errors503: number;
+};
+
 export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
   const [data, setData] = useState<ResearchStatus | null>(null);
@@ -49,13 +62,33 @@ export default function AIResearchPage() {
   const [adminSecret, setAdminSecret] = useState('');
   const [authenticated, setAuthenticated] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
+  const [usage, setUsage] = useState<GeminiUsage | null>(null);
+  const [usageError, setUsageError] = useState('');
 
   const stopRequested = useRef(false);
+
+  async function loadUsage() {
+    try {
+      const response = await fetch('/api/ai-research/usage', { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || '사용량 조회에 실패했습니다.');
+      }
+      setUsage(result as GeminiUsage);
+      setUsageError('');
+    } catch (err) {
+      setUsageError(err instanceof Error ? err.message : '사용량 조회에 실패했습니다.');
+    }
+  }
 
   useEffect(() => {
     fetch('/api/ai-research/auth', { cache: 'no-store' })
       .then((response) => response.json())
-      .then((result) => setAuthenticated(result.authenticated === true))
+      .then((result) => {
+        const isAuthenticated = result.authenticated === true;
+        setAuthenticated(isAuthenticated);
+        if (isAuthenticated) void loadUsage();
+      })
       .catch(() => setAuthenticated(false))
       .finally(() => setAuthLoading(false));
   }, []);
@@ -85,6 +118,7 @@ export default function AIResearchPage() {
       setAdminSecret('');
       setError('');
       setMessage('관리자 인증이 완료되었습니다.');
+      void loadUsage();
     } catch (err) {
       setAuthenticated(false);
       setError(
@@ -178,6 +212,7 @@ export default function AIResearchPage() {
         }
 
         status = await loadStatus(id);
+        await loadUsage();
 
         if (
           status.progress.runStatus === 'COMPLETED' ||
@@ -435,6 +470,46 @@ export default function AIResearchPage() {
           </p>
         )}
       </section>}
+
+      {authenticated && (
+        <section className="rounded-xl border p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">Gemini API 사용량 · 최근 24시간</h2>
+            <button onClick={loadUsage} className="rounded-lg border px-3 py-1.5 text-sm">새로고침</button>
+          </div>
+          {usage ? (
+            <>
+              <div className="grid gap-3 sm:grid-cols-4">
+                <div className="rounded-lg bg-gray-100 p-3">
+                  <p className="text-xs text-gray-500">요청 사용량</p>
+                  <p className="mt-1 text-xl font-bold">{usage.totalRequests} / {usage.limit}</p>
+                </div>
+                <div className="rounded-lg bg-gray-100 p-3">
+                  <p className="text-xs text-gray-500">남은 요청</p>
+                  <p className="mt-1 text-xl font-bold">{usage.remainingRequests}회</p>
+                </div>
+                <div className="rounded-lg bg-gray-100 p-3">
+                  <p className="text-xs text-gray-500">성공 / 실패</p>
+                  <p className="mt-1 text-xl font-bold">{usage.successfulRequests} / {usage.failedRequests}</p>
+                </div>
+                <div className="rounded-lg bg-gray-100 p-3">
+                  <p className="text-xs text-gray-500">503 오류</p>
+                  <p className="mt-1 text-xl font-bold">{usage.errors503}회</p>
+                </div>
+              </div>
+              <p className="mt-3 text-sm text-gray-600">
+                입력 {usage.promptTokens.toLocaleString()} · 출력 {usage.outputTokens.toLocaleString()} · 합계 {usage.totalTokens.toLocaleString()} 토큰
+              </p>
+              <p className="mt-1 text-xs text-gray-500">
+                연구소 자체 제한은 최근 24시간 12회이며, 재시도 요청도 각각 계산합니다. Google의 실제 한도와는 별도로 집계됩니다.
+              </p>
+            </>
+          ) : (
+            <p className="text-sm text-gray-500">사용량 기록이 아직 없거나 조회되지 않았습니다.</p>
+          )}
+          {usageError && <p className="mt-2 text-sm text-red-600">{usageError}</p>}
+        </section>
+      )}
 
       {authenticated && data && (
         <>
