@@ -324,6 +324,11 @@ export default function AIResearchPage() {
             <p className="text-sm text-gray-500">Vercel 환경변수 HISTORY_IMPORT_SECRET에 등록한 관리자 비밀키를 입력하세요. 키는 브라우저에 저장하지 않습니다.</p>
             <input type="password" value={adminSecret} onChange={(event) => setAdminSecret(event.target.value)} autoComplete="off" placeholder="관리자 비밀키" className="w-full rounded-lg border px-3 py-2" disabled={authLoading} />
             <button onClick={login} disabled={authLoading || !adminSecret.trim()} className="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50">{authLoading ? '인증 확인 중...' : '로그인'}</button>
+            {error && (
+              <p className="whitespace-pre-wrap rounded-lg bg-red-50 p-3 text-sm text-red-700">
+                {error}
+              </p>
+            )}
           </div>
         )}
       </section>
