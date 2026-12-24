@@ -21,7 +21,7 @@ const MAX_GENERATION = 2;
 // 503 발생 시 즉시 상위 오케스트레이터에 반환해 연구를 안전하게 일시 중지한다.
 // 재시도는 별도 요청으로 수행하므로 한 번의 Vercel 실행에서 한도를 소모하지 않는다.
 const GEMINI_MAX_ATTEMPTS = 1;
-const GEMINI_ATTEMPT_TIMEOUT_MS = 40_000;
+const GEMINI_ATTEMPT_TIMEOUT_MS = 90_000;
 const GEMINI_RETRY_BASE_DELAY_MS = 2_000;
 const GEMINI_RETRY_MAX_DELAY_MS = 15_000;
 
