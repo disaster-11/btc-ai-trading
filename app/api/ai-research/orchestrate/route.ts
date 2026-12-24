@@ -264,7 +264,27 @@ export async function POST(request: NextRequest) {
     const run = claimed[0];
 
     const generation = Number(run.current_generation);
-    const maxGenerations = Number(run.max_generations);
+    let maxGenerations = Number(run.max_generations);
+
+    // 기존 5세대 설정으로 생성된 연구도 현재의 2세대 파일럿 제한에 맞춰
+    // 진행 중인 데이터는 보존하고 실행 상한만 2세대로 낮춘다.
+    if (
+      Number.isInteger(generation) &&
+      generation >= 1 &&
+      generation <= MAX_GENERATIONS &&
+      Number.isInteger(maxGenerations) &&
+      maxGenerations > MAX_GENERATIONS
+    ) {
+      await sql`
+        UPDATE ai_research_runs
+        SET
+          max_generations = ${MAX_GENERATIONS},
+          updated_at = NOW()
+        WHERE cycle_id = ${cycleId}
+          AND current_generation <= ${MAX_GENERATIONS}
+      `;
+      maxGenerations = MAX_GENERATIONS;
+    }
 
     if (
       !Number.isInteger(generation) ||
@@ -274,7 +294,7 @@ export async function POST(request: NextRequest) {
       maxGenerations !== MAX_GENERATIONS
     ) {
       throw new Error(
-        '자동 연구 세대 설정이 올바르지 않습니다.',
+        '자동 연구 세대 설정이 올바르지 않습니다. 기존 연구 기록을 보존했으며, 2세대 이내의 연구만 이어서 실행할 수 있습니다.',
       );
     }
 
