@@ -552,7 +552,10 @@ export async function POST(request: NextRequest) {
             retry_after_at = CASE
               WHEN ${
                 error instanceof Error &&
-                error.message.includes('Gemini API 오류 (HTTP 503)')
+                (
+                  error.message.includes('Gemini API 오류 (HTTP 503)') ||
+                  error.message.includes('Gemini 응답 시간이 초과되었습니다.')
+                )
               }
               THEN NOW() + INTERVAL '60 seconds'
               ELSE NULL
