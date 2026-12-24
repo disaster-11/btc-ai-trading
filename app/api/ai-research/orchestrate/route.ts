@@ -261,7 +261,7 @@ export async function POST(request: NextRequest) {
       }
 
       const retryAfterAt = current[0].retry_after_at
-        ? new Date(current[0].retry_after_at as string | Date)
+        ? new Date(String(current[0].retry_after_at))
         : null;
 
       if (retryAfterAt && retryAfterAt.getTime() > Date.now()) {
@@ -273,6 +273,7 @@ export async function POST(request: NextRequest) {
           {
             success: false,
             message: `Gemini 서버 혼잡으로 연구가 안전하게 일시 중지되었습니다. 약 ${retryAfterSeconds}초 후 다시 실행해 주세요.`,
+            error: `Gemini 서버 혼잡으로 연구가 안전하게 일시 중지되었습니다. 약 ${retryAfterSeconds}초 후 다시 실행해 주세요.`,
             retryAfterAt: retryAfterAt.toISOString(),
             retryAfterSeconds,
             resumable: true,
