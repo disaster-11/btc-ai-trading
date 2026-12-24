@@ -134,6 +134,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    await sql`
+      ALTER TABLE ai_research_runs
+      ADD COLUMN IF NOT EXISTS retry_after_at TIMESTAMPTZ
+    `;
+
     const cycles = await sql`
       SELECT id, status, instrument, timeframe, research_config
       FROM ai_research_cycles
@@ -212,6 +217,7 @@ export async function POST(request: NextRequest) {
       SET
         status = 'RUNNING',
         locked_until = NOW() + (${LOCK_MINUTES} * INTERVAL '1 minute'),
+        retry_after_at = NULL,
         last_heartbeat_at = NOW(),
         started_at = COALESCE(started_at, NOW()),
         updated_at = NOW()
@@ -220,6 +226,10 @@ export async function POST(request: NextRequest) {
         AND (
           locked_until IS NULL
           OR locked_until < NOW()
+        )
+        AND (
+          retry_after_at IS NULL
+          OR retry_after_at <= NOW()
         )
       RETURNING
         id,
@@ -237,7 +247,8 @@ export async function POST(request: NextRequest) {
           current_generation,
           max_generations,
           current_step,
-          locked_until
+          locked_until,
+          retry_after_at
         FROM ai_research_runs
         WHERE cycle_id = ${cycleId}
         LIMIT 1
@@ -246,6 +257,27 @@ export async function POST(request: NextRequest) {
       if (current.length === 0) {
         throw new Error(
           '자동 연구 실행 정보를 찾을 수 없습니다.',
+        );
+      }
+
+      const retryAfterAt = current[0].retry_after_at
+        ? new Date(current[0].retry_after_at as string | Date)
+        : null;
+
+      if (retryAfterAt && retryAfterAt.getTime() > Date.now()) {
+        const retryAfterSeconds = Math.ceil(
+          (retryAfterAt.getTime() - Date.now()) / 1000,
+        );
+
+        return response(
+          {
+            success: false,
+            message: `Gemini 서버 혼잡으로 연구가 안전하게 일시 중지되었습니다. 약 ${retryAfterSeconds}초 후 다시 실행해 주세요.`,
+            retryAfterAt: retryAfterAt.toISOString(),
+            retryAfterSeconds,
+            resumable: true,
+          },
+          429,
         );
       }
 
@@ -334,6 +366,7 @@ export async function POST(request: NextRequest) {
           current_step = 'EVALUATE',
           attempt_count = attempt_count + 1,
           last_error = NULL,
+          retry_after_at = NULL,
           last_heartbeat_at = NOW(),
           locked_until = NULL,
           updated_at = NOW()
@@ -379,6 +412,7 @@ export async function POST(request: NextRequest) {
             current_step = 'EVALUATE',
             attempt_count = attempt_count + 1,
             last_error = NULL,
+            retry_after_at = NULL,
             last_heartbeat_at = NOW(),
             locked_until = NULL,
             updated_at = NOW()
@@ -434,6 +468,7 @@ export async function POST(request: NextRequest) {
           current_step = 'GENERATE',
           attempt_count = attempt_count + 1,
           last_error = NULL,
+          retry_after_at = NULL,
           last_heartbeat_at = NOW(),
           locked_until = NULL,
           updated_at = NOW()
@@ -512,6 +547,14 @@ export async function POST(request: NextRequest) {
                 ? error.message.slice(0, 2000)
                 : 'Unknown error'
             },
+            retry_after_at = CASE
+              WHEN ${
+                error instanceof Error &&
+                error.message.includes('Gemini API 오류 (HTTP 503)')
+              }
+              THEN NOW() + INTERVAL '60 seconds'
+              ELSE NULL
+            END,
             attempt_count = attempt_count + 1,
             last_heartbeat_at = NOW(),
             locked_until = NULL,
