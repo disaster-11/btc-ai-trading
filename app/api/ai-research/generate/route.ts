@@ -16,9 +16,9 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
-const MAX_CANDIDATES = 10;
-const MAX_GENERATION = 5;
-const GEMINI_MAX_ATTEMPTS = 3;
+const MAX_CANDIDATES = 3;
+const MAX_GENERATION = 2;
+const GEMINI_MAX_ATTEMPTS = 2;
 const GEMINI_ATTEMPT_TIMEOUT_MS = 45_000;
 
 type ResearchCycle = {
@@ -117,7 +117,6 @@ function strategyFingerprint(strategy: StrategySpec): string {
 function isRetryableStatus(status: number): boolean {
   return (
     status === 408 ||
-    status === 429 ||
     status === 500 ||
     status === 502 ||
     status === 503 ||
@@ -436,7 +435,7 @@ export async function POST(request: NextRequest) {
       generationValue > MAX_GENERATION
     ) {
       return jsonResponse(
-        { success: false, error: '세대는 1~5 사이의 정수여야 합니다.' },
+        { success: false, error: '세대는 1~2 사이의 정수여야 합니다.' },
         400,
       );
     }
@@ -518,7 +517,7 @@ export async function POST(request: NextRequest) {
     const config =
       isRecord(cycle.research_config) ? cycle.research_config : {};
 
-    const requestedCount = Number(config.candidateCount ?? 10);
+    const requestedCount = Number(config.candidateCount ?? 3);
 
     const candidateCount =
       Number.isInteger(requestedCount) &&
@@ -656,7 +655,7 @@ export async function POST(request: NextRequest) {
       ],
       generationConfig: {
         responseMimeType: 'application/json',
-        maxOutputTokens: 16000,
+        maxOutputTokens: 7000,
         temperature: generation === 1 ? 0.8 : 0.7,
       },
     };
