@@ -18,10 +18,11 @@ export const maxDuration = 180;
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_CANDIDATES = 3;
 const MAX_GENERATION = 2;
-const GEMINI_MAX_ATTEMPTS = 2;
-// 두 번의 요청과 대기 시간을 합쳐 Vercel의 180초 실행 제한 안에 머물도록 한다.
-const GEMINI_ATTEMPT_TIMEOUT_MS = 70_000;
-const GEMINI_RETRY_DELAY_MS = 5_000;
+// 3회 요청 × 40초 + 최대 대기 시간을 Vercel 실행 제한보다 짧게 유지한다.
+const GEMINI_MAX_ATTEMPTS = 3;
+const GEMINI_ATTEMPT_TIMEOUT_MS = 40_000;
+const GEMINI_RETRY_BASE_DELAY_MS = 2_000;
+const GEMINI_RETRY_MAX_DELAY_MS = 15_000;
 
 type ResearchCycle = {
   id: string;
@@ -126,6 +127,35 @@ function isRetryableStatus(status: number): boolean {
   );
 }
 
+function getRetryAfterMs(value: string | null): number | null {
+  if (!value) return null;
+
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(seconds * 1000, GEMINI_RETRY_MAX_DELAY_MS);
+  }
+
+  const dateMs = Date.parse(value);
+  if (Number.isFinite(dateMs)) {
+    return Math.min(
+      Math.max(0, dateMs - Date.now()),
+      GEMINI_RETRY_MAX_DELAY_MS,
+    );
+  }
+
+  return null;
+}
+
+function getBackoffDelayMs(attempt: number): number {
+  const exponential = Math.min(
+    GEMINI_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1),
+    GEMINI_RETRY_MAX_DELAY_MS,
+  );
+  // 동시에 재시도하는 요청이 한꺼번에 몰리지 않도록 지터를 추가한다.
+  const jitter = Math.floor(Math.random() * 1000);
+  return Math.min(exponential + jitter, GEMINI_RETRY_MAX_DELAY_MS);
+}
+
 async function requestGeminiWithRetry(
   apiKey: string,
   requestPayload: Record<string, unknown>,
@@ -138,15 +168,16 @@ async function requestGeminiWithRetry(
 
   for (let attempt = 1; attempt <= GEMINI_MAX_ATTEMPTS; attempt++) {
     const controller = new AbortController();
-
     const timeout = setTimeout(
       () => controller.abort(),
       GEMINI_ATTEMPT_TIMEOUT_MS,
     );
 
+    let retryDelayMs: number | null = null;
+
     try {
       console.log(
-        `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}`,
+        `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}; model=${GEMINI_MODEL}`,
       );
 
       const response = await fetch(url, {
@@ -184,27 +215,39 @@ async function requestGeminiWithRetry(
           detail,
         );
 
+        // 429는 일일 한도 또는 분당 한도일 수 있어 무작정 재시도하지 않는다.
+        // 503 등 일시적 서버 오류에만 제한된 재시도를 적용한다.
+        if (response.status === 429) {
+          throw new Error(
+            `Gemini API 사용 한도 응답(HTTP 429). AI Studio에서 모델별 RPM/TPM/RPD를 확인하세요. 상세: ${detail}`,
+          );
+        }
+
         if (
           !isRetryableStatus(response.status) ||
           attempt === GEMINI_MAX_ATTEMPTS
         ) {
           throw new Error(lastError);
         }
+
+        retryDelayMs =
+          getRetryAfterMs(response.headers.get('retry-after')) ??
+          getBackoffDelayMs(attempt);
       } else {
         return responseText;
       }
     } catch (error) {
       if (
         error instanceof Error &&
-        error.message.startsWith('Gemini API 오류')
+        (
+          error.message.startsWith('Gemini API 오류') ||
+          error.message.startsWith('Gemini API 사용 한도 응답')
+        )
       ) {
         lastError = error.message;
 
-        const statusMatch = error.message.match(/HTTP (\d+)/);
-        const status = statusMatch ? Number(statusMatch[1]) : 0;
-
         if (
-          !isRetryableStatus(status) ||
+          error.message.startsWith('Gemini API 사용 한도 응답') ||
           attempt === GEMINI_MAX_ATTEMPTS
         ) {
           throw error;
@@ -225,18 +268,19 @@ async function requestGeminiWithRetry(
         if (attempt === GEMINI_MAX_ATTEMPTS) {
           throw new Error(lastError);
         }
+
+        retryDelayMs = getBackoffDelayMs(attempt);
       }
     } finally {
       clearTimeout(timeout);
     }
 
-    const delayMs = GEMINI_RETRY_DELAY_MS;
-
-    console.log(
-      `Gemini retry scheduled after ${delayMs}ms`,
-    );
-
-    await sleep(delayMs);
+    if (retryDelayMs !== null) {
+      console.log(
+        `Gemini retry scheduled after ${retryDelayMs}ms; attempt=${attempt + 1}`,
+      );
+      await sleep(retryDelayMs);
+    }
   }
 
   throw new Error(lastError);
@@ -680,6 +724,24 @@ export async function POST(request: NextRequest) {
     } catch {
       throw new Error('Gemini 응답을 JSON으로 해석할 수 없습니다.');
     }
+
+    const usageMetadata = (geminiData as {
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+        totalTokenCount?: number;
+      };
+      responseId?: string;
+    }).usageMetadata;
+
+    // 응답 토큰 사용량과 모델 식별자를 서버 로그에 남겨 사용량 추적의 기초 자료로 활용한다.
+    console.log('Gemini usage:', {
+      model: GEMINI_MODEL,
+      responseId: (geminiData as { responseId?: string }).responseId ?? null,
+      promptTokens: usageMetadata?.promptTokenCount ?? null,
+      outputTokens: usageMetadata?.candidatesTokenCount ?? null,
+      totalTokens: usageMetadata?.totalTokenCount ?? null,
+    });
 
     const generatedText =
       geminiData.candidates?.[0]?.content?.parts
