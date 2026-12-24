@@ -260,6 +260,9 @@ export default function AIResearchPage() {
         // 상태 조회도 실패한 경우 기존 오류 메시지를 유지합니다.
       }
     } finally {
+      // Refresh usage even when the research request fails, so failed Gemini
+      // attempts are visible in the dashboard immediately.
+      await loadUsage();
       setAutoRunning(false);
       setLoading(false);
     }
