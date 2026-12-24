@@ -297,7 +297,7 @@ async function requestGeminiWithRetry(
         }
 
         lastError =
-          `Gemini API 오류 (HTTP ${response.status}, model=${model}): ${detail}`;
+          `Gemini API 오류 (HTTP ${response.status}): ${detail} (model=${model})`;
 
         await updateGeminiUsage(sql, usageId, {
           status: 'ERROR',
