@@ -18,10 +18,11 @@ export const maxDuration = 60;
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_CANDIDATES = 3;
 const MAX_GENERATION = 5;
-// Retry once for transient provider failures. Every provider attempt consumes the run's 10-call budget.
-const GEMINI_MAX_ATTEMPTS = 2;
-// Two bounded attempts plus a short backoff must remain below the 60s function ceiling.
-const GEMINI_ATTEMPT_TIMEOUT_MS = 22_000;
+// One provider request per invocation; a user-approved resume is the retry boundary.
+const GEMINI_MAX_ATTEMPTS = 1;
+// Leave headroom below the 60s Vercel function ceiling for parsing and persistence.
+const GEMINI_ATTEMPT_TIMEOUT_MS = 40_000;
+const MAX_GEMINI_ATTEMPTS_PER_RUN = 20;
 
 type ResearchCycle = {
   id: string;
@@ -167,12 +168,12 @@ async function requestGeminiWithRetry(
         ),
         updated_at = NOW()
         WHERE cycle_id = ${cycleId}
-          AND COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 0) < 10
+          AND COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 0) < ${MAX_GEMINI_ATTEMPTS_PER_RUN}
         RETURNING id
       `;
 
       if (reserved.length === 0) {
-        throw new Error('이번 연구의 Gemini 요청 한도(10회)를 모두 사용했습니다.');
+        throw new Error(`이번 연구의 Gemini 요청 한도(${MAX_GEMINI_ATTEMPTS_PER_RUN}회)를 모두 사용했습니다. 추가 요청은 보내지 않았습니다.`);
       }
 
       const controller = new AbortController();

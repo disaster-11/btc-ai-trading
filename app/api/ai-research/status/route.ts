@@ -130,7 +130,8 @@ export async function GET(request: NextRequest) {
       evaluations: evaluationRows,
       autonomousResearch: {
         geminiAttempts: Number(autonomous.geminiAttempts ?? 0),
-        maxGeminiAttempts: 10,
+        maxGeminiAttempts: 20,
+        providerRetryAfterAt: typeof autonomous.providerRetryAfterAt === 'string' ? autonomous.providerRetryAfterAt : null,
         analysisCount: Object.keys(analyses).length,
         latestAnalysisGeneration,
         latestAnalysis: latestAnalysisGeneration === null

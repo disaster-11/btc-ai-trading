@@ -408,23 +408,78 @@ export async function POST(request: NextRequest) {
     // Each completed generation must receive one AI cohort diagnosis.
     // The diagnosis endpoint reads TRAIN/VALIDATION only; it never reads TEST candles.
     const runStateRows = await sql`
-      SELECT research_config
+      SELECT research_config, last_error, updated_at
       FROM ai_research_runs
       WHERE cycle_id = ${cycleId}
       LIMIT 1
     `;
-    const runConfig = runStateRows[0]?.research_config &&
-      typeof runStateRows[0].research_config === 'object'
-      ? runStateRows[0].research_config as Record<string, unknown>
+    const runState = runStateRows[0] ?? {};
+    const runConfig = runState.research_config &&
+      typeof runState.research_config === 'object'
+      ? runState.research_config as Record<string, unknown>
       : {};
     const autonomous = runConfig.autonomousResearch &&
       typeof runConfig.autonomousResearch === 'object'
       ? runConfig.autonomousResearch as Record<string, unknown>
       : {};
     const analyses = autonomous.analyses &&
-      typeof autonomous.analyses === 'object'
+      typeof autonomous.analyses === 'object' &&
+      !Array.isArray(autonomous.analyses)
       ? autonomous.analyses as Record<string, unknown>
       : {};
+
+    // Recover legacy runs at the orchestration boundary, before the analyze
+    // endpoint can be skipped or blocked by its exhausted internal quota.
+    const legacyError = runState.last_error;
+    const attemptsExhausted = Number(autonomous.geminiAttempts ?? 0) >= 10;
+    const hasNoPriorAnalysis = Object.keys(analyses).length === 0;
+    // Apply legacy quota recovery only once. After its cooldown expires,
+    // the saved timestamp check below allows the existing run to continue.
+    // Reapplying recovery here would continually extend the cooldown.
+    const legacyExhaustedRun = typeof legacyError === 'string' &&
+      /Gemini 요청 한도\s*\(\s*10회\s*\)/i.test(legacyError) &&
+      attemptsExhausted && hasNoPriorAnalysis &&
+      autonomous.quotaRecoveryApplied !== true;
+    if (legacyExhaustedRun) {
+      const errorTime = new Date(runState.updated_at).getTime();
+      const recoveryBaseTime = Number.isFinite(errorTime) ? errorTime : Date.now();
+      const wasDailyQuota = /HTTP\s*429|quota exceeded|requests per day limit exceeded|free_tier_requests/i.test(legacyError);
+      const recoveryDelayMs = wasDailyQuota ? 4 * 60 * 60 * 1000 : 5 * 60 * 1000;
+      const retryAt = new Date(recoveryBaseTime + recoveryDelayMs);
+      await sql`
+        UPDATE ai_research_runs
+        SET research_config = jsonb_set(
+          COALESCE(research_config, '{}'::jsonb),
+          '{autonomousResearch}',
+          COALESCE(research_config->'autonomousResearch', '{}'::jsonb)
+          || jsonb_build_object(
+            'geminiAttempts',
+            GREATEST(COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 1) - 1, 0),
+            'providerRetryAfterAt',
+            ${retryAt.toISOString()}::text,
+            'quotaRecoveryApplied',
+            TRUE
+          ),
+          TRUE
+        ),
+        updated_at = NOW()
+        WHERE cycle_id = ${cycleId}
+      `;
+      if (retryAt.getTime() > Date.now()) {
+        throw new Error(
+          `기존 Gemini 무료 등급 한도 초과 기록을 복구했습니다. ${retryAt.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} 이후 재개해 주세요. 추가 요청은 보내지 않았습니다.`,
+        );
+      }
+    }
+
+    const savedRetryAfterAt = typeof autonomous.providerRetryAfterAt === 'string'
+      ? Date.parse(autonomous.providerRetryAfterAt)
+      : NaN;
+    if (Number.isFinite(savedRetryAfterAt) && savedRetryAfterAt > Date.now()) {
+      throw new Error(
+        `Gemini 제공자 한도 대기 중입니다. ${new Date(savedRetryAfterAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} 이후 기존 연구를 재개해 주세요. 추가 요청은 보내지 않았습니다.`,
+      );
+    }
 
     let generationAnalysis = analyses[String(generation)] as Record<string, unknown> | undefined;
 
