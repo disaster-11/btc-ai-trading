@@ -220,6 +220,7 @@ async function requestGeminiWithRetry(
           updated_at = NOW()
           WHERE cycle_id = ${cycleId}
         `;
+        allowRetry = false;
         lastError += ` Gemini 무료 등급 한도 초과로 ${retryAt.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} 이후 재개할 수 있습니다. 내부 연구 요청 횟수는 복구했습니다.`;
         throw new Error(lastError);
       }
@@ -403,7 +404,7 @@ export async function POST(request: NextRequest) {
         LIMIT 1
       `,
       sql`
-        SELECT current_generation, max_generations, current_step, status, research_config
+        SELECT current_generation, max_generations, current_step, status, research_config, last_error, updated_at
         FROM ai_research_runs
         WHERE cycle_id = ${cycleId}
         LIMIT 1
@@ -421,6 +422,8 @@ export async function POST(request: NextRequest) {
       current_step: string;
       status: string;
       research_config: Record<string, unknown> | null;
+      last_error: string | null;
+      updated_at: Date | string;
     };
     const generation = Number(run.current_generation);
 
@@ -440,6 +443,48 @@ export async function POST(request: NextRequest) {
 
     const config = isRecord(run.research_config) ? run.research_config : {};
     const autonomous = isRecord(config.autonomousResearch) ? config.autonomousResearch : {};
+
+    // One-time recovery for runs that hit the old implementation's 429 path,
+    // which consumed the final internal slot without recording a cooldown.
+    const legacyQuotaError = typeof run.last_error === 'string' &&
+      /HTTP 429/i.test(run.last_error) &&
+      /quota exceeded|requests per day limit exceeded|free_tier_requests/i.test(run.last_error);
+    if (legacyQuotaError && autonomous.quotaRecoveryApplied !== true &&
+        typeof autonomous.providerRetryAfterAt !== 'string') {
+      const retryAtMatch = run.last_error.match(/retry in (?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+(?:\\.\\d+)?)s)?/i);
+      const delayMs = retryAtMatch
+        ? (Number(retryAtMatch[1] ?? 0) * 3600 + Number(retryAtMatch[2] ?? 0) * 60 + Number(retryAtMatch[3] ?? 0)) * 1000
+        : 60 * 60 * 1000;
+      const errorTime = new Date(run.updated_at).getTime();
+      const legacyRetryAt = new Date((Number.isFinite(errorTime) ? errorTime : Date.now()) + delayMs);
+      await sql`
+        UPDATE ai_research_runs
+        SET research_config = jsonb_set(
+          COALESCE(research_config, '{}'::jsonb),
+          '{autonomousResearch}',
+          COALESCE(research_config->'autonomousResearch', '{}'::jsonb)
+          || jsonb_build_object(
+            'geminiAttempts',
+            GREATEST(COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 1) - 1, 0),
+            'providerRetryAfterAt',
+            ${legacyRetryAt.toISOString()},
+            'quotaRecoveryApplied',
+            TRUE
+          ),
+          TRUE
+        ),
+        updated_at = NOW()
+        WHERE cycle_id = ${cycleId}
+      `;
+      if (legacyRetryAt.getTime() > Date.now()) {
+        return jsonResponse({
+          success: false,
+          error: `기존 Gemini 무료 등급 한도 초과 기록을 복구했습니다. ${legacyRetryAt.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} 이후 재개해 주세요. 추가 요청은 보내지 않았습니다.`,
+          retryAfterAt: legacyRetryAt.toISOString(),
+          resumable: true,
+        }, 429);
+      }
+    }
     const analyses = isRecord(autonomous.analyses) ? autonomous.analyses : {};
 
     const providerRetryAfterAt = typeof autonomous.providerRetryAfterAt === 'string'
