@@ -19,7 +19,7 @@ const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_CANDIDATES = 3;
 const MAX_GENERATION = 5;
 const GEMINI_MAX_ATTEMPTS = 2;
-const GEMINI_ATTEMPT_TIMEOUT_MS = 45_000;
+const GEMINI_ATTEMPT_TIMEOUT_MS = 70_000;
 
 type ResearchCycle = {
   id: string;
