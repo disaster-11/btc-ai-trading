@@ -1,37 +1,6 @@
 'use client';
 
-import { Fragment, useEffect, useStat      <section className="rounded-xl border p-5 space-y-3">
-        <div>
-          <h2 className="text-lg font-semibold">B1 독립 TEST 실행</h2>
-          <p className="mt-1 text-sm text-gray-500">후보 11번의 고정된 B1 규칙으로 마지막 20% 데이터만 계산합니다. DB 기록이나 후보 상태는 변경하지 않습니다.</p>
-        </div>
-        <button type="button" onClick={runIndependentTest} disabled={testLoading || !/^[1-9]\d*$/.test(cycleId)} className="rounded-lg border px-4 py-2 disabled:opacity-50">
-          {testLoading ? '독립 TEST 계산 중...' : '후보 11번 독립 TEST 실행'}
-        </button>
-        {testError && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{testError}</p>}
-        {testResult && (
-          <div className="space-y-3">
-            <p className="text-sm text-gray-600">{testResult.candidate.name} · {testResult.dataset.testCandles.toLocaleString()}개 TEST 캔들 · 읽기 전용</p>
-            <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
-              <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-gray-500">수익률</div><div className="text-lg font-semibold">{metric(testResult.metrics.totalReturnPct)}%</div></div>
-              <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-gray-500">PF</div><div className="text-lg font-semibold">{metric(testResult.metrics.profitFactor, 3)}</div></div>
-              <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-gray-500">MDD</div><div className="text-lg font-semibold">{metric(testResult.metrics.maxDrawdownPct)}%</div></div>
-              <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-gray-500">승률</div><div className="text-lg font-semibold">{metric(testResult.metrics.winRate)}%</div></div>
-              <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-gray-500">거래 수</div><div className="text-lg font-semibold">{testResult.metrics.totalTrades}</div></div>
-            </div>
-            <div className="grid gap-2 text-sm sm:grid-cols-2">
-              <p>초기 자본: {metric(testResult.config.initialCapital, 0)} USDT</p>
-              <p>최종 자본: {metric(testResult.metrics.finalCapital)} USDT</p>
-              <p>수수료 합계: {metric(testResult.metrics.totalFees, 4)} USDT</p>
-              <p>슬리피지 비용: {metric(testResult.metrics.totalSlippageCost, 4)} USDT</p>
-            </div>
-            <div><h3 className="font-semibold text-sm">청산 사유별 거래 수</h3><pre className="mt-1 overflow-x-auto rounded-lg bg-slate-50 p-3 text-xs">{JSON.stringify(testResult.exitReasons, null, 2)}</pre></div>
-            <p className="text-xs text-gray-500">{testResult.note}</p>
-          </div>
-        )}
-      </section>
-
-e } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 
 type MetricSet = {
   returnPct: number | null;
@@ -241,6 +210,37 @@ export default function B1ResearchPage() {
           </p>
         </section>
       )}
+
+      <section className="rounded-xl border p-5 space-y-3">
+        <div>
+          <h2 className="text-lg font-semibold">B1 독립 TEST 실행</h2>
+          <p className="mt-1 text-sm text-gray-500">후보 11번의 고정된 B1 규칙으로 마지막 20% 데이터만 계산합니다. DB 기록이나 후보 상태는 변경하지 않습니다.</p>
+        </div>
+        <button type="button" onClick={runIndependentTest} disabled={testLoading || !/^[1-9]\d*$/.test(cycleId)} className="rounded-lg border px-4 py-2 disabled:opacity-50">
+          {testLoading ? '독립 TEST 계산 중...' : '후보 11번 독립 TEST 실행'}
+        </button>
+        {testError && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{testError}</p>}
+        {testResult && (
+          <div className="space-y-3">
+            <p className="text-sm text-gray-600">{testResult.candidate.name} · {testResult.dataset.testCandles.toLocaleString()}개 TEST 캔들 · 읽기 전용</p>
+            <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-gray-500">수익률</div><div className="text-lg font-semibold">{metric(testResult.metrics.totalReturnPct)}%</div></div>
+              <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-gray-500">PF</div><div className="text-lg font-semibold">{metric(testResult.metrics.profitFactor, 3)}</div></div>
+              <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-gray-500">MDD</div><div className="text-lg font-semibold">{metric(testResult.metrics.maxDrawdownPct)}%</div></div>
+              <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-gray-500">승률</div><div className="text-lg font-semibold">{metric(testResult.metrics.winRate)}%</div></div>
+              <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-gray-500">거래 수</div><div className="text-lg font-semibold">{testResult.metrics.totalTrades}</div></div>
+            </div>
+            <div className="grid gap-2 text-sm sm:grid-cols-2">
+              <p>초기 자본: {metric(testResult.config.initialCapital, 0)} USDT</p>
+              <p>최종 자본: {metric(testResult.metrics.finalCapital)} USDT</p>
+              <p>수수료 합계: {metric(testResult.metrics.totalFees, 4)} USDT</p>
+              <p>슬리피지 비용: {metric(testResult.metrics.totalSlippageCost, 4)} USDT</p>
+            </div>
+            <div><h3 className="font-semibold text-sm">청산 사유별 거래 수</h3><pre className="mt-1 overflow-x-auto rounded-lg bg-slate-50 p-3 text-xs">{JSON.stringify(testResult.exitReasons, null, 2)}</pre></div>
+            <p className="text-xs text-gray-500">{testResult.note}</p>
+          </div>
+        )}
+      </section>
 
       <p className="text-sm text-gray-500">
         다음 단계는 11번 후보의 실제 진입·청산 규칙과 저장된 기존 성과가 앞서 분석한 전략 11과 일치하는지 확인한 뒤 진행합니다.
