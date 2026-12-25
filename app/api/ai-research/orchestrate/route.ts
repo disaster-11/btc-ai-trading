@@ -433,18 +433,17 @@ export async function POST(request: NextRequest) {
     const legacyError = runState.last_error;
     const attemptsExhausted = Number(autonomous.geminiAttempts ?? 0) >= 10;
     const hasNoPriorAnalysis = Object.keys(analyses).length === 0;
-    const legacyMaskedQuotaError = typeof legacyError === 'string' &&
-      /Gemini 요청 한도\s*\(\s*10회\s*\)/i.test(legacyError) &&
-      attemptsExhausted && hasNoPriorAnalysis;
-    // A prior 503 may have been hidden by the generic internal-cap message.
-    // Recover any exhausted, analysis-free run with that cap message; choose
-    // the cooldown based on explicit provider evidence when it is available.
+    // Recover a legacy exhausted run even if an earlier cooldown marker exists
+    // but has already expired. This handles another 503 after a prior recovery.
     const legacyExhaustedRun = typeof legacyError === 'string' &&
-      /Gemini 요청 한도\s*\(\s*10회\s*\)/i.test(legacyError) &&
+      /Gemini 요청 한도\\s*\\(\\s*10회\\s*\\)/i.test(legacyError) &&
       attemptsExhausted && hasNoPriorAnalysis;
-    if ((legacyMaskedQuotaError || legacyExhaustedRun) &&
-        autonomous.quotaRecoveryApplied !== true &&
-        typeof autonomous.providerRetryAfterAt !== 'string') {
+    const savedRetryTimestamp = typeof autonomous.providerRetryAfterAt === 'string'
+      ? Date.parse(autonomous.providerRetryAfterAt)
+      : NaN;
+    const priorCooldownExpired = !Number.isFinite(savedRetryTimestamp) || savedRetryTimestamp <= Date.now();
+    if (legacyExhaustedRun &&
+        priorCooldownExpired) {
       const errorTime = new Date(runState.updated_at).getTime();
       const recoveryBaseTime = Number.isFinite(errorTime) ? errorTime : Date.now();
       const wasDailyQuota = /HTTP\s*429|quota exceeded|requests per day limit exceeded|free_tier_requests/i.test(legacyError);
