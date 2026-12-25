@@ -41,6 +41,7 @@ type ResearchStatus = {
     analysisCount: number;
     latestAnalysisGeneration: number | null;
     latestAnalysis: Record<string, unknown> | null;
+    providerRetryAfterAt?: string | null;
   };
 };
 
@@ -513,6 +514,11 @@ export default function AIResearchPage() {
                 <p className="text-sm text-gray-500">
                   Gemini 요청 {data.autonomousResearch.geminiAttempts} / {data.autonomousResearch.maxGeminiAttempts}회 · 분석 {data.autonomousResearch.analysisCount}세대
                 </p>
+                {data.autonomousResearch.providerRetryAfterAt && Date.parse(data.autonomousResearch.providerRetryAfterAt) > Date.now() ? (
+                  <p className="mt-2 text-sm text-amber-700">
+                    Gemini 무료 등급 한도 대기 중 · {new Date(data.autonomousResearch.providerRetryAfterAt).toLocaleString('ko-KR')}
+                  </p>
+                ) : null}
               </div>
               {data.autonomousResearch.latestAnalysis ? (
                 <div className="mt-3 space-y-3">
