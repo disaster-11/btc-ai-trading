@@ -35,6 +35,13 @@ type ResearchStatus = {
     failed: number;
   }[];
   error: string | null;
+  autonomousResearch?: {
+    geminiAttempts: number;
+    maxGeminiAttempts: number;
+    analysisCount: number;
+    latestAnalysisGeneration: number | null;
+    latestAnalysis: Record<string, unknown> | null;
+  };
 };
 
 const MAX_CALLS = 30;
