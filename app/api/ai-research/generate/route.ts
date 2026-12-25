@@ -137,8 +137,8 @@ async function requestGeminiWithRetry(
   cycleId: string,
 ): Promise<string> {
   const url =
-    \`https://generativelanguage.googleapis.com/v1beta/models/\` +
-    \`\${GEMINI_MODEL}:generateContent\`;
+    `https://generativelanguage.googleapis.com/v1beta/models/` +
+    `${GEMINI_MODEL}:generateContent`;
 
   let lastError = '알 수 없는 Gemini 오류';
 
@@ -149,11 +149,11 @@ async function requestGeminiWithRetry(
 
     try {
       console.log(
-        \`Gemini request attempt \${attempt}/\${GEMINI_MAX_ATTEMPTS}\`,
+        `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}`,
       );
 
       // Reserve quota atomically before every provider request, including retries.
-      const reserved = await sql\`
+      const reserved = await sql`
         UPDATE ai_research_runs
         SET research_config = jsonb_set(
           COALESCE(research_config, '{}'::jsonb),
@@ -166,10 +166,10 @@ async function requestGeminiWithRetry(
           TRUE
         ),
         updated_at = NOW()
-        WHERE cycle_id = \${cycleId}
+        WHERE cycle_id = ${cycleId}
           AND COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 0) < 10
         RETURNING id
-      \`;
+      `;
 
       if (reserved.length === 0) {
         throw new Error('이번 연구의 Gemini 요청 한도(10회)를 모두 사용했습니다.');
@@ -208,10 +208,10 @@ async function requestGeminiWithRetry(
         }
 
         lastError =
-          \`Gemini API 오류 (HTTP \${response.status}): \${detail}\`;
+          `Gemini API 오류 (HTTP ${response.status}): ${detail}`;
 
         console.error(
-          \`Gemini API error on attempt \${attempt}:\`,
+          `Gemini API error on attempt ${attempt}:`,
           response.status,
           detail,
         );
@@ -252,7 +252,7 @@ async function requestGeminiWithRetry(
       ) {
         lastError = error.message;
 
-        const statusMatch = error.message.match(/HTTP (\\d+)/);
+        const statusMatch = error.message.match(/HTTP (\d+)/);
         const status = statusMatch ? Number(statusMatch[1]) : 0;
 
         if (
@@ -271,7 +271,7 @@ async function requestGeminiWithRetry(
             : 'Gemini 네트워크 요청에 실패했습니다.';
 
         console.error(
-          \`Gemini network error on attempt \${attempt}:\`,
+          `Gemini network error on attempt ${attempt}:`,
           lastError,
         );
 
@@ -284,7 +284,7 @@ async function requestGeminiWithRetry(
     }
 
     console.log(
-      \`Gemini retry scheduled after \${retryDelayMs}ms\`,
+      `Gemini retry scheduled after ${retryDelayMs}ms`,
     );
 
     await sleep(retryDelayMs);
