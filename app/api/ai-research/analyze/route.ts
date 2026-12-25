@@ -247,6 +247,10 @@ export async function POST(request: NextRequest) {
       return jsonResponse({ success: false, error: '연구 설정 또는 세대 정보가 올바르지 않습니다.' }, 409);
     }
 
+    if (run.status !== 'RUNNING' || run.current_step !== 'ANALYZE') {
+      return jsonResponse({ success: false, error: '연구 오케스트레이터가 AI 분석 단계를 요청하지 않았습니다.' }, 409);
+    }
+
     const config = isRecord(run.research_config) ? run.research_config : {};
     const autonomous = isRecord(config.autonomousResearch) ? config.autonomousResearch : {};
     const analyses = isRecord(autonomous.analyses) ? autonomous.analyses : {};
