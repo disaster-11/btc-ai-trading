@@ -734,7 +734,7 @@ export async function POST(request: NextRequest) {
       generationConfig: {
         responseMimeType: 'application/json',
         maxOutputTokens: 7000,
-        temperature: generation === 1 ? 0.8 : 0.7,
+        thinkingConfig: { thinkingLevel: 'LOW' },
       },
     };
 
