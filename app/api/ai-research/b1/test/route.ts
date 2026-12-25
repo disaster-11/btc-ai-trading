@@ -87,7 +87,7 @@ async function loadCandles(sql: ReturnType<typeof getDatabase>, timeframe: strin
 export async function GET(request: NextRequest) {
   if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
   const cycleId = request.nextUrl.searchParams.get('cycleId') ?? '1';
-  if (!/^[1-9]\\d*$/.test(cycleId)) {
+  if (!/^[1-9]\d*$/.test(cycleId)) {
     return NextResponse.json({ success: false, error: '올바른 연구 번호가 필요합니다.' }, { status: 400 });
   }
 
