@@ -140,13 +140,7 @@ async function requestGeminiWithRetry(
   let lastError = '알 수 없는 Gemini 오류';
 
   for (let attempt = 1; attempt <= GEMINI_MAX_ATTEMPTS; attempt++) {
-    const controller = new AbortController();
-
-    const timeout = setTimeout(
-      () => controller.abort(),
-      GEMINI_ATTEMPT_TIMEOUT_MS,
-    );
-
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
       console.log(
         `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}`,
@@ -173,6 +167,12 @@ async function requestGeminiWithRetry(
       if (reserved.length === 0) {
         throw new Error('이번 연구의 Gemini 요청 한도(10회)를 모두 사용했습니다.');
       }
+
+      const controller = new AbortController();
+      timeout = setTimeout(
+        () => controller.abort(),
+        GEMINI_ATTEMPT_TIMEOUT_MS,
+      );
 
       const response = await fetch(url, {
         method: 'POST',
@@ -252,7 +252,9 @@ async function requestGeminiWithRetry(
         }
       }
     } finally {
-      clearTimeout(timeout);
+      // The timeout is created only after the budget reservation succeeds.
+      // It may be undefined when the budget is exhausted before fetch begins.
+      if (typeof timeout !== 'undefined') clearTimeout(timeout);
     }
 
     const delayMs = attempt === 1 ? 2000 : 5000;
@@ -645,7 +647,7 @@ export async function POST(request: NextRequest) {
           {
             success: false,
             error:
-              '이전 세대에서 TRAIN 평가를 통과한 전략이 없어 개선 전략을 만들 수 없습니다.',
+              '이전 세대에서 평가가 완료된 후보가 없어 개선 전략을 만들 수 없습니다.',
           },
           422,
         );
