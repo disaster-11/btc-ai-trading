@@ -436,13 +436,20 @@ export async function POST(request: NextRequest) {
     const legacyMaskedQuotaError = typeof legacyError === 'string' &&
       /Gemini 요청 한도\s*\(\s*10회\s*\)/i.test(legacyError) &&
       attemptsExhausted && hasNoPriorAnalysis;
-    if (legacyMaskedQuotaError &&
+    // A prior 503 may have been hidden by the generic internal-cap message.
+    // Recover any exhausted, analysis-free run with that cap message; choose
+    // the cooldown based on explicit provider evidence when it is available.
+    const legacyExhaustedRun = typeof legacyError === 'string' &&
+      /Gemini 요청 한도\s*\(\s*10회\s*\)/i.test(legacyError) &&
+      attemptsExhausted && hasNoPriorAnalysis;
+    if ((legacyMaskedQuotaError || legacyExhaustedRun) &&
         autonomous.quotaRecoveryApplied !== true &&
         typeof autonomous.providerRetryAfterAt !== 'string') {
       const errorTime = new Date(runState.updated_at).getTime();
       const recoveryBaseTime = Number.isFinite(errorTime) ? errorTime : Date.now();
-      const wasProviderOverload = /HTTP\\s*503/i.test(legacyError);
-      const recoveryDelayMs = wasProviderOverload ? 5 * 60 * 1000 : 4 * 60 * 60 * 1000;
+      const wasDailyQuota = /HTTP\s*429|quota exceeded|requests per day limit exceeded|free_tier_requests/i.test(legacyError);
+      const wasProviderOverload = /HTTP\s*503/i.test(legacyError);
+      const recoveryDelayMs = wasDailyQuota ? 4 * 60 * 60 * 1000 : 5 * 60 * 1000;
       const retryAt = new Date(recoveryBaseTime + recoveryDelayMs);
       await sql`
         UPDATE ai_research_runs
