@@ -98,7 +98,7 @@ function parseProviderRetryAt(detail: string, retryAfterHeader: string | null): 
     if (Number.isFinite(dateValue) && dateValue > Date.now()) return new Date(dateValue);
   }
 
-  const match = detail.match(/retry in (?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+(?:\\.\\d+)?)s)?/i);
+  const match = detail.match(/retry in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i);
   if (match) {
     const ms = (Number(match[1] ?? 0) * 3600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0)) * 1000;
     if (ms > 0) return new Date(Date.now() + ms);
@@ -447,17 +447,30 @@ export async function POST(request: NextRequest) {
     // One-time recovery for runs that hit the old implementation's 429 path,
     // which consumed the final internal slot without recording a cooldown.
     const legacyError = run.last_error;
+    c    const priorAnalyses = isRecord(autonomous.analyses) ? autonomous.analyses : {};
+    const hasNoPriorAnalysis = Object.keys(priorAnalyses).length === 0;
+    const attemptsExhausted = Number(autonomous.geminiAttempts ?? 0) >= MAX_GEMINI_ATTEMPTS_PER_RUN;
     const legacyQuotaError = typeof legacyError === 'string' &&
       /HTTP 429/i.test(legacyError) &&
       /quota exceeded|requests per day limit exceeded|free_tier_requests/i.test(legacyError);
-    if (legacyQuotaError && typeof legacyError === 'string' &&
+    // Older orchestration could replace Google's detailed 429 with this generic
+    // cap message. Recover only when all ten reservations were consumed and no
+    // analysis was saved, matching the known legacy quota-exhaustion state.
+    const legacyMaskedQuotaError = typeof legacyError === 'string' &&
+      /Gemini 요청 한도\s*\(\s*10회\s*\)/i.test(legacyError) &&
+      attemptsExhausted && hasNoPriorAnalysis;
+    if ((legacyQuotaError || legacyMaskedQuotaError) &&
         autonomous.quotaRecoveryApplied !== true &&
         typeof autonomous.providerRetryAfterAt !== 'string') {
-      const retryAtMatch = legacyError.match(/retry in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i);
+      const retryAtMatch = typeof legacyError === 'string'
+        ? legacyError.match(/retry in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i)
+        : null;
       const delayMs = retryAtMatch
         ? (Number(retryAtMatch[1] ?? 0) * 3600 + Number(retryAtMatch[2] ?? 0) * 60 + Number(retryAtMatch[3] ?? 0)) * 1000
-        : 60 * 60 * 1000;
-      const errorTime = new Date(run.updated_at).getTime();
+        : legacyMaskedQuotaError
+          ? 4 * 60 * 60 * 1000
+          : 60 * 60 * 1000;
+ const errorTime = new Date(run.updated_at).getTime();
       const legacyRetryAt = new Date((Number.isFinite(errorTime) ? errorTime : Date.now()) + delayMs);
       await sql`
         UPDATE ai_research_runs
