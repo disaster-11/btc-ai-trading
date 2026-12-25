@@ -224,6 +224,36 @@ async function requestGeminiWithRetry(
         lastError += ` Gemini 무료 등급 한도 초과로 ${retryAt.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} 이후 재개할 수 있습니다. 내부 연구 요청 횟수는 복구했습니다.`;
         throw new Error(lastError);
       }
+      // Provider overload (503) is transient, not a consumed research attempt.
+      // Refund the reservation and persist a short cooldown so resume does not
+      // immediately spend another internal attempt against an overloaded provider.
+      if (response.status === 503) {
+        const retryAt = retryAfter
+          ? parseProviderRetryAt(detail, retryAfter)
+          : new Date(Date.now() + 5 * 60 * 1000);
+        await sql`
+          UPDATE ai_research_runs
+          SET research_config = jsonb_set(
+            COALESCE(research_config, '{}'::jsonb),
+            '{autonomousResearch}',
+            COALESCE(research_config->'autonomousResearch', '{}'::jsonb)
+            || jsonb_build_object(
+              'geminiAttempts',
+              GREATEST(COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 1) - 1, 0),
+              'providerRetryAfterAt',
+              ${retryAt.toISOString()}::text
+            ),
+            TRUE
+          ),
+          updated_at = NOW()
+          WHERE cycle_id = ${cycleId}
+        `;
+        allowRetry = false;
+        throw new Error(
+          `Gemini 제공자 일시 과부하(HTTP 503)입니다. 내부 연구 요청 횟수는 복구했으며 ${retryAt.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} 이후 재개해 주세요. 추가 요청은 보내지 않았습니다.`,
+        );
+      }
+
       if (retryAfter) {
         const seconds = Number(retryAfter);
         const dateDelay = Date.parse(retryAfter) - Date.now();
