@@ -18,10 +18,10 @@ export const maxDuration = 60;
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_CANDIDATES = 3;
 const MAX_GENERATION = 5;
-// One provider request per orchestration step: failures pause the run for an explicit resume.
-const GEMINI_MAX_ATTEMPTS = 1;
-// Leave headroom below the 60s serverless function ceiling for DB and response handling.
-const GEMINI_ATTEMPT_TIMEOUT_MS = 40_000;
+// Retry once for transient provider failures. Every provider attempt consumes the run's 10-call budget.
+const GEMINI_MAX_ATTEMPTS = 2;
+// Two bounded attempts plus a short backoff must remain below the 60s function ceiling.
+const GEMINI_ATTEMPT_TIMEOUT_MS = 22_000;
 
 type ResearchCycle = {
   id: string;
@@ -122,6 +122,7 @@ function strategyFingerprint(strategy: StrategySpec): string {
 function isRetryableStatus(status: number): boolean {
   return (
     status === 408 ||
+    status === 429 ||
     status === 500 ||
     status === 502 ||
     status === 503 ||
@@ -136,19 +137,23 @@ async function requestGeminiWithRetry(
   cycleId: string,
 ): Promise<string> {
   const url =
-    `https://generativelanguage.googleapis.com/v1beta/models/` +
-    `${GEMINI_MODEL}:generateContent`;
+    \`https://generativelanguage.googleapis.com/v1beta/models/\` +
+    \`\${GEMINI_MODEL}:generateContent\`;
 
   let lastError = '알 수 없는 Gemini 오류';
 
   for (let attempt = 1; attempt <= GEMINI_MAX_ATTEMPTS; attempt++) {
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let retryDelayMs = 2000;
+    let allowRetry = true;
+
     try {
       console.log(
-        `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}`,
+        \`Gemini request attempt \${attempt}/\${GEMINI_MAX_ATTEMPTS}\`,
       );
 
-      const reserved = await sql`
+      // Reserve quota atomically before every provider request, including retries.
+      const reserved = await sql\`
         UPDATE ai_research_runs
         SET research_config = jsonb_set(
           COALESCE(research_config, '{}'::jsonb),
@@ -161,10 +166,10 @@ async function requestGeminiWithRetry(
           TRUE
         ),
         updated_at = NOW()
-        WHERE cycle_id = ${cycleId}
+        WHERE cycle_id = \${cycleId}
           AND COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 0) < 10
         RETURNING id
-      `;
+      \`;
 
       if (reserved.length === 0) {
         throw new Error('이번 연구의 Gemini 요청 한도(10회)를 모두 사용했습니다.');
@@ -203,17 +208,37 @@ async function requestGeminiWithRetry(
         }
 
         lastError =
-          `Gemini API 오류 (HTTP ${response.status}): ${detail}`;
+          \`Gemini API 오류 (HTTP \${response.status}): \${detail}\`;
 
         console.error(
-          `Gemini API error on attempt ${attempt}:`,
+          \`Gemini API error on attempt \${attempt}:\`,
           response.status,
           detail,
         );
 
+        // Respect Retry-After when it is short enough for this invocation.
+        const retryAfter = response.headers.get('retry-after');
+        if (retryAfter) {
+          const seconds = Number(retryAfter);
+          const dateDelay = Date.parse(retryAfter) - Date.now();
+          const requestedDelay = Number.isFinite(seconds)
+            ? seconds * 1000
+            : dateDelay;
+
+          if (Number.isFinite(requestedDelay) && requestedDelay > 0) {
+            if (requestedDelay > 5000) {
+              allowRetry = false;
+              lastError += ' 재시도 대기 시간이 길어 이번 실행에서는 재시도하지 않습니다.';
+            } else {
+              retryDelayMs = Math.max(1000, requestedDelay);
+            }
+          }
+        }
+
         if (
           !isRetryableStatus(response.status) ||
-          attempt === GEMINI_MAX_ATTEMPTS
+          attempt === GEMINI_MAX_ATTEMPTS ||
+          !allowRetry
         ) {
           throw new Error(lastError);
         }
@@ -227,12 +252,13 @@ async function requestGeminiWithRetry(
       ) {
         lastError = error.message;
 
-        const statusMatch = error.message.match(/HTTP (\d+)/);
+        const statusMatch = error.message.match(/HTTP (\\d+)/);
         const status = statusMatch ? Number(statusMatch[1]) : 0;
 
         if (
           !isRetryableStatus(status) ||
-          attempt === GEMINI_MAX_ATTEMPTS
+          attempt === GEMINI_MAX_ATTEMPTS ||
+          !allowRetry
         ) {
           throw error;
         }
@@ -245,7 +271,7 @@ async function requestGeminiWithRetry(
             : 'Gemini 네트워크 요청에 실패했습니다.';
 
         console.error(
-          `Gemini network error on attempt ${attempt}:`,
+          \`Gemini network error on attempt \${attempt}:\`,
           lastError,
         );
 
@@ -254,18 +280,14 @@ async function requestGeminiWithRetry(
         }
       }
     } finally {
-      // The timeout is created only after the budget reservation succeeds.
-      // It may be undefined when the budget is exhausted before fetch begins.
       if (typeof timeout !== 'undefined') clearTimeout(timeout);
     }
 
-    const delayMs = attempt === 1 ? 2000 : 5000;
-
     console.log(
-      `Gemini retry scheduled after ${delayMs}ms`,
+      \`Gemini retry scheduled after \${retryDelayMs}ms\`,
     );
 
-    await sleep(delayMs);
+    await sleep(retryDelayMs);
   }
 
   throw new Error(lastError);
