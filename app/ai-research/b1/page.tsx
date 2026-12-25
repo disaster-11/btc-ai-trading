@@ -1,0 +1,155 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+
+type MetricSet = {
+  returnPct: number | null;
+  mddPct: number | null;
+  profitFactor: number | null;
+  trades: number | null;
+};
+
+type Candidate = {
+  candidateNumber: number;
+  id: string;
+  name: string;
+  generation: number;
+  strategyType: string;
+  status: string;
+  hypothesis: string | null;
+  parameters: Record<string, unknown>;
+  entryRules: Record<string, unknown>;
+  exitRules: Record<string, unknown>;
+  original: {
+    train: MetricSet;
+    validation: MetricSet;
+  };
+};
+
+type Payload = {
+  success: boolean;
+  cycle?: { id: number; instrument: string; timeframe: string; status: string };
+  candidates?: Candidate[];
+  note?: string;
+  error?: string;
+};
+
+function metric(value: number | null, digits = 2) {
+  return value === null || !Number.isFinite(value) ? '-' : value.toFixed(digits);
+}
+
+export default function B1ResearchPage() {
+  const [cycleId, setCycleId] = useState('1');
+  const [payload, setPayload] = useState<Payload | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  async function loadCandidates() {
+    setLoading(true);
+    setError('');
+    try {
+      const response = await fetch('/api/ai-research/b1?cycleId=' + encodeURIComponent(cycleId), {
+        cache: 'no-store',
+      });
+      const data = await response.json();
+      if (!response.ok || data.success !== true) {
+        throw new Error(data.error || '후보 조회에 실패했습니다.');
+      }
+      setPayload(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '후보 조회에 실패했습니다.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadCandidates();
+  }, []);
+
+  return (
+    <main className="mx-auto max-w-6xl space-y-6 p-6">
+      <div>
+        <h1 className="text-2xl font-bold">B1 독립 전략 검증 준비</h1>
+        <p className="mt-2 text-sm text-gray-500">
+          기존 후보와 평가 기록을 읽기만 하며, Gemini 호출이나 DB 변경은 하지 않습니다.
+        </p>
+      </div>
+
+      <section className="rounded-xl border p-5 space-y-3">
+        <label className="block text-sm text-gray-600">연구 번호</label>
+        <div className="flex flex-wrap gap-3">
+          <input
+            type="number"
+            min="1"
+            value={cycleId}
+            onChange={(event) => setCycleId(event.target.value)}
+            className="w-40 rounded-lg border px-3 py-2"
+          />
+          <button
+            onClick={loadCandidates}
+            disabled={loading || !/^[1-9]\\d*$/.test(cycleId)}
+            className="rounded-lg border px-4 py-2 disabled:opacity-50"
+          >
+            {loading ? '조회 중...' : '후보 목록 조회'}
+          </button>
+        </div>
+        {payload?.cycle && (
+          <p className="text-sm text-gray-600">
+            연구 {payload.cycle.id} · {payload.cycle.instrument} · {payload.cycle.timeframe} · {payload.candidates?.length ?? 0}개 후보
+          </p>
+        )}
+      </section>
+
+      {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+
+      {payload?.candidates && (
+        <section className="rounded-xl border p-5">
+          <h2 className="mb-4 text-lg font-semibold">기존 후보 목록</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[900px] text-sm">
+              <thead>
+                <tr className="border-b text-left text-gray-500">
+                  <th className="p-2">번호</th>
+                  <th className="p-2">후보 ID</th>
+                  <th className="p-2">전략명</th>
+                  <th className="p-2">세대</th>
+                  <th className="p-2">상태</th>
+                  <th className="p-2">TRAIN 수익률</th>
+                  <th className="p-2">TRAIN PF</th>
+                  <th className="p-2">VALIDATION 수익률</th>
+                  <th className="p-2">VALIDATION PF</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payload.candidates.map((candidate) => (
+                  <tr key={candidate.id} className={candidate.candidateNumber === 11 ? 'border-b bg-amber-50' : 'border-b'}>
+                    <td className="p-2">{candidate.candidateNumber}</td>
+                    <td className="p-2 font-mono">{candidate.id}</td>
+                    <td className="p-2">
+                      <div className="font-medium">{candidate.name}</div>
+                      <div className="text-xs text-gray-500">{candidate.strategyType}</div>
+                    </td>
+                    <td className="p-2">{candidate.generation}</td>
+                    <td className="p-2">{candidate.status}</td>
+                    <td className="p-2 tabular-nums">{metric(candidate.original.train.returnPct)}%</td>
+                    <td className="p-2 tabular-nums">{metric(candidate.original.train.profitFactor)}</td>
+                    <td className="p-2 tabular-nums">{metric(candidate.original.validation.returnPct)}%</td>
+                    <td className="p-2 tabular-nums">{metric(candidate.original.validation.profitFactor)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-4 text-xs text-gray-500">
+            {payload.note}
+          </p>
+        </section>
+      )}
+
+      <p className="text-sm text-gray-500">
+        다음 단계는 11번 후보의 실제 진입·청산 규칙과 저장된 기존 성과가 앞서 분석한 전략 11과 일치하는지 확인한 뒤 진행합니다.
+      </p>
+    </main>
+  );
+}
