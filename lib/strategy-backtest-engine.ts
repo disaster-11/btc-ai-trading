@@ -16,6 +16,7 @@ export interface StrategyBacktestConfig {
   initialCapital: number;
   feeRatePct: number;
   slippagePct: number;
+  firstBarFailFastPct?: number;
 }
 
 export interface StrategyBacktestTrade {
@@ -43,7 +44,8 @@ export interface StrategyBacktestTrade {
     | 'TAKE_PROFIT'
     | 'OPPOSITE_SIGNAL'
     | 'MAX_HOLDING'
-    | 'END_OF_DATA';
+    | 'END_OF_DATA'
+    | 'B1_EARLY_EXIT';
 }
 
 export interface StrategyBacktestResult {
@@ -620,6 +622,18 @@ export function runStrategyBacktest(
           );
         }
       }
+    }
+
+    // B1: 첫 보유 봉에서 +0.25% 고가 터치 실패 시 종가 청산.
+    // 기존 손절·익절 검사를 먼저 실행해 손절 우선 규칙을 유지한다.
+    if (
+      position &&
+      position.side === 'LONG' &&
+      position.holdingBars === 1 &&
+      settings.firstBarFailFastPct !== undefined &&
+      high < position.entryPrice * (1 + settings.firstBarFailFastPct / 100)
+    ) {
+      closePosition(close, candle.candleTime, 'B1_EARLY_EXIT');
     }
 
     // 3. 손절·익절이 없으면 종가 기준 추가 청산 검사

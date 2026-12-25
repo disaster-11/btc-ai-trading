@@ -32,6 +32,7 @@ const groups: NavGroup[] = [
       { href: '/backtest', label: '기존 백테스트', description: '기존 전략 성능 검증' },
       { href: '/', label: '엔진 테스트', description: '기존 AI 전략 엔진 테스트' },
       { href: '/ai-research', label: 'AI 전략 연구소', description: '전략 연구 및 검증' },
+      { href: '/ai-research/b1', label: 'B1 전략 검증', description: '전략 11 확인 및 B1 독립 검증' },
       { href: '/ai-research/test', label: 'AI 연구 사이클', description: '새 연구 시작' },
       { href: '/ai-research/generate-test', label: 'AI 전략 생성', description: '전략 후보 생성' },
       { href: '/ai-research/evaluate-test', label: 'AI 전략 평가', description: '전략 백테스트 및 검증' },
