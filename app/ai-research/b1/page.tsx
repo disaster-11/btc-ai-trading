@@ -43,6 +43,7 @@ export default function B1ResearchPage() {
   const [payload, setPayload] = useState<Payload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [expandedCandidate, setExpandedCandidate] = useState<string | null>(null);
 
   async function loadCandidates() {
     setLoading(true);
@@ -119,6 +120,7 @@ export default function B1ResearchPage() {
                   <th className="p-2">TRAIN PF</th>
                   <th className="p-2">VALIDATION 수익률</th>
                   <th className="p-2">VALIDATION PF</th>
+                  <th className="p-2">상세</th>
                 </tr>
               </thead>
               <tbody>
@@ -136,7 +138,48 @@ export default function B1ResearchPage() {
                     <td className="p-2 tabular-nums">{metric(candidate.original.train.profitFactor)}</td>
                     <td className="p-2 tabular-nums">{metric(candidate.original.validation.returnPct)}%</td>
                     <td className="p-2 tabular-nums">{metric(candidate.original.validation.profitFactor)}</td>
+                    <td className="p-2">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedCandidate((current) => current === candidate.id ? null : candidate.id)}
+                        className="rounded-md border px-3 py-1 text-xs"
+                      >
+                        {expandedCandidate === candidate.id ? '규칙 닫기' : '규칙 보기'}
+                      </button>
+                    </td>
                   </tr>
+                  {expandedCandidate === candidate.id && (
+                    <tr className="border-b bg-slate-50">
+                      <td colSpan={10} className="p-4">
+                        <div className="space-y-3">
+                          <div>
+                            <h3 className="font-semibold">전략 가설</h3>
+                            <p className="mt-1 whitespace-pre-wrap text-sm">{candidate.hypothesis || '저장된 가설 없음'}</p>
+                          </div>
+                          <div className="grid gap-3 md:grid-cols-3">
+                            <div>
+                              <h3 className="mb-1 font-semibold">매개변수</h3>
+                              <pre className="overflow-x-auto rounded-lg bg-white p-3 text-xs">{JSON.stringify(candidate.parameters, null, 2)}</pre>
+                            </div>
+                            <div>
+                              <h3 className="mb-1 font-semibold">진입 규칙</h3>
+                              <pre className="overflow-x-auto rounded-lg bg-white p-3 text-xs">{JSON.stringify(candidate.entryRules, null, 2)}</pre>
+                            </div>
+                            <div>
+                              <h3 className="mb-1 font-semibold">청산 규칙</h3>
+                              <pre className="overflow-x-auto rounded-lg bg-white p-3 text-xs">{JSON.stringify(candidate.exitRules, null, 2)}</pre>
+                            </div>
+                          </div>
+                          <div className="grid gap-2 text-xs text-gray-600 sm:grid-cols-4">
+                            <p>TRAIN MDD: {metric(candidate.original.train.mddPct)}%</p>
+                            <p>TRAIN 거래 수: {candidate.original.train.trades ?? '-'}</p>
+                            <p>VALIDATION MDD: {metric(candidate.original.validation.mddPct)}%</p>
+                            <p>VALIDATION 거래 수: {candidate.original.validation.trades ?? '-'}</p>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
                 ))}
               </tbody>
             </table>
