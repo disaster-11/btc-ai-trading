@@ -469,7 +469,7 @@ export async function POST(request: NextRequest) {
 
     return response({
       success: true,
-      message: '${maxGenerations}세대 자동 전략 연구가 완료되었습니다.',
+      message: `${maxGenerations}세대 자동 전략 연구가 완료되었습니다.`,
       cycleId,
       completedGeneration: generation,
       status: 'COMPLETED',
