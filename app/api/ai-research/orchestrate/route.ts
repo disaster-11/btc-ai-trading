@@ -441,7 +441,9 @@ export async function POST(request: NextRequest) {
         typeof autonomous.providerRetryAfterAt !== 'string') {
       const errorTime = new Date(runState.updated_at).getTime();
       const recoveryBaseTime = Number.isFinite(errorTime) ? errorTime : Date.now();
-      const retryAt = new Date(recoveryBaseTime + 4 * 60 * 60 * 1000);
+      const wasProviderOverload = /HTTP\\s*503/i.test(legacyError);
+      const recoveryDelayMs = wasProviderOverload ? 5 * 60 * 1000 : 4 * 60 * 60 * 1000;
+      const retryAt = new Date(recoveryBaseTime + recoveryDelayMs);
       await sql`
         UPDATE ai_research_runs
         SET research_config = jsonb_set(
