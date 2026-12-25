@@ -429,6 +429,14 @@ export async function POST(request: NextRequest) {
     let generationAnalysis = analyses[String(generation)] as Record<string, unknown> | undefined;
 
     if (!generationAnalysis) {
+      await sql`
+        UPDATE ai_research_runs
+        SET current_step = 'ANALYZE',
+            last_heartbeat_at = NOW(),
+            updated_at = NOW()
+        WHERE cycle_id = ${cycleId}
+      `;
+
       const analyzed = await callInternalApi(
         origin,
         '/api/ai-research/analyze',
