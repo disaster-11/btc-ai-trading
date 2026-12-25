@@ -11,8 +11,9 @@ export const maxDuration = 60;
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_GEMINI_ATTEMPTS_PER_RUN = 10;
-// Leave headroom below the 60s serverless function ceiling.
-const GEMINI_TIMEOUT_MS = 40_000;
+// Match the bounded retry policy used by strategy generation.
+const GEMINI_MAX_ATTEMPTS = 2;
+const GEMINI_ATTEMPT_TIMEOUT_MS = 22_000;
 
 type CandidateRecord = {
   candidate_id: string | number;
@@ -78,6 +79,145 @@ function extractJson(value: string): string | null {
       return null;
     }
   }
+}
+
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableStatus(status: number): boolean {
+  return [408, 429, 500, 502, 503, 504].includes(status);
+}
+
+async function requestGeminiWithRetry(
+  apiKey: string,
+  prompt: string,
+  sql: ReturnType<typeof getDatabase>,
+  cycleId: string,
+): Promise<{ responseText: string; geminiAttempts: number }> {
+  const url =
+    `https://generativelanguage.googleapis.com/v1beta/models/` +
+    `${GEMINI_MODEL}:generateContent`;
+  let lastError = '알 수 없는 Gemini 오류';
+  let lastReservedAttempt = 0;
+
+  for (let attempt = 1; attempt <= GEMINI_MAX_ATTEMPTS; attempt++) {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let retryDelayMs = 2000;
+    let allowRetry = true;
+
+    // Reserve quota atomically before every provider request, including retries.
+    const reserved = await sql`
+      UPDATE ai_research_runs
+      SET research_config = jsonb_set(
+        COALESCE(research_config, '{}'::jsonb),
+        '{autonomousResearch}',
+        COALESCE(research_config->'autonomousResearch', '{}'::jsonb)
+        || jsonb_build_object(
+          'geminiAttempts',
+          COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 0) + 1
+        ),
+        TRUE
+      ),
+      updated_at = NOW()
+      WHERE cycle_id = ${cycleId}
+        AND COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 0) < ${MAX_GEMINI_ATTEMPTS_PER_RUN}
+      RETURNING research_config
+    `;
+
+    if (reserved.length === 0) {
+      throw new Error(`이번 연구의 Gemini 요청 한도(${MAX_GEMINI_ATTEMPTS_PER_RUN}회)를 모두 사용했습니다. 추가 요청은 보내지 않았습니다. ${lastError}`);
+    }
+
+    const reservedConfig = isRecord(reserved[0].research_config)
+      ? reserved[0].research_config
+      : {};
+    const reservedAutonomous = isRecord(reservedConfig.autonomousResearch)
+      ? reservedConfig.autonomousResearch
+      : {};
+    lastReservedAttempt = Number(reservedAutonomous.geminiAttempts ?? 0);
+
+    const controller = new AbortController();
+    timeout = setTimeout(() => controller.abort(), GEMINI_ATTEMPT_TIMEOUT_MS);
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: prompt }] },
+          contents: [{
+            role: 'user',
+            parts: [{ text: '모든 후보를 비교 분석하고 다음 세대 연구 방향을 JSON으로 작성해라.' }],
+          }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            maxOutputTokens: 6000,
+            thinkingConfig: { thinkingLevel: 'LOW' },
+          },
+        }),
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+
+      const responseText = await response.text();
+      if (response.ok) {
+        return { responseText, geminiAttempts: lastReservedAttempt };
+      }
+
+      let detail = responseText.slice(0, 800);
+      try {
+        const parsed = JSON.parse(responseText);
+        detail = parsed?.error?.message ?? detail;
+      } catch {}
+
+      lastError = `Gemini API 오류 (HTTP ${response.status}): ${detail}`;
+      const retryAfter = response.headers.get('retry-after');
+      if (retryAfter) {
+        const seconds = Number(retryAfter);
+        const dateDelay = Date.parse(retryAfter) - Date.now();
+        const requestedDelay = Number.isFinite(seconds) ? seconds * 1000 : dateDelay;
+        if (Number.isFinite(requestedDelay) && requestedDelay > 0) {
+          if (requestedDelay > 5000) {
+            allowRetry = false;
+            lastError += ' 재시도 대기 시간이 길어 이번 실행에서는 재시도하지 않습니다.';
+          } else {
+            retryDelayMs = Math.max(1000, requestedDelay);
+          }
+        }
+      }
+
+      if (!isRetryableStatus(response.status) || attempt === GEMINI_MAX_ATTEMPTS || !allowRetry) {
+        throw new Error(lastError);
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('Gemini API 오류')) {
+        lastError = error.message;
+        const match = error.message.match(/HTTP (\\d+)/);
+        const status = match ? Number(match[1]) : 0;
+        if (!isRetryableStatus(status) || attempt === GEMINI_MAX_ATTEMPTS || !allowRetry) {
+          throw error;
+        }
+      } else {
+        lastError = error instanceof Error
+          ? error.name === 'AbortError'
+            ? 'Gemini 분석 응답 시간이 초과되었습니다.'
+            : error.message
+          : 'Gemini 분석 네트워크 요청에 실패했습니다.';
+        if (attempt === GEMINI_MAX_ATTEMPTS) throw new Error(lastError);
+      }
+    } finally {
+      if (typeof timeout !== 'undefined') clearTimeout(timeout);
+    }
+
+    await sleep(retryDelayMs);
+  }
+
+  throw new Error(lastError);
 }
 
 function numberOrNull(value: unknown): number | null {
@@ -314,76 +454,12 @@ export async function POST(request: NextRequest) {
       return jsonResponse({ success: false, error: '현재 세대의 후보 평가가 아직 끝나지 않았습니다.' }, 409);
     }
 
-    // Reserve one provider request before sending it. Failed requests also consume budget.
-    const reserved = await sql`
-      UPDATE ai_research_runs
-      SET research_config =
-        jsonb_set(
-          COALESCE(research_config, '{}'::jsonb),
-          '{autonomousResearch}',
-          COALESCE(research_config->'autonomousResearch', '{}'::jsonb)
-          || jsonb_build_object(
-            'geminiAttempts',
-            COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 0) + 1
-          ),
-          TRUE
-        ),
-        updated_at = NOW()
-      WHERE cycle_id = ${cycleId}
-        AND COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 0) < ${MAX_GEMINI_ATTEMPTS_PER_RUN}
-      RETURNING research_config
-    `;
-
-    if (reserved.length === 0) {
-      return jsonResponse({
-        success: false,
-        budgetExhausted: true,
-        error: `이번 연구의 Gemini 요청 한도(${MAX_GEMINI_ATTEMPTS_PER_RUN}회)를 모두 사용했습니다.`,
-      }, 429);
-    }
-
-    const reservedConfig = isRecord(reserved[0].research_config) ? reserved[0].research_config : {};
-    const reservedAutonomous = isRecord(reservedConfig.autonomousResearch) ? reservedConfig.autonomousResearch : {};
-    const geminiAttempts = Number(reservedAutonomous.geminiAttempts ?? 0);
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
-
-    let responseText: string;
-    try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: buildPrompt(cycle, generation, candidateRows) }],
-            },
-            contents: [{ role: 'user', parts: [{ text: '모든 후보를 비교 분석하고 다음 세대 연구 방향을 JSON으로 작성해라.' }] }],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              maxOutputTokens: 6000,
-              thinkingConfig: { thinkingLevel: 'LOW' },
-            },
-          }),
-          signal: controller.signal,
-          cache: 'no-store',
-        },
-      );
-
-      responseText = await response.text();
-      if (!response.ok) {
-        let detail = responseText.slice(0, 800);
-        try {
-          const parsed = JSON.parse(responseText);
-          detail = parsed?.error?.message ?? detail;
-        } catch {}
-        throw new Error(`Gemini API 오류 (HTTP ${response.status}): ${detail}`);
-      }
-    } finally {
-      clearTimeout(timeout);
-    }
+    const { responseText, geminiAttempts } = await requestGeminiWithRetry(
+      apiKey,
+      buildPrompt(cycle, generation, candidateRows),
+      sql,
+      cycleId,
+    );
 
     let geminiData: {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
