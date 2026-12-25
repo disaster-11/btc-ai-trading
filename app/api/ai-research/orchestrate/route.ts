@@ -434,7 +434,7 @@ export async function POST(request: NextRequest) {
     const attemptsExhausted = Number(autonomous.geminiAttempts ?? 0) >= 10;
     const hasNoPriorAnalysis = Object.keys(analyses).length === 0;
     const legacyMaskedQuotaError = typeof legacyError === 'string' &&
-      /Gemini 요청 한도\\s*\\(\\s*10회\\s*\\)/i.test(legacyError) &&
+      /Gemini 요청 한도\s*\(\s*10회\s*\)/i.test(legacyError) &&
       attemptsExhausted && hasNoPriorAnalysis;
     if (legacyMaskedQuotaError &&
         autonomous.quotaRecoveryApplied !== true &&
