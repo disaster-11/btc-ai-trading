@@ -104,6 +104,10 @@ type DiagnosticTrade = {
   signalEma200Rising: boolean | null;
   signalRsi: number | null;
   signalVolumeRatio: number | null;
+  firstBarHighPct: number | null;
+  firstBarLowPct: number | null;
+  firstBarClosePct: number | null;
+  firstBarTouched025: boolean | null;
 };
 
 function finite(value: unknown): number | null {
@@ -134,6 +138,7 @@ function summarizeGroups(
       winRatePct: rows.length ? (winners.length / rows.length) * 100 : 0,
       netPnl: rows.reduce((sum, row) => sum + row.netPnl, 0),
       averageTradePct: rows.reduce((sum, row) => sum + row.pnlPct, 0) / rows.length,
+      averageFirstBarClosePct: rows.reduce((sum, row) => sum + (row.firstBarClosePct ?? 0), 0) / rows.length,
       profitFactor: grossLoss > 0 ? grossProfit / grossLoss : null,
     };
   }).sort((a, b) => b.trades - a.trades || a.label.localeCompare(b.label));
@@ -234,6 +239,13 @@ export async function GET(request: NextRequest) {
       const priorSignalCandle = entryIndex > 1 ? testWindow[entryIndex - 2] : null;
       const data = signalCandle?.marketData;
       const prior = priorSignalCandle?.marketData;
+      const firstBar = entryIndex >= 0 ? testWindow[entryIndex].marketData : null;
+      const firstBarHigh = finite(firstBar?.high);
+      const firstBarLow = finite(firstBar?.low);
+      const firstBarClose = finite(firstBar?.close);
+      const firstBarHighPct = firstBarHigh !== null ? ((firstBarHigh / trade.entryPrice) - 1) * 100 : null;
+      const firstBarLowPct = firstBarLow !== null ? ((firstBarLow / trade.entryPrice) - 1) * 100 : null;
+      const firstBarClosePct = firstBarClose !== null ? ((firstBarClose / trade.entryPrice) - 1) * 100 : null;
       const close = finite(data?.close);
       const ema20 = finite(data?.ema_20);
       const ema50 = finite(data?.ema_50);
@@ -281,6 +293,10 @@ export async function GET(request: NextRequest) {
         signalEma200Rising: ema200Rising,
         signalRsi: rsi,
         signalVolumeRatio: volumeRatio,
+        firstBarHighPct,
+        firstBarLowPct,
+        firstBarClosePct,
+        firstBarTouched025: firstBarHighPct !== null ? firstBarHighPct >= 0.25 : null,
       };
     });
 
