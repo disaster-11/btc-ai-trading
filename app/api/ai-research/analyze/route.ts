@@ -11,6 +11,7 @@ export const maxDuration = 60;
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_GEMINI_ATTEMPTS_PER_RUN = 20;
+const LEGACY_GEMINI_ATTEMPT_LIMIT = 10;
 // Use one provider request per invocation. Resume is the retry boundary,
 // which prevents an exhausted run budget from masking the original timeout.
 const GEMINI_MAX_ATTEMPTS = 1;
@@ -481,7 +482,7 @@ export async function POST(request: NextRequest) {
     const legacyError = run.last_error;
     const priorAnalyses = isRecord(autonomous.analyses) ? autonomous.analyses : {};
     const hasNoPriorAnalysis = Object.keys(priorAnalyses).length === 0;
-    const attemptsExhausted = Number(autonomous.geminiAttempts ?? 0) >= MAX_GEMINI_ATTEMPTS_PER_RUN;
+    const attemptsExhausted = Number(autonomous.geminiAttempts ?? 0) >= LEGACY_GEMINI_ATTEMPT_LIMIT;
     const legacyQuotaError = typeof legacyError === 'string' &&
       /HTTP 429/i.test(legacyError) &&
       /quota exceeded|requests per day limit exceeded|free_tier_requests/i.test(legacyError);
