@@ -249,6 +249,10 @@ export default function B1ResearchPage() {
                     </table>
                   </div>
                 </div>
+                <div>
+                  <h3 className="font-semibold text-sm">청산 사유별 실제 성과</h3>
+                  <div className="mt-1 overflow-x-auto"><table className="min-w-full text-xs"><thead><tr className="border-b text-left"><th className="p-2">청산 사유</th><th className="p-2">거래</th><th className="p-2">승률</th><th className="p-2">PF</th><th className="p-2">순손익</th><th className="p-2">첫 봉 평균 종가%</th></tr></thead><tbody>{testResult.diagnostics.byExitReason.map((g: any) => <tr key={g.label} className="border-b"><td className="p-2">{g.label}</td><td className="p-2">{g.trades}</td><td className="p-2">{metric(g.winRatePct)}%</td><td className="p-2">{metric(g.profitFactor, 3)}</td><td className="p-2">{metric(g.netPnl, 2)}</td><td className="p-2">{metric(g.averageFirstBarClosePct)}%</td></tr>)}</tbody></table></div>
+                </div>
                 <div className="grid gap-4 lg:grid-cols-2">
                   <div>
                     <h3 className="font-semibold text-sm">RSI 구간별</h3>
@@ -263,8 +267,8 @@ export default function B1ResearchPage() {
                   <summary className="cursor-pointer text-sm font-semibold">개별 거래 {testResult.diagnostics.trades.length}건 보기</summary>
                   <div className="mt-3 overflow-x-auto">
                     <table className="min-w-full text-xs">
-                      <thead><tr className="border-b text-left"><th className="p-2">#</th><th className="p-2">진입 시각(KST)</th><th className="p-2">시장 국면</th><th className="p-2">RSI</th><th className="p-2">거래량/평균</th><th className="p-2">청산</th><th className="p-2">손익 USDT</th><th className="p-2">손익%</th><th className="p-2">보유 봉</th></tr></thead>
-                      <tbody>{testResult.diagnostics.trades.map((t: any) => <tr key={t.tradeNumber} className="border-b"><td className="p-2">{t.tradeNumber}</td><td className="p-2 whitespace-nowrap">{new Date(t.entryTime).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}</td><td className="p-2 whitespace-nowrap">{t.regime}</td><td className="p-2">{metric(t.signalRsi, 1)}</td><td className="p-2">{t.signalVolumeRatio === null ? '-' : metric(t.signalVolumeRatio, 2) + 'x'}</td><td className="p-2 whitespace-nowrap">{t.exitReason}</td><td className="p-2">{metric(t.netPnl, 2)}</td><td className="p-2">{metric(t.pnlPct)}%</td><td className="p-2">{t.holdingBars}</td></tr>)}</tbody>
+                      <thead><tr className="border-b text-left"><th className="p-2">#</th><th className="p-2">진입 시각(KST)</th><th className="p-2">시장 국면</th><th className="p-2">RSI</th><th className="p-2">거래량/평균</th><th className="p-2">첫 봉 고가%</th><th className="p-2">첫 봉 종가%</th><th className="p-2">청산</th><th className="p-2">손익 USDT</th><th className="p-2">손익%</th><th className="p-2">보유 봉</th></tr></thead>
+                      <tbody>{testResult.diagnostics.trades.map((t: any) => <tr key={t.tradeNumber} className="border-b"><td className="p-2">{t.tradeNumber}</td><td className="p-2 whitespace-nowrap">{new Date(t.entryTime).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}</td><td className="p-2 whitespace-nowrap">{t.regime}</td><td className="p-2">{metric(t.signalRsi, 1)}</td><td className="p-2">{t.signalVolumeRatio === null ? '-' : metric(t.signalVolumeRatio, 2) + 'x'}</td><td className="p-2">{metric(t.firstBarHighPct)}%</td><td className="p-2">{metric(t.firstBarClosePct)}%</td><td className="p-2 whitespace-nowrap">{t.exitReason}</td><td className="p-2">{metric(t.netPnl, 2)}</td><td className="p-2">{metric(t.pnlPct)}%</td><td className="p-2">{t.holdingBars}</td></tr>)}</tbody>
                     </table>
                   </div>
                 </details>
