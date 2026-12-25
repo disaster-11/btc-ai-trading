@@ -452,7 +452,7 @@ export async function POST(request: NextRequest) {
             'geminiAttempts',
             GREATEST(COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 1) - 1, 0),
             'providerRetryAfterAt',
-            ${retryAt.toISOString()},
+            ${retryAt.toISOString()}::text,
             'quotaRecoveryApplied',
             TRUE
           ),
