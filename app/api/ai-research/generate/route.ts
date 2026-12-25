@@ -13,13 +13,15 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 180;
+export const maxDuration = 60;
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_CANDIDATES = 3;
 const MAX_GENERATION = 5;
-const GEMINI_MAX_ATTEMPTS = 2;
-const GEMINI_ATTEMPT_TIMEOUT_MS = 70_000;
+// One provider request per orchestration step: failures pause the run for an explicit resume.
+const GEMINI_MAX_ATTEMPTS = 1;
+// Leave headroom below the 60s serverless function ceiling for DB and response handling.
+const GEMINI_ATTEMPT_TIMEOUT_MS = 40_000;
 
 type ResearchCycle = {
   id: string;
