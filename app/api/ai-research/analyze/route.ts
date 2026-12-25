@@ -90,6 +90,24 @@ function isRetryableStatus(status: number): boolean {
   return [408, 429, 500, 502, 503, 504].includes(status);
 }
 
+function parseProviderRetryAt(detail: string, retryAfterHeader: string | null): Date {
+  if (retryAfterHeader) {
+    const seconds = Number(retryAfterHeader);
+    const dateValue = Date.parse(retryAfterHeader);
+    if (Number.isFinite(seconds) && seconds > 0) return new Date(Date.now() + seconds * 1000);
+    if (Number.isFinite(dateValue) && dateValue > Date.now()) return new Date(dateValue);
+  }
+
+  const match = detail.match(/retry in (?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+(?:\\.\\d+)?)s)?/i);
+  if (match) {
+    const ms = (Number(match[1] ?? 0) * 3600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0)) * 1000;
+    if (ms > 0) return new Date(Date.now() + ms);
+  }
+  // If Google omits a reset hint, pause for one hour rather than repeatedly burning requests.
+  return new Date(Date.now() + 60 * 60 * 1000);
+}
+
+
 async function requestGeminiWithRetry(
   apiKey: string,
   prompt: string,
@@ -177,6 +195,34 @@ async function requestGeminiWithRetry(
 
       lastError = `Gemini API 오류 (HTTP ${response.status}): ${detail}`;
       const retryAfter = response.headers.get('retry-after');
+
+      const isDailyQuotaExceeded =
+        response.status === 429 &&
+        /quota exceeded|requests per day limit exceeded|free_tier_requests/i.test(detail);
+      if (isDailyQuotaExceeded) {
+        const retryAt = parseProviderRetryAt(detail, retryAfter);
+        // A provider quota rejection is not a usable research attempt. Refund the
+        // reservation and persist a cooldown so resume cannot call Gemini early.
+        await sql`
+          UPDATE ai_research_runs
+          SET research_config = jsonb_set(
+            COALESCE(research_config, '{}'::jsonb),
+            '{autonomousResearch}',
+            COALESCE(research_config->'autonomousResearch', '{}'::jsonb)
+            || jsonb_build_object(
+              'geminiAttempts',
+              GREATEST(COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 1) - 1, 0),
+              'providerRetryAfterAt',
+              ${retryAt.toISOString()}
+            ),
+            TRUE
+          ),
+          updated_at = NOW()
+          WHERE cycle_id = ${cycleId}
+        `;
+        lastError += ` Gemini 무료 등급 한도 초과로 ${retryAt.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} 이후 재개할 수 있습니다. 내부 연구 요청 횟수는 복구했습니다.`;
+        throw new Error(lastError);
+      }
       if (retryAfter) {
         const seconds = Number(retryAfter);
         const dateDelay = Date.parse(retryAfter) - Date.now();
@@ -395,6 +441,18 @@ export async function POST(request: NextRequest) {
     const config = isRecord(run.research_config) ? run.research_config : {};
     const autonomous = isRecord(config.autonomousResearch) ? config.autonomousResearch : {};
     const analyses = isRecord(autonomous.analyses) ? autonomous.analyses : {};
+
+    const providerRetryAfterAt = typeof autonomous.providerRetryAfterAt === 'string'
+      ? Date.parse(autonomous.providerRetryAfterAt)
+      : NaN;
+    if (Number.isFinite(providerRetryAfterAt) && providerRetryAfterAt > Date.now()) {
+      return jsonResponse({
+        success: false,
+        error: `Gemini 제공자 한도 대기 중입니다. ${new Date(providerRetryAfterAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} 이후 기존 연구를 재개해 주세요. 추가 요청은 보내지 않았습니다.`,
+        retryAfterAt: new Date(providerRetryAfterAt).toISOString(),
+        resumable: true,
+      }, 429);
+    }
     const existingAnalysis = analyses[String(generation)];
 
     if (isRecord(existingAnalysis)) {
