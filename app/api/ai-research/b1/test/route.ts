@@ -85,6 +85,60 @@ async function loadCandles(sql: ReturnType<typeof getDatabase>, timeframe: strin
   return candles;
 }
 
+type DiagnosticTrade = {
+  tradeNumber: number;
+  entryTime: number;
+  exitTime: number;
+  entryPrice: number;
+  exitPrice: number;
+  netPnl: number;
+  pnlPct: number;
+  holdingBars: number;
+  exitReason: string;
+  regime: string;
+  rsiBand: string;
+  volumeBand: string;
+  signalCloseAboveEma200: boolean | null;
+  signalEma20AboveEma50: boolean | null;
+  signalVolumeAboveAverage: boolean | null;
+  signalEma200Rising: boolean | null;
+  signalRsi: number | null;
+  signalVolumeRatio: number | null;
+};
+
+function finite(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function summarizeGroups(
+  trades: DiagnosticTrade[],
+  key: (trade: DiagnosticTrade) => string,
+) {
+  const groups = new Map<string, DiagnosticTrade[]>();
+  for (const trade of trades) {
+    const label = key(trade);
+    const bucket = groups.get(label) ?? [];
+    bucket.push(trade);
+    groups.set(label, bucket);
+  }
+  return [...groups.entries()].map(([label, rows]) => {
+    const winners = rows.filter((row) => row.netPnl > 0);
+    const losers = rows.filter((row) => row.netPnl < 0);
+    const grossProfit = winners.reduce((sum, row) => sum + row.netPnl, 0);
+    const grossLoss = Math.abs(losers.reduce((sum, row) => sum + row.netPnl, 0));
+    return {
+      label,
+      trades: rows.length,
+      wins: winners.length,
+      losses: losers.length,
+      winRatePct: rows.length ? (winners.length / rows.length) * 100 : 0,
+      netPnl: rows.reduce((sum, row) => sum + row.netPnl, 0),
+      averageTradePct: rows.reduce((sum, row) => sum + row.pnlPct, 0) / rows.length,
+      profitFactor: grossLoss > 0 ? grossProfit / grossLoss : null,
+    };
+  }).sort((a, b) => b.trades - a.trades || a.label.localeCompare(b.label));
+}
+
 export async function GET(request: NextRequest) {
   if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
   const cycleId = request.nextUrl.searchParams.get('cycleId') ?? '1';
@@ -171,6 +225,74 @@ export async function GET(request: NextRequest) {
       return counts;
     }, {});
 
+    // 각 거래의 신호 확정 봉(진입 직전 봉) 기준 시장 상태를 복원한다.
+    const candleIndexByTime = new Map<number, number>();
+    testWindow.forEach((candle, index) => candleIndexByTime.set(candle.candleTime, index));
+    const diagnosticTrades: DiagnosticTrade[] = result.trades.map((trade) => {
+      const entryIndex = candleIndexByTime.get(trade.entryTime) ?? -1;
+      const signalCandle = entryIndex > 0 ? testWindow[entryIndex - 1] : null;
+      const priorSignalCandle = entryIndex > 1 ? testWindow[entryIndex - 2] : null;
+      const data = signalCandle?.marketData;
+      const prior = priorSignalCandle?.marketData;
+      const close = finite(data?.close);
+      const ema20 = finite(data?.ema_20);
+      const ema50 = finite(data?.ema_50);
+      const ema200 = finite(data?.ema_200);
+      const priorEma200 = finite(prior?.ema_200);
+      const rsi = finite(data?.rsi_14);
+      const volume = finite(data?.volume);
+      const volumeAverage = finite(data?.volume_sma_20);
+      const volumeRatio = volume !== null && volumeAverage !== null && volumeAverage > 0
+        ? volume / volumeAverage
+        : null;
+      const aboveLongMa = close !== null && ema200 !== null ? close > ema200 : null;
+      const ema200Rising = ema200 !== null && priorEma200 !== null ? ema200 > priorEma200 : null;
+      let regime = '지표 부족';
+      if (aboveLongMa !== null && ema200Rising !== null) {
+        regime = aboveLongMa
+          ? (ema200Rising ? '장기 상승 추세' : '장기선 위·상승 둔화')
+          : (ema200Rising ? '장기선 아래·회복 시도' : '장기 하락 추세');
+      }
+      const rsiBand = rsi === null ? 'RSI 없음'
+        : rsi < 40 ? 'RSI < 40'
+        : rsi < 50 ? 'RSI 40–50'
+        : rsi < 60 ? 'RSI 50–60'
+        : 'RSI ≥ 60';
+      const volumeBand = volumeRatio === null ? '거래량 비율 없음'
+        : volumeRatio < 1 ? '평균 미만'
+        : volumeRatio < 1.5 ? '평균 1.0–1.5배'
+        : '평균 1.5배 이상';
+      return {
+        tradeNumber: trade.tradeNumber,
+        entryTime: trade.entryTime,
+        exitTime: trade.exitTime,
+        entryPrice: trade.entryPrice,
+        exitPrice: trade.exitPrice,
+        netPnl: trade.netPnl,
+        pnlPct: trade.pnlPct,
+        holdingBars: trade.holdingBars,
+        exitReason: trade.exitReason,
+        regime,
+        rsiBand,
+        volumeBand,
+        signalCloseAboveEma200: aboveLongMa,
+        signalEma20AboveEma50: ema20 !== null && ema50 !== null ? ema20 > ema50 : null,
+        signalVolumeAboveAverage: volumeRatio !== null ? volumeRatio > 1 : null,
+        signalEma200Rising: ema200Rising,
+        signalRsi: rsi,
+        signalVolumeRatio: volumeRatio,
+      };
+    });
+
+    const diagnostics = {
+      byRegime: summarizeGroups(diagnosticTrades, (trade) => trade.regime),
+      byRsi: summarizeGroups(diagnosticTrades, (trade) => trade.rsiBand),
+      byVolume: summarizeGroups(diagnosticTrades, (trade) => trade.volumeBand),
+      byExitReason: summarizeGroups(diagnosticTrades, (trade) => trade.exitReason),
+      trades: diagnosticTrades,
+      methodology: '진입 직전 신호 확정 1H 봉의 지표를 사용. TEST 거래만 포함하며 전략 규칙은 변경하지 않음.',
+    };
+
     return NextResponse.json({
       success: true,
       mode: 'READ_ONLY_INDEPENDENT_TEST',
@@ -201,6 +323,7 @@ export async function GET(request: NextRequest) {
         totalSlippageCost: result.totalSlippageCost, finalCapital: result.finalCapital,
       },
       exitReasons,
+      diagnostics,
       note: '읽기 전용 계산입니다. DB 평가 기록·후보 상태·시장 데이터는 변경하지 않았고 Gemini API도 호출하지 않았습니다.',
     });
   } catch (error) {
