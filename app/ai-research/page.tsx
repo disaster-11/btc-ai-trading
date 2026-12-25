@@ -529,14 +529,14 @@ export default function AIResearchPage() {
                       </ul>
                     </div>
                   )}
-                  {data.autonomousResearch.latestAnalysis.nextGeneration &&
-                    typeof data.autonomousResearch.latestAnalysis.nextGeneration === 'object' && (
+                  {typeof data.autonomousResearch.latestAnalysis.nextGeneration === 'object' &&
+                    data.autonomousResearch.latestAnalysis.nextGeneration !== null ? (
                     <p className="text-sm">
                       다음 세대 판단: <strong>{String((data.autonomousResearch.latestAnalysis.nextGeneration as Record<string, unknown>).decision ?? '-')}</strong>
                       {' · '}
                       {String((data.autonomousResearch.latestAnalysis.nextGeneration as Record<string, unknown>).decisionReason ?? '')}
                     </p>
-                  )}
+                  ) : null}
                 </div>
               ) : (
                 <p className="mt-3 text-sm text-gray-500">아직 AI 비교 분석이 없습니다.</p>
