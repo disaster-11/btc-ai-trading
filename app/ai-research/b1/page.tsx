@@ -237,6 +237,39 @@ export default function B1ResearchPage() {
               <p>슬리피지 비용: {metric(testResult.metrics.totalSlippageCost, 4)} USDT</p>
             </div>
             <div><h3 className="font-semibold text-sm">청산 사유별 거래 수</h3><pre className="mt-1 overflow-x-auto rounded-lg bg-slate-50 p-3 text-xs">{JSON.stringify(testResult.exitReasons, null, 2)}</pre></div>
+            {testResult.diagnostics && (
+              <div className="space-y-4 border-t pt-4">
+                <div>
+                  <h3 className="font-semibold">진입 당시 시장 국면별 성과</h3>
+                  <p className="text-xs text-gray-500">진입 직전 신호 확정 1시간봉의 지표로 분류했어. 전략 규칙을 바꾸거나 재최적화하지 않는 사후 분석이야.</p>
+                  <div className="mt-2 overflow-x-auto">
+                    <table className="min-w-full text-sm">
+                      <thead><tr className="border-b text-left"><th className="p-2">국면</th><th className="p-2">거래</th><th className="p-2">승률</th><th className="p-2">PF</th><th className="p-2">순손익</th><th className="p-2">평균 거래%</th></tr></thead>
+                      <tbody>{testResult.diagnostics.byRegime.map((g: any) => <tr key={g.label} className="border-b"><td className="p-2">{g.label}</td><td className="p-2">{g.trades}</td><td className="p-2">{metric(g.winRatePct)}%</td><td className="p-2">{metric(g.profitFactor, 3)}</td><td className="p-2">{metric(g.netPnl, 2)}</td><td className="p-2">{metric(g.averageTradePct)}%</td></tr>)}</tbody>
+                    </table>
+                  </div>
+                </div>
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <div>
+                    <h3 className="font-semibold text-sm">RSI 구간별</h3>
+                    <div className="mt-1 overflow-x-auto"><table className="min-w-full text-xs"><thead><tr className="border-b text-left"><th className="p-2">RSI</th><th className="p-2">거래</th><th className="p-2">승률</th><th className="p-2">PF</th><th className="p-2">순손익</th></tr></thead><tbody>{testResult.diagnostics.byRsi.map((g: any) => <tr key={g.label} className="border-b"><td className="p-2">{g.label}</td><td className="p-2">{g.trades}</td><td className="p-2">{metric(g.winRatePct)}%</td><td className="p-2">{metric(g.profitFactor, 3)}</td><td className="p-2">{metric(g.netPnl, 2)}</td></tr>)}</tbody></table></div>
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-sm">거래량 구간별</h3>
+                    <div className="mt-1 overflow-x-auto"><table className="min-w-full text-xs"><thead><tr className="border-b text-left"><th className="p-2">거래량</th><th className="p-2">거래</th><th className="p-2">승률</th><th className="p-2">PF</th><th className="p-2">순손익</th></tr></thead><tbody>{testResult.diagnostics.byVolume.map((g: any) => <tr key={g.label} className="border-b"><td className="p-2">{g.label}</td><td className="p-2">{g.trades}</td><td className="p-2">{metric(g.winRatePct)}%</td><td className="p-2">{metric(g.profitFactor, 3)}</td><td className="p-2">{metric(g.netPnl, 2)}</td></tr>)}</tbody></table></div>
+                  </div>
+                </div>
+                <details className="rounded-lg border p-3">
+                  <summary className="cursor-pointer text-sm font-semibold">개별 거래 {testResult.diagnostics.trades.length}건 보기</summary>
+                  <div className="mt-3 overflow-x-auto">
+                    <table className="min-w-full text-xs">
+                      <thead><tr className="border-b text-left"><th className="p-2">#</th><th className="p-2">진입 시각(KST)</th><th className="p-2">시장 국면</th><th className="p-2">RSI</th><th className="p-2">거래량/평균</th><th className="p-2">청산</th><th className="p-2">손익 USDT</th><th className="p-2">손익%</th><th className="p-2">보유 봉</th></tr></thead>
+                      <tbody>{testResult.diagnostics.trades.map((t: any) => <tr key={t.tradeNumber} className="border-b"><td className="p-2">{t.tradeNumber}</td><td className="p-2 whitespace-nowrap">{new Date(t.entryTime).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}</td><td className="p-2 whitespace-nowrap">{t.regime}</td><td className="p-2">{metric(t.signalRsi, 1)}</td><td className="p-2">{t.signalVolumeRatio === null ? '-' : metric(t.signalVolumeRatio, 2) + 'x'}</td><td className="p-2 whitespace-nowrap">{t.exitReason}</td><td className="p-2">{metric(t.netPnl, 2)}</td><td className="p-2">{metric(t.pnlPct)}%</td><td className="p-2">{t.holdingBars}</td></tr>)}</tbody>
+                    </table>
+                  </div>
+                </details>
+              </div>
+            )}
             <p className="text-xs text-gray-500">{testResult.note}</p>
           </div>
         )}
