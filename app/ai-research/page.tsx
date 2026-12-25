@@ -117,8 +117,8 @@ export default function AIResearchPage() {
     return result;
   }
 
-  async function runResearch() {
-    const id = Number(cycleId);
+  async function runResearch(cycleIdOverride?: number) {
+    const id = cycleIdOverride ?? Number(cycleId);
 
     if (!Number.isInteger(id) || id <= 0) {
       setError('올바른 연구 번호를 입력해 주세요.');
@@ -207,6 +207,37 @@ export default function AIResearchPage() {
       }
     } finally {
       setAutoRunning(false);
+      setLoading(false);
+    }
+  }
+
+  async function createAndRunResearch() {
+    setLoading(true);
+    setError('');
+    setMessage('새 연구 사이클을 생성하고 있습니다.');
+    try {
+      const cycleName = `자율 BTC 연구 ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`;
+      const response = await fetch('/api/ai-research/cycles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cycleName,
+          instrument: 'BTC-USDT',
+          timeframe: '1H',
+          researchConfig: { candidateCount: 3, maxGenerations: 5 },
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.success !== true || !result.cycle?.id) {
+        throw new Error(result.error || result.message || '새 연구 사이클 생성에 실패했습니다.');
+      }
+      const newId = Number(result.cycle.id);
+      setCycleId(String(newId));
+      setMessage(`새 연구 ${newId}번을 생성했습니다. 자율 연구를 시작합니다.`);
+      setLoading(false);
+      await runResearch(newId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '새 연구 생성 중 오류가 발생했습니다.');
       setLoading(false);
     }
   }
@@ -367,11 +398,19 @@ export default function AIResearchPage() {
           </button>
 
           <button
-            onClick={runResearch}
+            onClick={() => runResearch()}
             disabled={loading}
+            className="rounded-lg border px-4 py-2 disabled:opacity-50"
+          >
+            중단된 연구 이어서 실행
+          </button>
+
+          <button
+            onClick={createAndRunResearch}
+            disabled={loading || autoRunning}
             className="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white disabled:opacity-50"
           >
-            {autoRunning ? '자율 연구 진행 중...' : '자율 AI 연구 시작'}
+            새 자율 연구 생성 및 시작
           </button>
 
           {autoRunning && (
