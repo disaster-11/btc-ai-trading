@@ -21,6 +21,7 @@ const BACKTEST_CONFIG = {
 
 type CandidateRow = {
   id: string | number;
+  generation: number | string;
   strategy_name: string;
   strategy_type: string;
   hypothesis: string | null;
@@ -105,7 +106,7 @@ export async function GET(request: NextRequest) {
 
     // 후보 번호는 기존 B1 화면과 동일하게 cycle 내 id 오름차순 순번으로 지정한다.
     const candidates = await sql`
-      SELECT id, strategy_name, strategy_type, hypothesis, parameters, entry_rules, exit_rules
+      SELECT id, generation, strategy_name, strategy_type, hypothesis, parameters, entry_rules, exit_rules
       FROM ai_strategy_candidates
       WHERE cycle_id = ${cycleId}
       ORDER BY id ASC LIMIT 1 OFFSET 10
@@ -120,6 +121,34 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, error: '저장된 후보 전략 규칙 검증 실패', details: validation.errors }, { status: 422 });
     }
     const strategy: StrategySpec = validation.strategy;
+    const conditions = strategy.entry.long?.conditions ?? [];
+    const exactCondition = (condition: (typeof conditions)[number], left: string, operator: string, right: string) =>
+      condition.left.type === 'FIELD' &&
+      condition.left.value === left &&
+      condition.operator === operator &&
+      condition.right.type === 'FIELD' &&
+      condition.right.value === right;
+    const frozenRulesMatch =
+      Number(candidate.generation) === 2 &&
+      strategy.direction === 'LONG_ONLY' &&
+      strategy.timeframe === '1H' &&
+      strategy.risk.positionSizePct === 15 &&
+      strategy.exit.stopLossPct === 0.025 &&
+      strategy.exit.takeProfitPct === 0.065 &&
+      strategy.exit.maxHoldingBars === 72 &&
+      strategy.exit.exitOnOppositeSignal === false &&
+      strategy.entry.long?.logic === 'ALL' &&
+      !strategy.entry.short &&
+      conditions.length === 3 &&
+      exactCondition(conditions[0], 'close', 'GT', 'ema_200') &&
+      exactCondition(conditions[1], 'ema_20', 'CROSS_ABOVE', 'ema_50') &&
+      exactCondition(conditions[2], 'volume', 'GT', 'volume_sma_20');
+    if (!frozenRulesMatch) {
+      return NextResponse.json({
+        success: false,
+        error: '후보 11번의 저장 규칙이 고정된 전략 11 규칙과 다릅니다. 안전을 위해 TEST를 실행하지 않았습니다.',
+      }, { status: 409 });
+    }
 
     // 기존 평가 라우트와 동일한 시간 순서 60/20/20 분할.
     const allCandles = await loadCandles(sql, '1H');
@@ -127,11 +156,14 @@ export async function GET(request: NextRequest) {
     const trainEnd = Math.floor(totalCandles * 0.6);
     const validationEnd = Math.floor(totalCandles * 0.8);
     const testCandles = allCandles.slice(validationEnd);
+    // 직전 VALIDATION의 마지막 두 봉만 신호 계산용으로 연결해 TEST 첫 봉 시가 진입을 허용한다.
+    // 이 두 봉은 TEST 성과 집계 구간에 포함되지 않으며 포지션도 이월하지 않는다.
+    const testWindow = allCandles.slice(validationEnd - 2);
     if (trainEnd < 100 || validationEnd - trainEnd < 50 || testCandles.length < 50) {
       return NextResponse.json({ success: false, error: '독립 TEST 구간의 캔들 수가 충분하지 않습니다.', dataInfo: { totalCandles, train: trainEnd, validation: validationEnd - trainEnd, test: testCandles.length } }, { status: 422 });
     }
 
-    const result = runStrategyBacktest(strategy, testCandles, BACKTEST_CONFIG);
+    const result = runStrategyBacktest(strategy, testWindow, BACKTEST_CONFIG);
     if (!result.success) return NextResponse.json({ success: false, error: 'B1 백테스트 실행 실패', details: result.errors }, { status: 422 });
 
     const exitReasons = result.trades.reduce<Record<string, number>>((counts, trade) => {
