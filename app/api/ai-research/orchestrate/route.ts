@@ -8,9 +8,9 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 180;
+export const maxDuration = 60;
 
-const MAX_GENERATIONS = 2;
+const MAX_GENERATIONS = 5;
 const LOCK_MINUTES = 10;
 
 function response(
@@ -270,8 +270,9 @@ export async function POST(request: NextRequest) {
       !Number.isInteger(generation) ||
       !Number.isInteger(maxGenerations) ||
       generation < 1 ||
-      generation > MAX_GENERATIONS ||
-      maxGenerations !== MAX_GENERATIONS
+      generation > maxGenerations ||
+      maxGenerations < 1 ||
+      maxGenerations > MAX_GENERATIONS
     ) {
       throw new Error(
         '자동 연구 세대 설정이 올바르지 않습니다.',
@@ -404,7 +405,58 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (generation < maxGenerations) {
+    // Each completed generation must receive one AI cohort diagnosis.
+    // The diagnosis endpoint reads TRAIN/VALIDATION only; it never reads TEST candles.
+    const runStateRows = await sql`
+      SELECT research_config
+      FROM ai_research_runs
+      WHERE cycle_id = ${cycleId}
+      LIMIT 1
+    `;
+    const runConfig = runStateRows[0]?.research_config &&
+      typeof runStateRows[0].research_config === 'object'
+      ? runStateRows[0].research_config as Record<string, unknown>
+      : {};
+    const autonomous = runConfig.autonomousResearch &&
+      typeof runConfig.autonomousResearch === 'object'
+      ? runConfig.autonomousResearch as Record<string, unknown>
+      : {};
+    const analyses = autonomous.analyses &&
+      typeof autonomous.analyses === 'object'
+      ? autonomous.analyses as Record<string, unknown>
+      : {};
+
+    let generationAnalysis = analyses[String(generation)] as Record<string, unknown> | undefined;
+
+    if (!generationAnalysis) {
+      await sql`
+        UPDATE ai_research_runs
+        SET current_step = 'ANALYZE',
+            last_heartbeat_at = NOW(),
+            updated_at = NOW()
+        WHERE cycle_id = ${cycleId}
+      `;
+
+      const analyzed = await callInternalApi(
+        origin,
+        '/api/ai-research/analyze',
+        { cycleId },
+      );
+      generationAnalysis = analyzed.analysis as Record<string, unknown>;
+    }
+
+    const nextGenerationPlan =
+      generationAnalysis?.nextGeneration &&
+      typeof generationAnalysis.nextGeneration === 'object'
+        ? generationAnalysis.nextGeneration as Record<string, unknown>
+        : {};
+    const aiDecision = nextGenerationPlan.decision === 'STOP' ? 'STOP' : 'CONTINUE';
+    const aiDecisionReason =
+      typeof nextGenerationPlan.decisionReason === 'string'
+        ? nextGenerationPlan.decisionReason
+        : '';
+
+    if (generation < maxGenerations && aiDecision === 'CONTINUE') {
       const nextGeneration = generation + 1;
 
       await sql`
@@ -424,11 +476,12 @@ export async function POST(request: NextRequest) {
 
       return response({
         success: true,
-        message: `${generation}세대 평가 완료. ${nextGeneration}세대로 이동합니다.`,
+        message: `${generation}세대 평가와 AI 비교 분석이 완료되었습니다. ${nextGeneration}세대 연구를 시작합니다.`,
         cycleId,
         completedGeneration: generation,
         currentGeneration: nextGeneration,
         nextStep: 'GENERATE',
+        aiDecision,
         status: 'RUNNING',
       });
     }
@@ -467,12 +520,18 @@ export async function POST(request: NextRequest) {
 
     lockAcquired = false;
 
+    const stopReason = aiDecision === 'STOP'
+      ? (aiDecisionReason || 'AI 분석에서 추가 연구 중단을 권고했습니다.')
+      : `최대 ${maxGenerations}세대에 도달했습니다.`;
+
     return response({
       success: true,
-      message: '2세대 자동 전략 연구가 완료되었습니다.',
+      message: `자율 AI 전략 연구가 완료되었습니다. ${generation}세대까지 분석했습니다. 독립 TEST는 실행하지 않았습니다.`,
       cycleId,
       completedGeneration: generation,
       status: 'COMPLETED',
+      aiDecision,
+      stopReason,
       nextStep: 'FINAL_TEST_REVIEW',
     });
   } catch (error) {

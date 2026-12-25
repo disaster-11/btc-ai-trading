@@ -45,7 +45,8 @@ export async function GET(request: NextRequest) {
             last_heartbeat_at,
             started_at,
             completed_at,
-            locked_until
+            locked_until,
+            research_config
           FROM ai_research_runs
           WHERE cycle_id = ${cycleId}
           LIMIT 1
@@ -95,6 +96,19 @@ export async function GET(request: NextRequest) {
     }
 
     const run = runRows[0] ?? null;
+    const runConfig = run?.research_config && typeof run.research_config === 'object'
+      ? run.research_config as Record<string, unknown>
+      : {};
+    const autonomous = runConfig.autonomousResearch && typeof runConfig.autonomousResearch === 'object'
+      ? runConfig.autonomousResearch as Record<string, unknown>
+      : {};
+    const analyses = autonomous.analyses && typeof autonomous.analyses === 'object'
+      ? autonomous.analyses as Record<string, unknown>
+      : {};
+    const latestAnalysisGeneration = Object.keys(analyses)
+      .map(Number)
+      .filter(Number.isInteger)
+      .sort((a, b) => b - a)[0] ?? null;
 
     return NextResponse.json({
       success: true,
@@ -114,6 +128,15 @@ export async function GET(request: NextRequest) {
         byStatus: candidateCounts,
       },
       evaluations: evaluationRows,
+      autonomousResearch: {
+        geminiAttempts: Number(autonomous.geminiAttempts ?? 0),
+        maxGeminiAttempts: 10,
+        analysisCount: Object.keys(analyses).length,
+        latestAnalysisGeneration,
+        latestAnalysis: latestAnalysisGeneration === null
+          ? null
+          : analyses[String(latestAnalysisGeneration)],
+      },
       error: run?.last_error ?? null,
     });
   } catch (error) {
