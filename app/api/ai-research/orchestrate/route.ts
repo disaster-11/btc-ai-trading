@@ -431,7 +431,7 @@ export async function POST(request: NextRequest) {
     // Recover legacy runs at the orchestration boundary, before the analyze
     // endpoint can be skipped or blocked by its exhausted internal quota.
     const legacyError = runState.last_error;
-    const attemptsExhausted = Number(autonomous.geminiAttempts ?? 0) >= 10;
+    const attemptsExhausted = Number(autonomous.geminiAttempts ?? 0) >= 20;
     const hasNoPriorAnalysis = Object.keys(analyses).length === 0;
     // Apply legacy quota recovery only once. After its cooldown expires,
     // the saved timestamp check below allows the existing run to continue.
