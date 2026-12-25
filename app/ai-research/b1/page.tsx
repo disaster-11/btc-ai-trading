@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 
 type MetricSet = {
   returnPct: number | null;
@@ -125,7 +125,8 @@ export default function B1ResearchPage() {
               </thead>
               <tbody>
                 {payload.candidates.map((candidate) => (
-                  <tr key={candidate.id} className={candidate.candidateNumber === 11 ? 'border-b bg-amber-50' : 'border-b'}>
+                  <Fragment key={candidate.id}>
+                  <tr className={candidate.candidateNumber === 11 ? 'border-b bg-amber-50' : 'border-b'}>
                     <td className="p-2">{candidate.candidateNumber}</td>
                     <td className="p-2 font-mono">{candidate.id}</td>
                     <td className="p-2">
@@ -180,6 +181,7 @@ export default function B1ResearchPage() {
                       </td>
                     </tr>
                   )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
