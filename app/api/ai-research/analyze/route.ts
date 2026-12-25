@@ -446,12 +446,14 @@ export async function POST(request: NextRequest) {
 
     // One-time recovery for runs that hit the old implementation's 429 path,
     // which consumed the final internal slot without recording a cooldown.
-    const legacyQuotaError = typeof run.last_error === 'string' &&
-      /HTTP 429/i.test(run.last_error) &&
-      /quota exceeded|requests per day limit exceeded|free_tier_requests/i.test(run.last_error);
-    if (legacyQuotaError && autonomous.quotaRecoveryApplied !== true &&
+    const legacyError = run.last_error;
+    const legacyQuotaError = typeof legacyError === 'string' &&
+      /HTTP 429/i.test(legacyError) &&
+      /quota exceeded|requests per day limit exceeded|free_tier_requests/i.test(legacyError);
+    if (legacyQuotaError && typeof legacyError === 'string' &&
+        autonomous.quotaRecoveryApplied !== true &&
         typeof autonomous.providerRetryAfterAt !== 'string') {
-      const retryAtMatch = run.last_error.match(/retry in (?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+(?:\\.\\d+)?)s)?/i);
+      const retryAtMatch = legacyError.match(/retry in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i);
       const delayMs = retryAtMatch
         ? (Number(retryAtMatch[1] ?? 0) * 3600 + Number(retryAtMatch[2] ?? 0) * 60 + Number(retryAtMatch[3] ?? 0)) * 1000
         : 60 * 60 * 1000;
