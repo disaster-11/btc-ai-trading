@@ -47,6 +47,39 @@ export default function B1ResearchPage() {
   const [testLoading, setTestLoading] = useState(false);
   const [testResult, setTestResult] = useState<Record<string, any> | null>(null);
   const [testError, setTestError] = useState('');
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [adminSecret, setAdminSecret] = useState('');
+
+  async function login() {
+    setAuthLoading(true);
+    setError('');
+    try {
+      const response = await fetch('/api/ai-research/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ secret: adminSecret }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || '관리자 인증에 실패했습니다.');
+      }
+      setAuthenticated(true);
+      setAdminSecret('');
+      await loadCandidates();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '관리자 인증에 실패했습니다.');
+    } finally {
+      setAuthLoading(false);
+    }
+  }
+
+  async function logout() {
+    await fetch('/api/ai-research/auth', { method: 'DELETE' });
+    setAuthenticated(false);
+    setPayload(null);
+    setTestResult(null);
+  }
 
   async function runIndependentTest() {
     setTestLoading(true);
@@ -84,7 +117,15 @@ export default function B1ResearchPage() {
   }
 
   useEffect(() => {
-    void loadCandidates();
+    fetch('/api/ai-research/auth', { cache: 'no-store' })
+      .then((response) => response.json())
+      .then((result) => {
+        const isAuthenticated = result.authenticated === true;
+        setAuthenticated(isAuthenticated);
+        if (isAuthenticated) void loadCandidates();
+      })
+      .catch(() => setAuthenticated(false))
+      .finally(() => setAuthLoading(false));
   }, []);
 
   return (
@@ -97,6 +138,37 @@ export default function B1ResearchPage() {
       </div>
 
       <section className="rounded-xl border p-5 space-y-3">
+        <h2 className="font-semibold">관리자 인증</h2>
+        {authenticated ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-green-700">관리자 인증 완료 · 세션은 8시간 유지됩니다.</p>
+            <button type="button" onClick={logout} className="rounded-lg border px-4 py-2">로그아웃</button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-sm text-gray-500">운영 AI 전략 연구소와 동일한 관리자 비밀키로 인증하세요. 키는 브라우저에 저장하지 않습니다.</p>
+            <input
+              type="password"
+              value={adminSecret}
+              onChange={(event) => setAdminSecret(event.target.value)}
+              autoComplete="off"
+              placeholder="관리자 비밀키"
+              className="w-full rounded-lg border px-3 py-2"
+              disabled={authLoading}
+            />
+            <button
+              type="button"
+              onClick={login}
+              disabled={authLoading || !adminSecret.trim()}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50"
+            >
+              {authLoading ? '인증 확인 중...' : '로그인'}
+            </button>
+          </div>
+        )}
+      </section>
+
+      {authenticated && <section className="rounded-xl border p-5 space-y-3">
         <label className="block text-sm text-gray-600">연구 번호</label>
         <div className="flex flex-wrap gap-3">
           <input
@@ -119,11 +191,11 @@ export default function B1ResearchPage() {
             연구 {payload.cycle.id} · {payload.cycle.instrument} · {payload.cycle.timeframe} · {payload.candidates?.length ?? 0}개 후보
           </p>
         )}
-      </section>
+      </section>}
 
       {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
 
-      {payload?.candidates && (
+      {authenticated && payload?.candidates && (
         <section className="rounded-xl border p-5">
           <h2 className="mb-4 text-lg font-semibold">기존 후보 목록</h2>
           <div className="overflow-x-auto">
@@ -211,7 +283,7 @@ export default function B1ResearchPage() {
         </section>
       )}
 
-      <section className="rounded-xl border p-5 space-y-3">
+      {authenticated && <section className="rounded-xl border p-5 space-y-3">
         <div>
           <h2 className="text-lg font-semibold">B1 독립 TEST 실행</h2>
           <p className="mt-1 text-sm text-gray-500">후보 11번의 고정된 B1 규칙으로 마지막 20% 데이터만 계산합니다. DB 기록이나 후보 상태는 변경하지 않습니다.</p>
@@ -277,10 +349,10 @@ export default function B1ResearchPage() {
             <p className="text-xs text-gray-500">{testResult.note}</p>
           </div>
         )}
-      </section>
+      </section>}
 
       <p className="text-sm text-gray-500">
-        다음 단계는 11번 후보의 실제 진입·청산 규칙과 저장된 기존 성과가 앞서 분석한 전략 11과 일치하는지 확인한 뒤 진행합니다.
+        이 페이지는 기존 후보와 평가 기록을 읽기만 합니다. Gemini 호출, 후보 상태 변경, DB 기록 변경은 수행하지 않습니다.
       </p>
     </main>
   );
