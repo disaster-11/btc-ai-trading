@@ -88,7 +88,7 @@ export default function B1ResearchPage() {
           />
           <button
             onClick={loadCandidates}
-            disabled={loading || !/^[1-9]\\d*$/.test(cycleId)}
+            disabled={loading || !/^[1-9]\d*$/.test(cycleId)}
             className="rounded-lg border px-4 py-2 disabled:opacity-50"
           >
             {loading ? '조회 중...' : '후보 목록 조회'}
