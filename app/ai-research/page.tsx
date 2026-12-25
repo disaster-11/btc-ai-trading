@@ -37,7 +37,7 @@ type ResearchStatus = {
   error: string | null;
 };
 
-const MAX_CALLS = 10;
+const MAX_CALLS = 30;
 
 export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
@@ -164,7 +164,7 @@ export default function AIResearchPage() {
           status.progress.runStatus === 'COMPLETED' ||
           status.cycle.status === 'COMPLETED'
         ) {
-          setMessage('최대 2세대 연구가 완료되었습니다.');
+          setMessage('자율 AI 연구가 완료되었습니다. 독립 TEST는 별도 승인 전까지 실행되지 않았습니다.');
           break;
         }
 
@@ -295,6 +295,7 @@ export default function AIResearchPage() {
     GENERATED: '생성됨',
     GENERATE: '전략 생성',
     EVALUATE: '전략 평가',
+    ANALYZE: 'AI 비교 분석',
     INITIALIZE: '초기화',
     NOT_STARTED: '시작 전',
   };
@@ -370,7 +371,7 @@ export default function AIResearchPage() {
             disabled={loading}
             className="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white disabled:opacity-50"
           >
-            {autoRunning ? '연구 진행 중...' : '2세대 자동 연구 시작'}
+            {autoRunning ? '자율 연구 진행 중...' : '자율 AI 연구 시작'}
           </button>
 
           {autoRunning && (
@@ -458,6 +459,44 @@ export default function AIResearchPage() {
               )}
             </div>
           </section>
+
+          {data.autonomousResearch && (
+            <section className="rounded-xl border p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-lg font-semibold">AI 연구 분석</h2>
+                <p className="text-sm text-gray-500">
+                  Gemini 요청 {data.autonomousResearch.geminiAttempts} / {data.autonomousResearch.maxGeminiAttempts}회 · 분석 {data.autonomousResearch.analysisCount}세대
+                </p>
+              </div>
+              {data.autonomousResearch.latestAnalysis ? (
+                <div className="mt-3 space-y-3">
+                  <p className="text-sm whitespace-pre-wrap">
+                    {String(data.autonomousResearch.latestAnalysis.cohortSummary ?? '분석 요약이 없습니다.')}
+                  </p>
+                  {Array.isArray(data.autonomousResearch.latestAnalysis.commonFailurePatterns) && (
+                    <div>
+                      <h3 className="font-medium">공통 실패 패턴</h3>
+                      <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+                        {(data.autonomousResearch.latestAnalysis.commonFailurePatterns as unknown[]).map((item, index) => (
+                          <li key={index}>{String(item)}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {data.autonomousResearch.latestAnalysis.nextGeneration &&
+                    typeof data.autonomousResearch.latestAnalysis.nextGeneration === 'object' && (
+                    <p className="text-sm">
+                      다음 세대 판단: <strong>{String((data.autonomousResearch.latestAnalysis.nextGeneration as Record<string, unknown>).decision ?? '-')}</strong>
+                      {' · '}
+                      {String((data.autonomousResearch.latestAnalysis.nextGeneration as Record<string, unknown>).decisionReason ?? '')}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="mt-3 text-sm text-gray-500">아직 AI 비교 분석이 없습니다.</p>
+              )}
+            </section>
+          )}
 
           <section className="rounded-xl border p-5">
             <h2 className="mb-4 text-lg font-semibold">검증 결과</h2>
