@@ -8,7 +8,7 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 180;
+export const maxDuration = 60;
 
 const MAX_GENERATIONS = 5;
 const LOCK_MINUTES = 10;
