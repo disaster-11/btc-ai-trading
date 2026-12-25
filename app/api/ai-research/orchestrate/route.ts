@@ -436,7 +436,7 @@ export async function POST(request: NextRequest) {
     // Recover a legacy exhausted run even if an earlier cooldown marker exists
     // but has already expired. This handles another 503 after a prior recovery.
     const legacyExhaustedRun = typeof legacyError === 'string' &&
-      /Gemini 요청 한도\\s*\\(\\s*10회\\s*\\)/i.test(legacyError) &&
+      /Gemini 요청 한도\s*\(\s*10회\s*\)/i.test(legacyError) &&
       attemptsExhausted && hasNoPriorAnalysis;
     const savedRetryTimestamp = typeof autonomous.providerRetryAfterAt === 'string'
       ? Date.parse(autonomous.providerRetryAfterAt)
