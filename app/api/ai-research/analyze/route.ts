@@ -197,7 +197,7 @@ async function requestGeminiWithRetry(
     } catch (error) {
       if (error instanceof Error && error.message.startsWith('Gemini API 오류')) {
         lastError = error.message;
-        const match = error.message.match(/HTTP (\\d+)/);
+        const match = error.message.match(/HTTP (\d+)/);
         const status = match ? Number(match[1]) : 0;
         if (!isRetryableStatus(status) || attempt === GEMINI_MAX_ATTEMPTS || !allowRetry) {
           throw error;
