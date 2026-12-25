@@ -7,11 +7,12 @@ import {
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 90;
+export const maxDuration = 60;
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_GEMINI_ATTEMPTS_PER_RUN = 10;
-const GEMINI_TIMEOUT_MS = 45_000;
+// Leave headroom below the 60s serverless function ceiling.
+const GEMINI_TIMEOUT_MS = 40_000;
 
 type CandidateRecord = {
   candidate_id: string | number;
