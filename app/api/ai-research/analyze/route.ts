@@ -10,10 +10,11 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
-const MAX_GEMINI_ATTEMPTS_PER_RUN = 10;
-// Match the bounded retry policy used by strategy generation.
-const GEMINI_MAX_ATTEMPTS = 2;
-const GEMINI_ATTEMPT_TIMEOUT_MS = 22_000;
+const MAX_GEMINI_ATTEMPTS_PER_RUN = 20;
+// Use one provider request per invocation. Resume is the retry boundary,
+// which prevents an exhausted run budget from masking the original timeout.
+const GEMINI_MAX_ATTEMPTS = 1;
+const GEMINI_ATTEMPT_TIMEOUT_MS = 40_000;
 
 type CandidateRecord = {
   candidate_id: string | number;
@@ -145,7 +146,9 @@ async function requestGeminiWithRetry(
     `;
 
     if (reserved.length === 0) {
-      throw new Error(`이번 연구의 Gemini 요청 한도(${MAX_GEMINI_ATTEMPTS_PER_RUN}회)를 모두 사용했습니다. 추가 요청은 보내지 않았습니다. ${lastError}`);
+      throw new Error(lastError === '알 수 없는 Gemini 오류'
+        ? `이번 연구의 Gemini 요청 한도(${MAX_GEMINI_ATTEMPTS_PER_RUN}회)를 모두 사용했습니다. 추가 요청은 보내지 않았습니다.`
+        : lastError);
     }
 
     const reservedConfig = isRecord(reserved[0].research_config)
