@@ -17,7 +17,7 @@ export const maxDuration = 180;
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_CANDIDATES = 3;
-const MAX_GENERATION = 2;
+const MAX_GENERATION = 5;
 const GEMINI_MAX_ATTEMPTS = 2;
 const GEMINI_ATTEMPT_TIMEOUT_MS = 45_000;
 
@@ -40,6 +40,9 @@ type ParentCandidate = {
   entry_rules: Record<string, unknown>;
   exit_rules: Record<string, unknown>;
   train_metrics: Record<string, unknown>;
+  validation_metrics: Record<string, unknown>;
+  candidate_status: string;
+  rejection_reason: string | null;
 };
 
 type GeneratedItem = {
@@ -127,6 +130,8 @@ function isRetryableStatus(status: number): boolean {
 async function requestGeminiWithRetry(
   apiKey: string,
   requestPayload: Record<string, unknown>,
+  sql: ReturnType<typeof getDatabase>,
+  cycleId: string,
 ): Promise<string> {
   const url =
     `https://generativelanguage.googleapis.com/v1beta/models/` +
@@ -146,6 +151,28 @@ async function requestGeminiWithRetry(
       console.log(
         `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}`,
       );
+
+      const reserved = await sql`
+        UPDATE ai_research_runs
+        SET research_config = jsonb_set(
+          COALESCE(research_config, '{}'::jsonb),
+          '{autonomousResearch}',
+          COALESCE(research_config->'autonomousResearch', '{}'::jsonb)
+          || jsonb_build_object(
+            'geminiAttempts',
+            COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 0) + 1
+          ),
+          TRUE
+        ),
+        updated_at = NOW()
+        WHERE cycle_id = ${cycleId}
+          AND COALESCE((research_config #>> '{autonomousResearch,geminiAttempts}')::int, 0) < 10
+        RETURNING id
+      `;
+
+      if (reserved.length === 0) {
+        throw new Error('이번 연구의 Gemini 요청 한도(10회)를 모두 사용했습니다.');
+      }
 
       const response = await fetch(url, {
         method: 'POST',
@@ -245,6 +272,7 @@ function buildSystemInstruction(
   candidateCount: number,
   generation: number,
   parents: ParentCandidate[],
+  analysis: Record<string, unknown> | null,
 ): string {
   const baseRules = `
 너는 BTC-USDT 자동매매 전략을 연구하는 퀀트 전략 연구 AI다.
@@ -338,29 +366,36 @@ ${baseRules}
 
 현재는 ${generation}세대다.
 
-아래 부모 전략과 TRAIN 평가 결과를 참고해 개선 전략을 생성한다.
+AI가 직전 세대 전체를 비교 분석한 진단과 부모 후보 전체를 참고해 다음 세대 전략을 생성한다.
 
 개선 원칙:
-1. 각 후보는 부모 전략 중 하나를 기반으로 개선한다.
-2. 출력의 parentIndex는 아래 부모 목록의 1부터 시작하는 번호다.
-3. 부모의 진입 조건, 청산 조건, 위험 설정 중 최소 하나를 실질적으로 개선한다.
-4. 부모 전략을 이름만 바꾸거나 숫자만 미세하게 바꿔 복제하지 않는다.
-5. TRAIN 평가에서 드러난 약점을 개선하되, 과도한 조건 추가로 복잡하게 만들지 않는다.
-6. 서로 다른 부모를 선택하거나 서로 다른 개선 방향을 사용한다.
-7. TRAIN 결과는 과거 데이터의 참고 정보일 뿐 미래 성과를 보장하지 않는다.
-8. VALIDATION 및 TEST 결과는 제공되지 않으며 추측해서는 안 된다.
-9. 부모 전략의 규칙을 그대로 유지하는 단순 복제는 금지한다.
+1. 출력의 parentIndex는 아래 부모 목록의 1부터 시작하는 번호다.
+2. 부모 후보는 TRAIN 통과 여부와 무관하게 선택할 수 있다. 탈락 후보의 아이디어를 변형하는 것도 허용한다.
+3. 직전 AI 진단의 nextGeneration.hypotheses를 우선 검토하되, 근거가 약하면 무조건 따르지 않는다.
+4. VALIDATION 결과는 일반화 실패와 과적합 징후를 진단하는 용도다. VALIDATION 수치에 맞춰 임계값을 미세 조정하지 않는다.
+5. 각 후보는 서로 다른 가설 또는 실험 방향을 사용한다.
+6. 진입·청산·위험 설정 중 핵심 변경을 명확히 하고, 불필요한 조건을 누적하지 않는다.
+7. 부모 전략을 이름만 바꾸거나 숫자만 미세하게 바꿔 복제하지 않는다.
+8. TEST 결과나 TEST 구간의 성과는 제공되지 않으며 추측해서는 안 된다.
+9. 과거 결과는 미래 성과를 보장하지 않는다.
 
-부모 전략 데이터:
+직전 세대 AI 진단:
+${JSON.stringify(analysis ?? {})}
+
+부모 전략 및 TRAIN/VALIDATION 평가:
 ${JSON.stringify(parents.map((parent, index) => ({
     parentIndex: index + 1,
+    candidateId: parent.id,
     strategyName: parent.strategy_name,
     strategyType: parent.strategy_type,
     hypothesis: parent.hypothesis,
+    candidateStatus: parent.candidate_status,
+    rejectionReason: parent.rejection_reason,
     parameters: parent.parameters,
     entry: parent.entry_rules,
     exit: parent.exit_rules,
     trainMetrics: parent.train_metrics,
+    validationMetrics: parent.validation_metrics,
   })))}
 
 출력 형식:
@@ -435,7 +470,7 @@ export async function POST(request: NextRequest) {
       generationValue > MAX_GENERATION
     ) {
       return jsonResponse(
-        { success: false, error: '세대는 1~2 사이의 정수여야 합니다.' },
+        { success: false, error: '세대는 1~5 사이의 정수여야 합니다.' },
         400,
       );
     }
@@ -558,18 +593,36 @@ export async function POST(request: NextRequest) {
           c.parameters,
           c.entry_rules,
           c.exit_rules,
-          e.metrics AS train_metrics
+          c.status AS candidate_status,
+          c.rejection_reason,
+          train.metrics AS train_metrics,
+          validation.metrics AS validation_metrics
         FROM ai_strategy_candidates c
-        INNER JOIN ai_strategy_evaluations e
-          ON e.candidate_id = c.id
-          AND e.dataset_role = 'TRAIN'
-          AND e.evaluation_stage = 'TRAINING'
-          AND e.passed = TRUE
+        LEFT JOIN LATERAL (
+          SELECT metrics
+          FROM ai_strategy_evaluations
+          WHERE candidate_id = c.id
+            AND dataset_role = 'TRAIN'
+            AND evaluation_stage = 'TRAINING'
+          ORDER BY created_at DESC
+          LIMIT 1
+        ) train ON TRUE
+        LEFT JOIN LATERAL (
+          SELECT metrics
+          FROM ai_strategy_evaluations
+          WHERE candidate_id = c.id
+            AND dataset_role = 'VALIDATION'
+            AND evaluation_stage = 'VALIDATION'
+          ORDER BY created_at DESC
+          LIMIT 1
+        ) validation ON TRUE
         WHERE c.cycle_id = ${cycleId}
           AND c.generation = ${previousGeneration}
+          AND c.status IN ('PASSED', 'REJECTED')
         ORDER BY
-          e.profit_factor DESC NULLS LAST,
-          e.total_return_pct DESC NULLS LAST
+          CASE WHEN c.status = 'PASSED' THEN 0 ELSE 1 END,
+          (train.metrics->>'profitFactor')::numeric DESC NULLS LAST,
+          (train.metrics->>'totalReturnPct')::numeric DESC NULLS LAST
         LIMIT ${MAX_CANDIDATES}
       `;
 
@@ -582,6 +635,9 @@ export async function POST(request: NextRequest) {
         entry_rules: isRecord(row.entry_rules) ? row.entry_rules : {},
         exit_rules: isRecord(row.exit_rules) ? row.exit_rules : {},
         train_metrics: isRecord(row.train_metrics) ? row.train_metrics : {},
+        validation_metrics: isRecord(row.validation_metrics) ? row.validation_metrics : {},
+        candidate_status: String(row.candidate_status),
+        rejection_reason: row.rejection_reason ? String(row.rejection_reason) : null,
       }));
 
       if (parents.length === 0) {
@@ -624,11 +680,29 @@ export async function POST(request: NextRequest) {
       }));
     }
 
+    const runRows = await sql`
+      SELECT research_config
+      FROM ai_research_runs
+      WHERE cycle_id = ${cycleId}
+      LIMIT 1
+    `;
+    const runConfig = isRecord(runRows[0]?.research_config) ? runRows[0].research_config : {};
+    const autonomous = isRecord(runConfig.autonomousResearch) ? runConfig.autonomousResearch : {};
+    const analyses = isRecord(autonomous.analyses) ? autonomous.analyses : {};
+    const previousAnalysis = generation > 1 && isRecord(analyses[String(generation - 1)])
+      ? analyses[String(generation - 1)] as Record<string, unknown>
+      : null;
+
+    if (generation > 1 && !previousAnalysis) {
+      return jsonResponse({ success: false, error: '이전 세대 AI 분석이 없어 다음 후보를 생성할 수 없습니다.' }, 409);
+    }
+
     const systemInstruction = buildSystemInstruction(
       cycle.timeframe,
       candidateCount,
       generation,
       parents,
+      previousAnalysis,
     );
 
     await sql`
@@ -663,6 +737,8 @@ export async function POST(request: NextRequest) {
     const responseText = await requestGeminiWithRetry(
       apiKey,
       requestPayload,
+      sql,
+      cycleId,
     );
 
     let geminiData: {
