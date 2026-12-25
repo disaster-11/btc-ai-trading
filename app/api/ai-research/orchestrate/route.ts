@@ -433,21 +433,17 @@ export async function POST(request: NextRequest) {
     const legacyError = runState.last_error;
     const attemptsExhausted = Number(autonomous.geminiAttempts ?? 0) >= 10;
     const hasNoPriorAnalysis = Object.keys(analyses).length === 0;
-    // Recover a legacy exhausted run even if an earlier cooldown marker exists
-    // but has already expired. This handles another 503 after a prior recovery.
+    // Apply legacy quota recovery only once. After its cooldown expires,
+    // the saved timestamp check below allows the existing run to continue.
+    // Reapplying recovery here would continually extend the cooldown.
     const legacyExhaustedRun = typeof legacyError === 'string' &&
       /Gemini 요청 한도\s*\(\s*10회\s*\)/i.test(legacyError) &&
-      attemptsExhausted && hasNoPriorAnalysis;
-    const savedRetryTimestamp = typeof autonomous.providerRetryAfterAt === 'string'
-      ? Date.parse(autonomous.providerRetryAfterAt)
-      : NaN;
-    const priorCooldownExpired = !Number.isFinite(savedRetryTimestamp) || savedRetryTimestamp <= Date.now();
-    if (legacyExhaustedRun &&
-        priorCooldownExpired) {
+      attemptsExhausted && hasNoPriorAnalysis &&
+      autonomous.quotaRecoveryApplied !== true;
+    if (legacyExhaustedRun) {
       const errorTime = new Date(runState.updated_at).getTime();
       const recoveryBaseTime = Number.isFinite(errorTime) ? errorTime : Date.now();
       const wasDailyQuota = /HTTP\s*429|quota exceeded|requests per day limit exceeded|free_tier_requests/i.test(legacyError);
-      const wasProviderOverload = /HTTP\s*503/i.test(legacyError);
       const recoveryDelayMs = wasDailyQuota ? 4 * 60 * 60 * 1000 : 5 * 60 * 1000;
       const retryAt = new Date(recoveryBaseTime + recoveryDelayMs);
       await sql`
