@@ -94,7 +94,6 @@ export async function POST(request: NextRequest) {
       ) vr ON TRUE
       WHERE c.cycle_id = ${cycleId} AND c.generation = ${generation}
       ORDER BY c.id ASC
-      LIMIT 10
     `;
     if (!rows.length) throw new Error('평가할 전략 후보가 없습니다.');
     const compact = rows.map((r, i) => ({
