@@ -96,10 +96,25 @@ export async function GET(request: NextRequest) {
 
     const run = runRows[0] ?? null;
 
+    const lastError = typeof run?.last_error === 'string' ? run.last_error : '';
+    const dailyLimit = /per.?day|daily|requests per day|free.?tier.*limit|quota.*exceeded/i.test(lastError);
+    const rateLimit = /HTTP\\s+429|rate.?limit|RESOURCE_EXHAUSTED/i.test(lastError);
+    const overloaded = /HTTP\\s+503|high demand|overloaded|over capacity/i.test(lastError);
+    const providerStatus = dailyLimit
+      ? { code: 'DAILY_LIMIT', label: 'Gemini 무료 일일 한도 소진', detail: '한도 초기화까지 대기 중입니다. 불필요한 재호출은 하지 않습니다.', retryAt: run?.locked_until ?? null }
+      : rateLimit
+        ? { code: 'RATE_LIMIT', label: 'Gemini 요청 한도 도달', detail: '짧은 시간 요청 한도에 걸려 재시도 대기 중입니다.', retryAt: run?.locked_until ?? null }
+        : overloaded
+          ? { code: 'OVERLOADED', label: 'Gemini 서버 혼잡', detail: '제공자 과부하로 재시도 대기 중입니다.', retryAt: run?.locked_until ?? null }
+          : run?.status === 'PAUSED' && run?.locked_until
+            ? { code: 'WAITING', label: '재시도 대기', detail: '예약된 시각에 자동으로 이어서 실행합니다.', retryAt: run.locked_until }
+            : { code: 'READY', label: '제공자 제한 감지 안 됨', detail: '현재 저장된 제공자 제한 오류가 없습니다.', retryAt: null };
+
     return NextResponse.json({
       success: true,
       cycle: cycleRows[0],
       run,
+      providerStatus,
       progress: {
         currentGeneration: run?.current_generation ?? 0,
         maxGenerations: run?.max_generations ?? 5,
