@@ -145,7 +145,7 @@ function getRetryDelayMs(
     }
   }
 
-  const bodyDelay = responseText.match(/Please retry in\\s+([\\d.]+)s/i);
+  const bodyDelay = responseText.match(/Please retry in\s+([\d.]+)s/i);
   if (bodyDelay) {
     const seconds = Number(bodyDelay[1]);
     if (Number.isFinite(seconds) && seconds >= 0) {
