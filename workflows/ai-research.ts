@@ -1,0 +1,178 @@
+import { sleep } from 'workflow';
+import { getDatabase } from '../lib/db';
+
+type ResearchRunState = {
+  status: string;
+  lockedUntil: string | null;
+  lastError: string | null;
+  generation: number;
+  step: string;
+};
+
+type OrchestratorResult = {
+  ok: boolean;
+  httpStatus: number;
+  data: Record<string, unknown>;
+};
+
+async function readResearchRunState(cycleId: number): Promise<ResearchRunState | null> {
+  'use step';
+  console.log('[research-workflow] Reading persisted research state', { cycleId });
+
+  const sql = getDatabase();
+  const rows = await sql`
+    SELECT status, locked_until, last_error, current_generation, current_step
+    FROM ai_research_runs
+    WHERE cycle_id = ${cycleId}
+    LIMIT 1
+  `;
+
+  if (rows.length === 0) return null;
+
+  return {
+    status: String(rows[0].status),
+    lockedUntil: rows[0].locked_until
+      ? new Date(rows[0].locked_until).toISOString()
+      : null,
+    lastError: rows[0].last_error === null ? null : String(rows[0].last_error),
+    generation: Number(rows[0].current_generation ?? 0),
+    step: String(rows[0].current_step ?? ''),
+  };
+}
+
+async function advanceResearchOneStep(
+  cycleId: number,
+  origin: string,
+): Promise<OrchestratorResult> {
+  'use step';
+  console.log('[research-workflow] Advancing research', { cycleId });
+
+  const signingSecret = process.env.MARKET_SIGNING_SECRET;
+  if (!signingSecret) throw new Error('MARKET_SIGNING_SECRET 환경변수가 설정되지 않았습니다.');
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'x-research-internal': signingSecret,
+  };
+
+  if (process.env.VERCEL_AUTOMATION_BYPASS_SECRET) {
+    headers['x-vercel-protection-bypass'] = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+  }
+
+  const response = await fetch(`${origin}/api/ai-research/orchestrate`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ cycleId }),
+    cache: 'no-store',
+  });
+
+  let data: Record<string, unknown>;
+  try {
+    data = await response.json() as Record<string, unknown>;
+  } catch {
+    data = { error: '연구 실행 서버가 올바른 JSON 응답을 반환하지 않았습니다.' };
+  }
+
+  return { ok: response.ok && data.success === true, httpStatus: response.status, data };
+}
+
+function secondsUntil(timestamp: string | null): number {
+  if (!timestamp) return 0;
+  const value = Date.parse(timestamp);
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.ceil((value - Date.now()) / 1000));
+}
+
+export async function runAIResearchInBackground(cycleId: number, origin: string) {
+  'use workflow';
+
+  console.log('[research-workflow] Started durable research', { cycleId });
+
+  for (let iteration = 0; iteration < 300; iteration += 1) {
+    let state = await readResearchRunState(cycleId);
+
+    if (state?.status === 'COMPLETED') {
+      return { status: 'COMPLETED', cycleId, generation: state.generation };
+    }
+
+    if (state?.status === 'FAILED') {
+      return { status: 'FAILED', cycleId, error: state.lastError };
+    }
+
+    if (state?.status === 'PAUSED') {
+      const waitSeconds = secondsUntil(state.lockedUntil);
+      if (waitSeconds > 0) {
+        console.log('[research-workflow] Waiting for provider cooldown', { cycleId, waitSeconds });
+        await sleep(`${waitSeconds}s`);
+        continue;
+      }
+
+      return { status: 'PAUSED', cycleId, error: state.lastError };
+    }
+
+    // A previous browser session or an interrupted request may still own the DB lock.
+    if (state?.status === 'RUNNING') {
+      const waitSeconds = secondsUntil(state.lockedUntil);
+      if (waitSeconds > 0) {
+        await sleep(`${Math.min(waitSeconds, 60)}s`);
+        continue;
+      }
+    }
+
+    const result = await advanceResearchOneStep(cycleId, origin);
+
+    if (!result.ok) {
+      state = await readResearchRunState(cycleId);
+      if (state?.status === 'COMPLETED') {
+        return { status: 'COMPLETED', cycleId, generation: state.generation };
+      }
+
+      const waitSeconds = secondsUntil(state?.lockedUntil ?? null);
+      if (state?.status === 'PAUSED' && waitSeconds > 0) {
+        await sleep(`${waitSeconds}s`);
+        continue;
+      }
+
+      if (state?.status === 'PAUSED') {
+        return { status: 'PAUSED', cycleId, error: state.lastError ?? result.data.error };
+      }
+
+      if (result.httpStatus === 409 && state?.status === 'RUNNING') {
+        await sleep('10s');
+        continue;
+      }
+
+      return {
+        status: 'FAILED',
+        cycleId,
+        error: typeof result.data.error === 'string'
+          ? result.data.error
+          : '연구 실행 단계가 실패했습니다.',
+      };
+    }
+
+    if (result.data.status === 'COMPLETED') {
+      return { status: 'COMPLETED', cycleId };
+    }
+
+    // A retryable Gemini error is persisted as PAUSED + locked_until by the
+    // orchestrator. The durable sleep survives browser closure and deployments.
+    state = await readResearchRunState(cycleId);
+    if (state?.status === 'PAUSED') {
+      const waitSeconds = secondsUntil(state.lockedUntil);
+      if (waitSeconds > 0) {
+        await sleep(`${waitSeconds}s`);
+        continue;
+      }
+      return { status: 'PAUSED', cycleId, error: state.lastError };
+    }
+
+    await sleep('2s');
+  }
+
+  return {
+    status: 'PAUSED',
+    cycleId,
+    error: '안전 제한인 300회 단계 호출에 도달했습니다. 상태를 확인한 뒤 이어서 실행해 주세요.',
+  };
+}
