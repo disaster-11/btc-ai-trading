@@ -781,12 +781,31 @@ export async function POST(request: NextRequest) {
       }));
     }
 
-    const systemInstruction = buildSystemInstruction(
+    let systemInstruction = buildSystemInstruction(
       cycle.timeframe,
       candidateCount,
       generation,
       parents,
     );
+
+    if (generation > 1) {
+      const priorReviewRows = await sql`
+        SELECT review
+        FROM ai_research_generation_reviews
+        WHERE cycle_id = ${cycleId}
+          AND generation = ${generation - 1}
+        LIMIT 1
+      `;
+      if (priorReviewRows.length > 0) {
+        systemInstruction += `
+
+이전 세대 Gemini 종합 평가(압축본):
+${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
+
+위 평가의 개선 지시를 참고하되, 맹목적으로 따르지 말고 전략 규칙과 백테스트 근거에 맞는 후보를 생성하라.
+`;
+      }
+    }
 
     await sql`
       UPDATE ai_research_cycles
