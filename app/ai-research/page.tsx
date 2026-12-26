@@ -1,7 +1,7 @@
 
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 type ResearchStatus = {
   success: boolean;
@@ -38,20 +38,19 @@ type ResearchStatus = {
   error: string | null;
 };
 
-const MAX_CALLS = 20;
 
 export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
   const [data, setData] = useState<ResearchStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
+  const [monitoring, setMonitoring] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [adminSecret, setAdminSecret] = useState('');
   const [authenticated, setAuthenticated] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
 
-  const stopRequested = useRef(false);
 
   useEffect(() => {
     fetch('/api/ai-research/auth', { cache: 'no-store' })
@@ -60,6 +59,58 @@ export default function AIResearchPage() {
       .catch(() => setAuthenticated(false))
       .finally(() => setAuthLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (!authenticated) return;
+
+    let active = true;
+    const id = Number(cycleId);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+
+    async function monitor() {
+      while (active) {
+        try {
+          const response = await fetch(
+            `/api/ai-research/status?cycleId=${id}`,
+            { cache: 'no-store' }
+          );
+          const status = await response.json();
+          if (!response.ok) break;
+
+          if (active) setData(status);
+
+          const runStatus = status.progress?.runStatus;
+          const retryAt = status.run?.locked_until;
+          const waitingForRetry =
+            runStatus === 'PAUSED' && Boolean(retryAt);
+          const isActive =
+            runStatus === 'RUNNING' ||
+            runStatus === 'CREATED' ||
+            waitingForRetry;
+
+          if (active) setAutoRunning(Boolean(isActive));
+
+          if (!isActive) {
+            if (monitoring && runStatus === 'NOT_STARTED') {
+              await new Promise((resolve) => setTimeout(resolve, 2000));
+              continue;
+            }
+            if (active) setMonitoring(false);
+            break;
+          }
+
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+        } catch {
+          break;
+        }
+      }
+    }
+
+    void monitor();
+    return () => {
+      active = false;
+    };
+  }, [authenticated, cycleId, monitoring]);
 
   async function login() {
     setAuthLoading(true);
@@ -100,156 +151,73 @@ export default function AIResearchPage() {
     return result as ResearchStatus;
   }
 
-  async function runOneStep(id: number) {
-    const response = await fetch('/api/ai-research/orchestrate', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ cycleId: id }),
-    });
-
-    const result = await response.json();
-
-    if (!response.ok) {
-      throw new Error(result.error || '연구 단계 실행에 실패했습니다.');
-    }
-
-    return result;
-  }
-
-  async function waitForRetryUntil(retryAt: string): Promise<boolean> {
-    const retryTime = Date.parse(retryAt);
-    if (!Number.isFinite(retryTime)) return false;
-
-    while (Date.now() < retryTime) {
-      if (stopRequested.current) return false;
-      const secondsLeft = Math.max(1, Math.ceil((retryTime - Date.now()) / 1000));
-      setMessage(`API 재시도 대기 중... 약 ${secondsLeft}초 후 자동으로 연구를 이어갑니다.`);
-      await new Promise((resolve) => setTimeout(resolve, Math.min(1000, retryTime - Date.now())));
-    }
-
-    return !stopRequested.current;
-  }
 
   async function runResearch() {
     const id = Number(cycleId);
 
-    if (!Number.isInteger(id) || id <= 0) {
+    if (!Number.isSafeInteger(id) || id <= 0) {
       setError('올바른 연구 번호를 입력해 주세요.');
       return;
     }
 
-    stopRequested.current = false;
-    setAutoRunning(true);
     setLoading(true);
     setError('');
-    setMessage('연구 상태를 확인하고 있습니다.');
+    setMessage('서버 백그라운드 연구를 시작하고 있습니다.');
 
     try {
-      let status = await loadStatus(id);
+      const response = await fetch('/api/ai-research/background', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cycleId: id }),
+      });
+      const result = await response.json();
 
-      if (
-        status.progress.runStatus === 'COMPLETED' ||
-        status.cycle.status === 'COMPLETED'
-      ) {
-        setMessage('이 연구는 이미 완료되었습니다.');
-        return;
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || '백그라운드 연구를 시작하지 못했습니다.');
       }
 
-      let step = 0;
-      while (step < MAX_CALLS) {
-        step += 1;
-        if (stopRequested.current) {
-          setMessage('사용자 요청으로 반복 실행을 중지했습니다.');
-          break;
-        }
-
-        setMessage(
-          `연구 진행 중... (${step}/${MAX_CALLS} 단계 호출)`
-        );
-
-        const result = await runOneStep(id);
-
-        if (result.message) {
-          setMessage(String(result.message));
-        }
-
-        status = await loadStatus(id);
-
-        if (
-          status.progress.runStatus === 'COMPLETED' ||
-          status.cycle.status === 'COMPLETED'
-        ) {
-          setMessage('최대 5세대 자동 연구가 완료되었습니다.');
-          break;
-        }
-
-        if (status.progress.runStatus === 'PAUSED') {
-          const retryAt = status.run?.locked_until;
-          if (retryAt && Date.parse(retryAt) > Date.now()) {
-            const shouldContinue = await waitForRetryUntil(retryAt);
-            if (shouldContinue && step < MAX_CALLS) continue;
-            if (shouldContinue) {
-              setMessage('이번 실행의 최대 호출 횟수에 도달했습니다. 연구 상태는 보존되어 있으니 다시 실행하면 이어서 진행합니다.');
-              break;
-            }
-            setMessage('사용자 요청으로 대기 중인 자동 재시도를 중지했습니다.');
-            break;
-          }
-
-          setMessage(
-            status.error ||
-            '연구가 일시 중지되었습니다. 오류 내용을 확인해 주세요.'
-          );
-          break;
-        }
-
-        if (status.progress.runStatus === 'FAILED') {
-          setMessage(
-            status.error ||
-            '연구가 실패했습니다. 오류 내용을 확인해 주세요.'
-          );
-          break;
-        }
-
-        if (stopRequested.current) {
-          setMessage('사용자 요청으로 반복 실행을 중지했습니다.');
-          break;
-        }
-
-        if (step === MAX_CALLS) {
-          setMessage(
-            '최대 호출 횟수에 도달했습니다. 상태를 확인하고 다시 실행해 주세요.'
-          );
-          break;
-        }
-
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-      }
+      setMonitoring(true);
+      setAutoRunning(true);
+      setMessage(result.message || '백그라운드 연구가 실행 중입니다.');
+      await loadStatus(id);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : '연구 실행 중 오류가 발생했습니다.'
-      );
-
-      try {
-        await loadStatus(id);
-      } catch {
-        // 상태 조회도 실패한 경우 기존 오류 메시지를 유지합니다.
-      }
-    } finally {
+      setMonitoring(false);
       setAutoRunning(false);
+      setError(err instanceof Error ? err.message : '백그라운드 연구를 시작하지 못했습니다.');
+    } finally {
       setLoading(false);
     }
   }
 
-  function stopResearch() {
-    stopRequested.current = true;
-    setMessage(
-      '중지 요청을 전달했습니다. 현재 진행 중인 서버 작업이 끝나면 반복 실행을 멈춥니다.'
-    );
+  async function stopResearch() {
+    const id = Number(cycleId);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+
+    setLoading(true);
+    setError('');
+    setMessage('서버에 안전한 중지 요청을 전달하고 있습니다.');
+
+    try {
+      const response = await fetch('/api/ai-research/background/pause', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cycleId: id }),
+      });
+      const result = await response.json();
+
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || '백그라운드 연구를 중지하지 못했습니다.');
+      }
+
+      setMonitoring(false);
+      setAutoRunning(false);
+      setMessage(result.message || '백그라운드 연구를 일시 중지했습니다.');
+      await loadStatus(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '중지 요청에 실패했습니다.');
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function runFinalTest() {
@@ -401,7 +369,7 @@ export default function AIResearchPage() {
 
           <button
             onClick={runResearch}
-            disabled={loading}
+            disabled={loading || autoRunning}
             className="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white disabled:opacity-50"
           >
             {autoRunning ? '연구 진행 중...' : '자동 연구 시작 / 이어서 실행'}
@@ -412,7 +380,7 @@ export default function AIResearchPage() {
               onClick={stopResearch}
               className="rounded-lg border border-red-600 px-4 py-2 text-red-700"
             >
-              반복 실행 중지
+              백그라운드 연구 중지
             </button>
           )}
 

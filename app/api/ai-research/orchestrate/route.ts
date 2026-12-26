@@ -42,6 +42,14 @@ function parseCycleId(value: unknown): string | null {
 
 function getProviderRetryDelayMs(errorMessage: string): number | null {
   const statusMatch = errorMessage.match(/HTTP\s+(408|429|500|502|503|504)/i);
+  const isTimeout =
+    /응답 시간이 초과|timed?\s*out|AbortError|ETIMEDOUT|ECONNRESET/i.test(
+      errorMessage,
+    );
+
+  // Gemini can time out without returning an HTTP status. Treat this as a
+  // transient provider failure so the paused research can resume safely.
+  if (!statusMatch && isTimeout) return 60_000;
   if (!statusMatch) return null;
 
   const status = Number(statusMatch[1]);
