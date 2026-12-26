@@ -35,6 +35,17 @@ type ResearchStatus = {
     passed: number;
     failed: number;
   }[];
+  reviews?: {
+    generation: number;
+    review: {
+      overall?: string;
+      ranking?: { id: string; score: number; reason: string }[];
+      commonFailures?: string[];
+      nextGeneration?: string[];
+      keepPrinciples?: string[];
+    };
+    created_at: string;
+  }[];
   error: string | null;
   providerStatus?: {
     code: string;
@@ -516,6 +527,43 @@ export default function AIResearchPage() {
               </div>
             )}
           </section>
+
+          {data.reviews && data.reviews.length > 0 && (
+            <section className="rounded-xl border p-5">
+              <h2 className="mb-4 text-lg font-semibold">Gemini 세대별 전략 평가</h2>
+              <div className="space-y-4">
+                {data.reviews.map((item) => (
+                  <div key={item.generation} className="border-b pb-4 last:border-b-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-semibold">{item.generation}세대 평가</h3>
+                      <span className="text-xs text-gray-500">{new Date(item.created_at).toLocaleString('ko-KR')}</span>
+                    </div>
+                    {item.review?.overall && <p className="mt-2 text-sm">{item.review.overall}</p>}
+                    {item.review?.ranking && item.review.ranking.length > 0 && (
+                      <div className="mt-2 space-y-1">
+                        {item.review.ranking.map((rank) => (
+                          <p key={rank.id} className="text-sm">
+                            <strong>{rank.id}</strong> · 점수 {rank.score}/100 · {rank.reason}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                    {item.review?.commonFailures && item.review.commonFailures.length > 0 && (
+                      <p className="mt-2 text-sm text-gray-600">공통 약점: {item.review.commonFailures.join(' / ')}</p>
+                    )}
+                    {item.review?.nextGeneration && item.review.nextGeneration.length > 0 && (
+                      <div className="mt-2 text-sm">
+                        <strong>다음 세대 개선 지시</strong>
+                        <ul className="ml-5 list-disc">
+                          {item.review.nextGeneration.map((tip, index) => <li key={index}>{tip}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {data.error && (
             <section className="rounded-xl border border-red-300 p-5">
