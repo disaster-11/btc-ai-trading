@@ -16,6 +16,7 @@ type ResearchStatus = {
     max_generations: number;
     current_step: string;
     last_error: string | null;
+    locked_until: string | null;
   } | null;
   progress: {
     currentGeneration: number;
@@ -117,6 +118,20 @@ export default function AIResearchPage() {
     return result;
   }
 
+  async function waitForRetryUntil(retryAt: string): Promise<boolean> {
+    const retryTime = Date.parse(retryAt);
+    if (!Number.isFinite(retryTime)) return false;
+
+    while (Date.now() < retryTime) {
+      if (stopRequested.current) return false;
+      const secondsLeft = Math.max(1, Math.ceil((retryTime - Date.now()) / 1000));
+      setMessage(`API 재시도 대기 중... 약 ${secondsLeft}초 후 자동으로 연구를 이어갑니다.`);
+      await new Promise((resolve) => setTimeout(resolve, Math.min(1000, retryTime - Date.now())));
+    }
+
+    return !stopRequested.current;
+  }
+
   async function runResearch() {
     const id = Number(cycleId);
 
@@ -142,7 +157,9 @@ export default function AIResearchPage() {
         return;
       }
 
-      for (let step = 1; step <= MAX_CALLS; step++) {
+      let step = 0;
+      while (step < MAX_CALLS) {
+        step += 1;
         if (stopRequested.current) {
           setMessage('사용자 요청으로 반복 실행을 중지했습니다.');
           break;
@@ -168,13 +185,30 @@ export default function AIResearchPage() {
           break;
         }
 
-        if (
-          status.progress.runStatus === 'FAILED' ||
-          status.progress.runStatus === 'PAUSED'
-        ) {
+        if (status.progress.runStatus === 'PAUSED') {
+          const retryAt = status.run?.locked_until;
+          if (retryAt && Date.parse(retryAt) > Date.now()) {
+            const shouldContinue = await waitForRetryUntil(retryAt);
+            if (shouldContinue && step < MAX_CALLS) continue;
+            if (shouldContinue) {
+              setMessage('이번 실행의 최대 호출 횟수에 도달했습니다. 연구 상태는 보존되어 있으니 다시 실행하면 이어서 진행합니다.');
+              break;
+            }
+            setMessage('사용자 요청으로 대기 중인 자동 재시도를 중지했습니다.');
+            break;
+          }
+
           setMessage(
             status.error ||
-            '연구가 일시 중지되었거나 실패했습니다. 오류 내용을 확인해 주세요.'
+            '연구가 일시 중지되었습니다. 오류 내용을 확인해 주세요.'
+          );
+          break;
+        }
+
+        if (status.progress.runStatus === 'FAILED') {
+          setMessage(
+            status.error ||
+            '연구가 실패했습니다. 오류 내용을 확인해 주세요.'
           );
           break;
         }

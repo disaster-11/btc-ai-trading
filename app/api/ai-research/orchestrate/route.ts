@@ -40,6 +40,24 @@ function parseCycleId(value: unknown): string | null {
   return null;
 }
 
+function getProviderRetryDelayMs(errorMessage: string): number | null {
+  const statusMatch = errorMessage.match(/HTTP\s+(408|429|500|502|503|504)/i);
+  if (!statusMatch) return null;
+
+  const status = Number(statusMatch[1]);
+  const retryMatch = errorMessage.match(/Please retry in\s+([\d.]+)s/i);
+  if (retryMatch) {
+    const seconds = Number(retryMatch[1]);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(15 * 60_000, Math.max(10_000, Math.ceil(seconds * 1000) + 2_000));
+    }
+  }
+
+  if (status === 429) return 60_000;
+  if (status === 503) return 90_000;
+  return 30_000;
+}
+
 async function callInternalApi(
   origin: string,
   path: string,
@@ -247,6 +265,24 @@ export async function POST(request: NextRequest) {
         throw new Error(
           '자동 연구 실행 정보를 찾을 수 없습니다.',
         );
+      }
+
+      const lockedUntil = current[0].locked_until
+        ? new Date(current[0].locked_until).getTime()
+        : 0;
+
+      if (
+        current[0].status === 'PAUSED' &&
+        Number.isFinite(lockedUntil) &&
+        lockedUntil > Date.now()
+      ) {
+        return response({
+          success: true,
+          message: 'API 재시도 대기 시간이 남아 있습니다. 예정 시각에 자동으로 이어서 실행합니다.',
+          status: 'PAUSED',
+          retryAt: new Date(lockedUntil).toISOString(),
+          run: current[0],
+        });
       }
 
       return response(
@@ -482,20 +518,23 @@ export async function POST(request: NextRequest) {
       error,
     );
 
+    const errorMessage =
+      error instanceof Error ? error.message : 'Unknown error';
+    const retryDelayMs = getProviderRetryDelayMs(errorMessage);
+
     if (cycleId && lockAcquired) {
       try {
         await sql`
           UPDATE ai_research_runs
           SET
             status = 'PAUSED',
-            last_error = ${
-              error instanceof Error
-                ? error.message.slice(0, 2000)
-                : 'Unknown error'
-            },
+            last_error = ${errorMessage.slice(0, 2000)},
             attempt_count = attempt_count + 1,
             last_heartbeat_at = NOW(),
-            locked_until = NULL,
+            locked_until = CASE
+              WHEN ${retryDelayMs}::int IS NULL THEN NULL
+              ELSE NOW() + (${retryDelayMs}::int * INTERVAL '1 millisecond')
+            END,
             updated_at = NOW()
           WHERE cycle_id = ${cycleId}
             AND status = 'RUNNING'
@@ -508,14 +547,23 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    if (retryDelayMs !== null) {
+      return response({
+        success: true,
+        message: 'Gemini 제공자 제한 또는 일시 장애가 발생했습니다. 대기 시각을 저장했으며 자동 재시도를 예약했습니다.',
+        status: 'PAUSED',
+        error: errorMessage,
+        retryAt: new Date(Date.now() + retryDelayMs).toISOString(),
+        retryDelayMs,
+        resumable: true,
+      });
+    }
+
     return response(
       {
         success: false,
         message: '자동 연구 단계에서 오류가 발생했습니다.',
-        error:
-          error instanceof Error
-            ? error.message
-            : 'Unknown error',
+        error: errorMessage,
         resumable: true,
       },
       500,
