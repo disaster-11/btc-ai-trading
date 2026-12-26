@@ -20,8 +20,19 @@ export async function GET(request: NextRequest) {
     }
 
     const sql = getDatabase();
+    await sql`
+      CREATE TABLE IF NOT EXISTS ai_research_generation_reviews (
+        cycle_id TEXT NOT NULL,
+        generation INTEGER NOT NULL,
+        review JSONB NOT NULL,
+        compact_input JSONB NOT NULL,
+        model TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (cycle_id, generation)
+      )
+    `;
 
-    const [cycleRows, runRows, candidateRows, evaluationRows] =
+    const [cycleRows, runRows, candidateRows, evaluationRows, reviewRows] =
       await Promise.all([
         sql`
           SELECT
@@ -76,6 +87,12 @@ export async function GET(request: NextRequest) {
           GROUP BY evaluation_stage, dataset_role
           ORDER BY evaluation_stage, dataset_role
         `,
+        sql`
+          SELECT generation, review, created_at
+          FROM ai_research_generation_reviews
+          WHERE cycle_id = ${String(cycleId)}
+          ORDER BY generation ASC
+        `,
       ]);
 
     if (cycleRows.length === 0) {
@@ -129,6 +146,7 @@ export async function GET(request: NextRequest) {
         byStatus: candidateCounts,
       },
       evaluations: evaluationRows,
+      reviews: reviewRows,
       error: run?.last_error ?? null,
     });
   } catch (error) {
