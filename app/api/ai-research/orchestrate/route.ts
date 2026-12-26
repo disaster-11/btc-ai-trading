@@ -40,28 +40,32 @@ function parseCycleId(value: unknown): string | null {
   return null;
 }
 
+function isGeminiDailyQuotaError(message: string): boolean {
+  return /free.?tier|per.?day|daily|quota|requests?\s*per\s*(day|minute)|limit\s*(exceeded|exhausted)|exceeded.{0,40}(quota|limit)|quota.{0,40}(exceeded|exhausted)|resource_exhausted/i.test(message);
+}
+
 function getProviderRetryDelayMs(errorMessage: string): number | null {
   const statusMatch = errorMessage.match(/HTTP\s+(408|429|500|502|503|504)/i);
-  const isTimeout =
-    /응답 시간이 초과|timed?\s*out|AbortError|ETIMEDOUT|ECONNRESET/i.test(
-      errorMessage,
-    );
-
-  // Gemini can time out without returning an HTTP status. Treat this as a
-  // transient provider failure so the paused research can resume safely.
+  const isTimeout = /응답 시간이 초과|timed?\s*out|AbortError|ETIMEDOUT|ECONNRESET/i.test(errorMessage);
   if (!statusMatch && isTimeout) return 60_000;
   if (!statusMatch) return null;
-
   const status = Number(statusMatch[1]);
-  const retryMatch = errorMessage.match(/Please retry in\s+([\d.]+)s/i);
-  if (retryMatch) {
-    const seconds = Number(retryMatch[1]);
-    if (Number.isFinite(seconds) && seconds >= 0) {
-      return Math.min(15 * 60_000, Math.max(10_000, Math.ceil(seconds * 1000) + 2_000));
-    }
-  }
 
-  if (status === 429) return 60_000;
+  // Gemini may report cooldowns as "23h 6m 27s", not just seconds.
+  const duration = errorMessage.match(/Please retry in\s+((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
+  if (duration?.[1]) {
+    const parts = duration[1].match(/([\d.]+)\s*([hms])/gi) ?? [];
+    const milliseconds = parts.reduce((sum, part) => {
+      const match = part.match(/([\d.]+)\s*([hms])/i);
+      if (!match) return sum;
+      const amount = Number(match[1]);
+      const unit = match[2].toLowerCase();
+      return sum + amount * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : 1_000);
+    }, 0);
+    if (milliseconds > 0) return Math.min(48 * 60 * 60_000, Math.max(10_000, Math.ceil(milliseconds) + 5_000));
+  }
+  if (status === 429 && isGeminiDailyQuotaError(errorMessage)) return 24 * 60 * 60_000;
+  if (status === 429) return 5 * 60_000;
   if (status === 503) return 90_000;
   return 30_000;
 }
@@ -448,6 +452,9 @@ export async function POST(request: NextRequest) {
         '현재 세대의 전략 평가가 완료되지 않았습니다.',
       );
     }
+
+    // One compact Gemini review per generation; the endpoint reuses persisted reviews.
+    await callInternalApi(origin, '/api/ai-research/review', { cycleId, generation });
 
     if (generation < maxGenerations) {
       const nextGeneration = generation + 1;

@@ -35,7 +35,28 @@ type ResearchStatus = {
     passed: number;
     failed: number;
   }[];
+  reviews?: {
+    generation: number;
+    review: {
+      overall?: string;
+      ranking?: { id: string; score: number; reason: string }[];
+      commonFailures?: string[];
+      nextGeneration?: string[];
+      keepPrinciples?: string[];
+    };
+    created_at: string;
+  }[];
   error: string | null;
+  providerStatus?: {
+    code: string;
+    label: string;
+    detail: string;
+    retryAt: string | null;
+  };
+  geminiUsage?: {
+    requestCount: number;
+    plannedCalls: number;
+  };
 };
 
 
@@ -446,6 +467,39 @@ export default function AIResearchPage() {
             </div>
           </section>
 
+          {data.geminiUsage && (
+            <section className="rounded-xl border p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-semibold">이번 연구 Gemini 호출 시도</h2>
+                <span className="font-semibold tabular-nums">{data.geminiUsage.requestCount} / {data.geminiUsage.plannedCalls}회</span>
+              </div>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-gray-200">
+                <div className="h-full rounded-full bg-blue-600" style={{ width: `${Math.min(100, data.geminiUsage.requestCount / data.geminiUsage.plannedCalls * 100)}%` }} />
+              </div>
+              <p className="mt-2 text-xs text-gray-500">
+                5세대 × (전략 생성 1회 + 세대 평가 1회)의 기본 계획 시도 횟수입니다. 성공·실패와 관계없이 Gemini 호출을 시도할 때마다 증가하며, 실제 무료 제공자 한도와는 별도입니다.
+              </p>
+            </section>
+          )}
+
+          {data.providerStatus && (
+            <section className={`rounded-xl border p-5 ${data.providerStatus.code === 'DAILY_LIMIT' || data.providerStatus.code === 'RATE_LIMIT' ? 'border-amber-400 bg-amber-50' : 'bg-gray-50'}`}>
+              <h2 className="font-semibold">Gemini API / 무료 한도 상태</h2>
+              <p className="mt-2 font-medium">{data.providerStatus.label}</p>
+              <p className="mt-1 text-sm text-gray-600">{data.providerStatus.detail}</p>
+              {data.providerStatus.retryAt && (
+                <p className="mt-2 text-sm">
+                  자동 재시도 예정: {new Date(data.providerStatus.retryAt).toLocaleString('ko-KR')}
+                </p>
+              )}
+              {data.providerStatus.code === 'DAILY_LIMIT' && (
+                <p className="mt-2 text-sm font-medium text-amber-800">
+                  무료 일일 요청 한도가 소진됐습니다. 한도 복구 전에는 Gemini를 다시 호출하지 않습니다.
+                </p>
+              )}
+            </section>
+          )}
+
           <section className="rounded-xl border p-5">
             <h2 className="mb-4 text-lg font-semibold">전략 현황</h2>
 
@@ -492,6 +546,43 @@ export default function AIResearchPage() {
               </div>
             )}
           </section>
+
+          {data.reviews && data.reviews.length > 0 && (
+            <section className="rounded-xl border p-5">
+              <h2 className="mb-4 text-lg font-semibold">Gemini 세대별 전략 평가</h2>
+              <div className="space-y-4">
+                {data.reviews.map((item) => (
+                  <div key={item.generation} className="border-b pb-4 last:border-b-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-semibold">{item.generation}세대 평가</h3>
+                      <span className="text-xs text-gray-500">{new Date(item.created_at).toLocaleString('ko-KR')}</span>
+                    </div>
+                    {item.review?.overall && <p className="mt-2 text-sm">{item.review.overall}</p>}
+                    {item.review?.ranking && item.review.ranking.length > 0 && (
+                      <div className="mt-2 space-y-1">
+                        {item.review.ranking.map((rank) => (
+                          <p key={rank.id} className="text-sm">
+                            <strong>{rank.id}</strong> · 점수 {rank.score}/100 · {rank.reason}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                    {item.review?.commonFailures && item.review.commonFailures.length > 0 && (
+                      <p className="mt-2 text-sm text-gray-600">공통 약점: {item.review.commonFailures.join(' / ')}</p>
+                    )}
+                    {item.review?.nextGeneration && item.review.nextGeneration.length > 0 && (
+                      <div className="mt-2 text-sm">
+                        <strong>다음 세대 개선 지시</strong>
+                        <ul className="ml-5 list-disc">
+                          {item.review.nextGeneration.map((tip, index) => <li key={index}>{tip}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {data.error && (
             <section className="rounded-xl border border-red-300 p-5">

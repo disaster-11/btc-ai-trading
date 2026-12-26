@@ -1,6 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
+import { recordGeminiResearchRequest } from '../../../../lib/gemini-usage';
 import {
   STRATEGY_SPEC_VERSION,
   validateStrategySpec,
@@ -159,6 +160,7 @@ function getRetryDelayMs(
 async function requestGeminiWithRetry(
   apiKey: string,
   requestPayload: Record<string, unknown>,
+  cycleId: string,
 ): Promise<string> {
   const url =
     `https://generativelanguage.googleapis.com/v1beta/models/` +
@@ -180,6 +182,7 @@ async function requestGeminiWithRetry(
         `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}`,
       );
 
+      await recordGeminiResearchRequest(cycleId);
       const response = await fetch(url, {
         method: 'POST',
         headers: {
@@ -215,8 +218,12 @@ async function requestGeminiWithRetry(
           detail,
         );
 
+        // A 429 consumes quota too. Do not immediately spend another request
+        // when the provider has already told us to wait; the durable workflow
+        // records the cooldown and resumes later.
         if (
           !isRetryableStatus(response.status) ||
+          response.status === 429 ||
           attempt === GEMINI_MAX_ATTEMPTS
         ) {
           throw new Error(lastError);
@@ -781,12 +788,42 @@ export async function POST(request: NextRequest) {
       }));
     }
 
-    const systemInstruction = buildSystemInstruction(
+    let systemInstruction = buildSystemInstruction(
       cycle.timeframe,
       candidateCount,
       generation,
       parents,
     );
+
+    if (generation > 1) {
+      await sql`
+        CREATE TABLE IF NOT EXISTS ai_research_generation_reviews (
+          cycle_id TEXT NOT NULL,
+          generation INTEGER NOT NULL,
+          review JSONB NOT NULL,
+          compact_input JSONB NOT NULL,
+          model TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (cycle_id, generation)
+        )
+      `;
+      const priorReviewRows = await sql`
+        SELECT review
+        FROM ai_research_generation_reviews
+        WHERE cycle_id = ${cycleId}
+          AND generation = ${generation - 1}
+        LIMIT 1
+      `;
+      if (priorReviewRows.length > 0) {
+        systemInstruction += `
+
+이전 세대 Gemini 종합 평가(압축본):
+${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
+
+위 평가의 개선 지시를 참고하되, 맹목적으로 따르지 말고 전략 규칙과 백테스트 근거에 맞는 후보를 생성하라.
+`;
+      }
+    }
 
     await sql`
       UPDATE ai_research_cycles
@@ -820,6 +857,7 @@ export async function POST(request: NextRequest) {
     const responseText = await requestGeminiWithRetry(
       apiKey,
       requestPayload,
+      cycleId,
     );
 
     let geminiData: {
