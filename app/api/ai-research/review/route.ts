@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
+import { recordGeminiResearchRequest } from '../../../../lib/gemini-usage';
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
 export const runtime = 'nodejs';
@@ -115,6 +116,7 @@ export async function POST(request: NextRequest) {
       '전략 규칙은 압축되어 있다. entry의 각 항목은 [좌변,연산자,우변]이다.',
       JSON.stringify({ generation, timeframe: cycleRows[0].timeframe, candidates: compact }),
     ].join('\n');
+    await recordGeminiResearchRequest(cycleId);
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
