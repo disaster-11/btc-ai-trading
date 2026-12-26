@@ -97,9 +97,9 @@ export async function GET(request: NextRequest) {
     const run = runRows[0] ?? null;
 
     const lastError = typeof run?.last_error === 'string' ? run.last_error : '';
-    const dailyLimit = /per.?day|daily|requests per day|free.?tier.*limit|quota.*exceeded/i.test(lastError);
-    const rateLimit = /HTTP\\s+429|rate.?limit|RESOURCE_EXHAUSTED/i.test(lastError);
-    const overloaded = /HTTP\\s+503|high demand|overloaded|over capacity/i.test(lastError);
+    const dailyLimit = /free.?tier.*(requests|quota)|requests.*per.?day|per.?day|daily|quota.*exceeded/i.test(lastError);
+    const rateLimit = /HTTP\s+429|rate.?limit|RESOURCE_EXHAUSTED/i.test(lastError);
+    const overloaded = /HTTP\s+503|high demand|overloaded|over capacity/i.test(lastError);
     const providerStatus = dailyLimit
       ? { code: 'DAILY_LIMIT', label: 'Gemini 무료 일일 한도 소진', detail: '한도 초기화까지 대기 중입니다. 불필요한 재호출은 하지 않습니다.', retryAt: run?.locked_until ?? null }
       : rateLimit
