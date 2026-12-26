@@ -41,18 +41,18 @@ function parseCycleId(value: unknown): string | null {
 }
 
 function getProviderRetryDelayMs(errorMessage: string): number | null {
-  const statusMatch = errorMessage.match(/HTTP\\s+(408|429|500|502|503|504)/i);
-  const isTimeout = /응답 시간이 초과|timed?\\s*out|AbortError|ETIMEDOUT|ECONNRESET/i.test(errorMessage);
+  const statusMatch = errorMessage.match(/HTTP\s+(408|429|500|502|503|504)/i);
+  const isTimeout = /응답 시간이 초과|timed?\s*out|AbortError|ETIMEDOUT|ECONNRESET/i.test(errorMessage);
   if (!statusMatch && isTimeout) return 60_000;
   if (!statusMatch) return null;
   const status = Number(statusMatch[1]);
 
   // Gemini may report cooldowns as "23h 6m 27s", not just seconds.
-  const duration = errorMessage.match(/Please retry in\\s+((?:\\d+\\s*h)?\\s*(?:\\d+\\s*m)?\\s*(?:[\\d.]+\\s*s)?)/i);
+  const duration = errorMessage.match(/Please retry in\s+((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
   if (duration?.[1]) {
-    const parts = duration[1].match(/([\\d.]+)\\s*([hms])/gi) ?? [];
+    const parts = duration[1].match(/([\d.]+)\s*([hms])/gi) ?? [];
     const milliseconds = parts.reduce((sum, part) => {
-      const match = part.match(/([\\d.]+)\\s*([hms])/i);
+      const match = part.match(/([\d.]+)\s*([hms])/i);
       if (!match) return sum;
       const amount = Number(match[1]);
       const unit = match[2].toLowerCase();
@@ -60,7 +60,7 @@ function getProviderRetryDelayMs(errorMessage: string): number | null {
     }, 0);
     if (milliseconds > 0) return Math.min(48 * 60 * 60_000, Math.max(10_000, Math.ceil(milliseconds) + 5_000));
   }
-  if (status === 429 && /per.?day|daily|requests per day|free.?tier.*limit|quota.*exceeded/i.test(errorMessage)) return 24 * 60 * 60_000;
+  if (status === 429 && /free.?tier.*(requests|quota)|requests.*per.?day|per.?day|daily|quota.*exceeded/i.test(errorMessage)) return 24 * 60 * 60_000;
   if (status === 429) return 5 * 60_000;
   if (status === 503) return 90_000;
   return 30_000;
