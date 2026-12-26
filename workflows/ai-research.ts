@@ -107,7 +107,12 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
         continue;
       }
 
-      return { status: 'PAUSED', cycleId, error: state.lastError };
+      // A non-null lock timestamp that has expired represents a provider
+      // cooldown that is ready to retry. A null lock means manual pause or
+      // a non-retryable error and must remain stopped.
+      if (!state.lockedUntil) {
+        return { status: 'PAUSED', cycleId, error: state.lastError };
+      }
     }
 
     // A previous browser session or an interrupted request may still own the DB lock.
