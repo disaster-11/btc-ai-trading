@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
     const body: unknown = await request.json();
     const cycleId = body && typeof body === 'object' ? String((body as Record<string, unknown>).cycleId ?? '') : '';
     const generation = Number(body && typeof body === 'object' ? (body as Record<string, unknown>).generation : NaN);
-    if (!/^[1-9]\\d*$/.test(cycleId) || !Number.isInteger(generation) || generation < 1 || generation > 5) {
+    if (!/^[1-9]\d*$/.test(cycleId) || !Number.isInteger(generation) || generation < 1 || generation > 5) {
       return NextResponse.json({ success: false, error: '올바른 cycleId와 generation이 필요합니다.' }, { status: 400 });
     }
     const apiKey = process.env.GEMINI_API_KEY;
