@@ -470,14 +470,14 @@ export default function AIResearchPage() {
           {data.geminiUsage && (
             <section className="rounded-xl border p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-semibold">이번 연구 Gemini 요청</h2>
+                <h2 className="font-semibold">이번 연구 Gemini 호출 시도</h2>
                 <span className="font-semibold tabular-nums">{data.geminiUsage.requestCount} / {data.geminiUsage.plannedCalls}회</span>
               </div>
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-gray-200">
                 <div className="h-full rounded-full bg-blue-600" style={{ width: `${Math.min(100, data.geminiUsage.requestCount / data.geminiUsage.plannedCalls * 100)}%` }} />
               </div>
               <p className="mt-2 text-xs text-gray-500">
-                5세대 × (전략 생성 1회 + 세대 평가 1회)의 기본 계획 호출 수입니다. 이 카운터는 기능 적용 이후 요청부터 집계하며, 실제 무료 제공자 한도와는 별도입니다.
+                5세대 × (전략 생성 1회 + 세대 평가 1회)의 기본 계획 시도 횟수입니다. 성공·실패와 관계없이 Gemini 호출을 시도할 때마다 증가하며, 실제 무료 제공자 한도와는 별도입니다.
               </p>
             </section>
           )}
