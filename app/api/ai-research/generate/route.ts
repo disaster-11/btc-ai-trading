@@ -1,6 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
+import { recordGeminiResearchRequest } from '../../../../lib/gemini-usage';
 import {
   STRATEGY_SPEC_VERSION,
   validateStrategySpec,
@@ -851,6 +852,7 @@ ${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
       },
     };
 
+    await recordGeminiResearchRequest(cycleId);
     const responseText = await requestGeminiWithRetry(
       apiKey,
       requestPayload,
