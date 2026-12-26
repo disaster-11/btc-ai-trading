@@ -18,7 +18,7 @@ export const maxDuration = 180;
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_CANDIDATES = 3;
 const MAX_GENERATION = 5;
-const GEMINI_MAX_ATTEMPTS = 2;
+const GEMINI_MAX_ATTEMPTS = 3;
 const GEMINI_ATTEMPT_TIMEOUT_MS = 45_000;
 
 type ResearchCycle = {
@@ -119,11 +119,41 @@ function strategyFingerprint(strategy: StrategySpec): string {
 function isRetryableStatus(status: number): boolean {
   return (
     status === 408 ||
+    status === 429 ||
     status === 500 ||
     status === 502 ||
     status === 503 ||
     status === 504
   );
+}
+
+function getRetryDelayMs(
+  response: Response,
+  responseText: string,
+  attempt: number,
+): number {
+  const retryAfter = response.headers.get('retry-after');
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.ceil(seconds * 1000) + 1000;
+    }
+
+    const retryAt = Date.parse(retryAfter);
+    if (Number.isFinite(retryAt)) {
+      return Math.max(1000, retryAt - Date.now() + 1000);
+    }
+  }
+
+  const bodyDelay = responseText.match(/Please retry in\s+([\d.]+)s/i);
+  if (bodyDelay) {
+    const seconds = Number(bodyDelay[1]);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.ceil(seconds * 1000) + 1000;
+    }
+  }
+
+  return Math.min(60_000, 10_000 * attempt);
 }
 
 async function requestGeminiWithRetry(
@@ -143,6 +173,7 @@ async function requestGeminiWithRetry(
       () => controller.abort(),
       GEMINI_ATTEMPT_TIMEOUT_MS,
     );
+    let delayMs = attempt === 1 ? 2000 : 5000;
 
     try {
       console.log(
@@ -190,6 +221,10 @@ async function requestGeminiWithRetry(
         ) {
           throw new Error(lastError);
         }
+
+        if (response.status === 429) {
+          delayMs = getRetryDelayMs(response, responseText, attempt);
+        }
       } else {
         return responseText;
       }
@@ -229,8 +264,6 @@ async function requestGeminiWithRetry(
     } finally {
       clearTimeout(timeout);
     }
-
-    const delayMs = attempt === 1 ? 2000 : 5000;
 
     console.log(
       `Gemini retry scheduled after ${delayMs}ms`,
