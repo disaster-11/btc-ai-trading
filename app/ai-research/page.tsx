@@ -189,7 +189,11 @@ export default function AIResearchPage() {
           const retryAt = status.run?.locked_until;
           if (retryAt && Date.parse(retryAt) > Date.now()) {
             const shouldContinue = await waitForRetryUntil(retryAt);
-            if (shouldContinue) continue;
+            if (shouldContinue && step < MAX_CALLS) continue;
+            if (shouldContinue) {
+              setMessage('이번 실행의 최대 호출 횟수에 도달했습니다. 연구 상태는 보존되어 있으니 다시 실행하면 이어서 진행합니다.');
+              break;
+            }
             setMessage('사용자 요청으로 대기 중인 자동 재시도를 중지했습니다.');
             break;
           }
