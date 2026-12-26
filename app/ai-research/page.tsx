@@ -151,23 +151,6 @@ export default function AIResearchPage() {
     return result as ResearchStatus;
   }
 
-  async function runOneStep(id: number) {
-    const response = await fetch('/api/ai-research/orchestrate', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ cycleId: id }),
-    });
-
-    const result = await response.json();
-
-    if (!response.ok) {
-      throw new Error(result.error || '연구 단계 실행에 실패했습니다.');
-    }
-
-    return result;
-  }
 
   async function runResearch() {
     const id = Number(cycleId);
