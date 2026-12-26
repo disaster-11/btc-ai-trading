@@ -86,8 +86,18 @@ export async function GET(request: NextRequest) {
         ORDER BY generation ASC
       `;
     } catch {
-      // The additive review table is created on the first review step.
-      // Older cycles may not have reached that step yet.
+      // Older cycles may not have reached their first AI review yet.
+    }
+
+    let geminiRequestCount = 0;
+    try {
+      const usageRows = await sql`
+        SELECT request_count FROM ai_research_gemini_usage
+        WHERE cycle_id = ${String(cycleId)} LIMIT 1
+      `;
+      geminiRequestCount = Number(usageRows[0]?.request_count ?? 0);
+    } catch {
+      // The usage table is created on the first Gemini request.
     }
 
     if (cycleRows.length === 0) {
@@ -142,6 +152,7 @@ export async function GET(request: NextRequest) {
       },
       evaluations: evaluationRows,
       reviews: reviewRows,
+      geminiUsage: { requestCount: geminiRequestCount, plannedCalls: 10 },
       error: run?.last_error ?? null,
     });
   } catch (error) {
