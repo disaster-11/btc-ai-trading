@@ -789,6 +789,17 @@ export async function POST(request: NextRequest) {
     );
 
     if (generation > 1) {
+      await sql`
+        CREATE TABLE IF NOT EXISTS ai_research_generation_reviews (
+          cycle_id TEXT NOT NULL,
+          generation INTEGER NOT NULL,
+          review JSONB NOT NULL,
+          compact_input JSONB NOT NULL,
+          model TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (cycle_id, generation)
+        )
+      `;
       const priorReviewRows = await sql`
         SELECT review
         FROM ai_research_generation_reviews
