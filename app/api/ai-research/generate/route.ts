@@ -647,7 +647,12 @@ export async function POST(request: NextRequest) {
             COALESCE(e.rejection_reason, c.rejection_reason) AS rejection_reason
           FROM ai_strategy_candidates c
           LEFT JOIN LATERAL (
-            SELECT metrics, passed, rejection_reason
+            SELECT
+              metrics,
+              passed,
+              rejection_reason,
+              profit_factor,
+              total_return_pct
             FROM ai_strategy_evaluations
             WHERE candidate_id = c.id
               AND dataset_role = 'TRAIN'
