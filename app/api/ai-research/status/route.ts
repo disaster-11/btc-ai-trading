@@ -119,7 +119,7 @@ export async function GET(request: NextRequest) {
     const run = runRows[0] ?? null;
 
     const lastError = typeof run?.last_error === 'string' ? run.last_error : '';
-    const dailyLimit = /free.?tier.*(requests|quota)|requests.*per.?day|per.?day|daily|quota.*exceeded/i.test(lastError);
+    const dailyLimit = /free.?tier|per.?day|daily|quota|requests?\s*per\s*(day|minute)|limit\s*(exceeded|exhausted)|exceeded.{0,40}(quota|limit)|quota.{0,40}(exceeded|exhausted)|resource_exhausted/i.test(lastError);
     const rateLimit = /HTTP\s+429|rate.?limit|RESOURCE_EXHAUSTED/i.test(lastError);
     const overloaded = /HTTP\s+503|high demand|overloaded|over capacity/i.test(lastError);
     const providerStatus = dailyLimit
