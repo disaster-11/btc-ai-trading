@@ -275,6 +275,27 @@ async function requestGeminiWithRetry(
   throw new Error(lastError);
 }
 
+function compactMetrics(metrics: Record<string, unknown>): Record<string, unknown> {
+  const allowedKeys = [
+    'totalReturnPct',
+    'maxDrawdownPct',
+    'winRate',
+    'profitFactor',
+    'totalTrades',
+    'totalFees',
+    'slippageCost',
+  ] as const;
+
+  const compact: Record<string, unknown> = {};
+  for (const key of allowedKeys) {
+    const value = metrics[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      compact[key] = value;
+    }
+  }
+  return compact;
+}
+
 function buildSystemInstruction(
   timeframe: string,
   candidateCount: number,
@@ -393,11 +414,11 @@ ${JSON.stringify(parents.map((parent, index) => ({
     parentIndex: index + 1,
     strategyName: parent.strategy_name,
     strategyType: parent.strategy_type,
-    hypothesis: parent.hypothesis,
+    hypothesis: parent.hypothesis?.slice(0, 500) ?? null,
     entry: parent.entry_rules,
     exit: parent.exit_rules,
-    trainMetrics: parent.train_metrics,
-    rejectionReason: parent.rejection_reason,
+    trainMetrics: compactMetrics(parent.train_metrics),
+    rejectionReason: parent.rejection_reason?.slice(0, 500) ?? null,
   })))}
 
 출력 형식:
@@ -435,11 +456,11 @@ ${JSON.stringify(parents.map((parent, index) => ({
     parentIndex: index + 1,
     strategyName: parent.strategy_name,
     strategyType: parent.strategy_type,
-    hypothesis: parent.hypothesis,
-    parameters: parent.parameters,
+    hypothesis: parent.hypothesis?.slice(0, 500) ?? null,
+    parameters: { direction: parent.parameters.direction, risk: parent.parameters.risk },
     entry: parent.entry_rules,
     exit: parent.exit_rules,
-    trainMetrics: parent.train_metrics,
+    trainMetrics: compactMetrics(parent.train_metrics),
   })))}
 
 출력 형식:
