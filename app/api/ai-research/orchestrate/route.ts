@@ -10,7 +10,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
-const MAX_GENERATIONS = 2;
+const MAX_GENERATIONS = 5;
 const LOCK_MINUTES = 10;
 
 function response(
@@ -270,8 +270,9 @@ export async function POST(request: NextRequest) {
       !Number.isInteger(generation) ||
       !Number.isInteger(maxGenerations) ||
       generation < 1 ||
-      generation > MAX_GENERATIONS ||
-      maxGenerations !== MAX_GENERATIONS
+      maxGenerations < 1 ||
+      maxGenerations > MAX_GENERATIONS ||
+      generation > maxGenerations
     ) {
       throw new Error(
         '자동 연구 세대 설정이 올바르지 않습니다.',
@@ -469,7 +470,7 @@ export async function POST(request: NextRequest) {
 
     return response({
       success: true,
-      message: '2세대 자동 전략 연구가 완료되었습니다.',
+      message: `${maxGenerations}세대 자동 전략 연구가 완료되었습니다.`,
       cycleId,
       completedGeneration: generation,
       status: 'COMPLETED',

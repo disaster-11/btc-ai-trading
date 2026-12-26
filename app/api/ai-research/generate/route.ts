@@ -17,7 +17,7 @@ export const maxDuration = 180;
 
 const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_CANDIDATES = 3;
-const MAX_GENERATION = 2;
+const MAX_GENERATION = 5;
 const GEMINI_MAX_ATTEMPTS = 2;
 const GEMINI_ATTEMPT_TIMEOUT_MS = 45_000;
 
@@ -435,7 +435,7 @@ export async function POST(request: NextRequest) {
       generationValue > MAX_GENERATION
     ) {
       return jsonResponse(
-        { success: false, error: '세대는 1~2 사이의 정수여야 합니다.' },
+        { success: false, error: '세대는 1~5 사이의 정수여야 합니다.' },
         400,
       );
     }
