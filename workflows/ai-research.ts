@@ -133,8 +133,8 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
       }
 
       const waitSeconds = secondsUntil(state?.lockedUntil ?? null);
-      if (state?.status === 'PAUSED' && waitSeconds > 0) {
-        await sleep(`${waitSeconds}s`);
+      if (state?.status === 'PAUSED' && state.lockedUntil) {
+        if (waitSeconds > 0) await sleep(`${waitSeconds}s`);
         continue;
       }
 
