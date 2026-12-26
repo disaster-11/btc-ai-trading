@@ -82,9 +82,7 @@ export default function AIResearchPage() {
           const runStatus = status.progress?.runStatus;
           const retryAt = status.run?.locked_until;
           const waitingForRetry =
-            runStatus === 'PAUSED' &&
-            retryAt &&
-            Date.parse(retryAt) > Date.now();
+            runStatus === 'PAUSED' && Boolean(retryAt);
           const isActive =
             runStatus === 'RUNNING' ||
             runStatus === 'CREATED' ||
