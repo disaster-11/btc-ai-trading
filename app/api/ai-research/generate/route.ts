@@ -215,8 +215,12 @@ async function requestGeminiWithRetry(
           detail,
         );
 
+        // A 429 consumes quota too. Do not immediately spend another request
+        // when the provider has already told us to wait; the durable workflow
+        // records the cooldown and resumes later.
         if (
           !isRetryableStatus(response.status) ||
+          response.status === 429 ||
           attempt === GEMINI_MAX_ATTEMPTS
         ) {
           throw new Error(lastError);
