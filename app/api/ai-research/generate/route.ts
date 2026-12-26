@@ -40,6 +40,8 @@ type ParentCandidate = {
   entry_rules: Record<string, unknown>;
   exit_rules: Record<string, unknown>;
   train_metrics: Record<string, unknown>;
+  train_passed: boolean;
+  rejection_reason: string | null;
 };
 
 type GeneratedItem = {
@@ -333,6 +335,50 @@ ${baseRules}
 `;
   }
 
+  const hasPassingParents = parents.some((parent) => parent.train_passed);
+
+  if (!hasPassingParents) {
+    return `
+${baseRules}
+
+현재는 ${generation}세대다. 이전 세대에는 TRAIN 평가 통과 전략이 없다.
+아래 전략들은 개선의 직접적인 부모가 아니라 실패 원인을 분석하기 위한 참고 사례다.
+
+새로운 탐색 원칙:
+1. 실패한 전략의 규칙을 그대로 복제하거나 이름만 바꾸지 않는다.
+2. 각 실패 사유와 TRAIN 지표를 분석해 무엇이 작동하지 않았는지 가설을 세운다.
+3. 실패한 접근과 다른 시장 원리, 지표 조합 또는 진입 구조를 사용해 새로운 전략을 설계한다.
+4. 후보끼리 서로 다른 전략 유형이나 진입 논리를 사용해 탐색 범위를 넓힌다.
+5. 과도한 조건 추가와 지나친 파라미터 최적화를 피한다.
+6. 출력의 parentIndex는 참고한 실패 사례 번호다. 계보 기록용이며, 해당 전략을 그대로 개선하거나 복제하라는 뜻이 아니다.
+7. TRAIN 결과는 과거 데이터의 참고 정보일 뿐 미래 성과를 보장하지 않는다.
+8. VALIDATION 및 TEST 결과는 제공되지 않으며 추측해서는 안 된다.
+9. 모든 후보는 현재 연구의 동일한 instrument와 timeframe을 사용한다.
+
+이전 세대 실패 사례:
+${JSON.stringify(parents.map((parent, index) => ({
+    parentIndex: index + 1,
+    strategyName: parent.strategy_name,
+    strategyType: parent.strategy_type,
+    hypothesis: parent.hypothesis,
+    entry: parent.entry_rules,
+    exit: parent.exit_rules,
+    trainMetrics: parent.train_metrics,
+    rejectionReason: parent.rejection_reason,
+  })))}
+
+출력 형식:
+{
+  "candidates": [
+    {
+      "parentIndex": 1,
+      "strategy": 전략 객체
+    }
+  ]
+}
+`;
+  }
+
   return `
 ${baseRules}
 
@@ -341,7 +387,7 @@ ${baseRules}
 아래 부모 전략과 TRAIN 평가 결과를 참고해 개선 전략을 생성한다.
 
 개선 원칙:
-1. 각 후보는 부모 전략 중 하나를 기반으로 개선한다.
+1. 각 후보는 TRAIN 평가를 통과한 부모 전략 중 하나를 기반으로 개선한다.
 2. 출력의 parentIndex는 아래 부모 목록의 1부터 시작하는 번호다.
 3. 부모의 진입 조건, 청산 조건, 위험 설정 중 최소 하나를 실질적으로 개선한다.
 4. 부모 전략을 이름만 바꾸거나 숫자만 미세하게 바꿔 복제하지 않는다.
@@ -582,14 +628,71 @@ export async function POST(request: NextRequest) {
         entry_rules: isRecord(row.entry_rules) ? row.entry_rules : {},
         exit_rules: isRecord(row.exit_rules) ? row.exit_rules : {},
         train_metrics: isRecord(row.train_metrics) ? row.train_metrics : {},
+        train_passed: true,
+        rejection_reason: null,
       }));
+
+      if (parents.length === 0) {
+        const failedParentRows = await sql`
+          SELECT
+            c.id,
+            c.strategy_name,
+            c.strategy_type,
+            c.hypothesis,
+            c.parameters,
+            c.entry_rules,
+            c.exit_rules,
+            COALESCE(e.metrics, '{}'::jsonb) AS train_metrics,
+            COALESCE(e.passed, FALSE) AS train_passed,
+            COALESCE(e.rejection_reason, c.rejection_reason) AS rejection_reason
+          FROM ai_strategy_candidates c
+          LEFT JOIN LATERAL (
+            SELECT
+              metrics,
+              passed,
+              rejection_reason,
+              profit_factor,
+              total_return_pct
+            FROM ai_strategy_evaluations
+            WHERE candidate_id = c.id
+              AND dataset_role = 'TRAIN'
+              AND evaluation_stage = 'TRAINING'
+            ORDER BY created_at DESC
+            LIMIT 1
+          ) e ON TRUE
+          WHERE c.cycle_id = ${cycleId}
+            AND c.generation = ${previousGeneration}
+            AND c.status = 'REJECTED'
+          ORDER BY
+            (e.profit_factor IS NOT NULL) DESC,
+            e.profit_factor DESC NULLS LAST,
+            e.total_return_pct DESC NULLS LAST,
+            c.id ASC
+          LIMIT ${MAX_CANDIDATES}
+        `;
+
+        parents = failedParentRows.map((row) => ({
+          id: String(row.id),
+          strategy_name: String(row.strategy_name),
+          strategy_type: String(row.strategy_type),
+          hypothesis: row.hypothesis ? String(row.hypothesis) : null,
+          parameters: isRecord(row.parameters) ? row.parameters : {},
+          entry_rules: isRecord(row.entry_rules) ? row.entry_rules : {},
+          exit_rules: isRecord(row.exit_rules) ? row.exit_rules : {},
+          train_metrics: isRecord(row.train_metrics) ? row.train_metrics : {},
+          train_passed: row.train_passed === true,
+          rejection_reason: row.rejection_reason
+            ? String(row.rejection_reason)
+            : 'TRAIN 평가 통과 기준 미달',
+        }));
+      }
 
       if (parents.length === 0) {
         return jsonResponse(
           {
             success: false,
             error:
-              '이전 세대에서 TRAIN 평가를 통과한 전략이 없어 개선 전략을 만들 수 없습니다.',
+              '이전 세대에서 분석할 완료 후보를 찾지 못했습니다. 이전 세대 평가 상태를 확인해 주세요.',
           },
           422,
         );
