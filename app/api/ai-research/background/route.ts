@@ -88,7 +88,7 @@ export async function POST(request: NextRequest) {
       );
       runId = run.runId;
     } catch (error) {
-      if (!HookConflictError.is(error)) throw error;
+      if (!HookConflictError.is(error) || !error.conflictingRunId) throw error;
       runId = error.conflictingRunId;
       reused = true;
     }
