@@ -60,23 +60,6 @@ export async function POST(request: NextRequest) {
       LIMIT 1
     `;
 
-    // A user-initiated resume clears a manual/non-retryable pause while
-    // preserving any provider cooldown that has not expired yet.
-    await sql`
-      UPDATE ai_research_runs
-      SET
-        status = 'RUNNING',
-        last_error = NULL,
-        locked_until = CASE
-          WHEN locked_until > NOW() THEN locked_until
-          ELSE NULL
-        END,
-        last_heartbeat_at = NOW(),
-        updated_at = NOW()
-      WHERE cycle_id = ${cycleId}
-        AND status = 'PAUSED'
-    `;
-
     if (existing.length > 0) {
       try {
         const existingRun = getRun(String(existing[0].workflow_run_id));
@@ -93,6 +76,23 @@ export async function POST(request: NextRequest) {
         console.warn('Could not inspect previous workflow run; starting a new run.', error);
       }
     }
+
+    // A user-initiated resume clears a manual/non-retryable pause while
+    // preserving any provider cooldown that has not expired yet.
+    await sql`
+      UPDATE ai_research_runs
+      SET
+        status = 'RUNNING',
+        last_error = NULL,
+        locked_until = CASE
+          WHEN locked_until > NOW() THEN locked_until
+          ELSE NULL
+        END,
+        last_heartbeat_at = NOW(),
+        updated_at = NOW()
+      WHERE cycle_id = ${cycleId}
+        AND status = 'PAUSED'
+    `;
 
     let runId: string;
     let reused = false;
