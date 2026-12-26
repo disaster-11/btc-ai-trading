@@ -11,16 +11,23 @@ const MODEL = 'gemini-3.8-flash';
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
-function compactRule(value: unknown): string {
-  if (!isRecord(value)) return JSON.stringify(value ?? null);
-  const conditions = Array.isArray(value.conditions) ? value.conditions : [];
-  const compact = conditions.map((condition) => {
-    if (!isRecord(condition)) return condition;
-    const left = isRecord(condition.left) ? condition.left.value : condition.left;
-    const right = isRecord(condition.right) ? condition.right.value : condition.right;
-    return [left, condition.operator, right];
-  });
-  return JSON.stringify({ logic: value.logic ?? 'ALL', conditions: compact });
+function compactOperand(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  return `${String(value.type ?? '')}:${String(value.value ?? '')}`;
+}
+function compactRule(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(compactRule);
+  if (!isRecord(value)) return value ?? null;
+  if (Array.isArray(value.conditions)) {
+    return {
+      logic: value.logic ?? 'ALL',
+      conditions: value.conditions.map((condition) => {
+        if (!isRecord(condition)) return condition;
+        return [compactOperand(condition.left), condition.operator, compactOperand(condition.right)];
+      }),
+    };
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, compactRule(child)]));
 }
 function n(value: unknown): number | null {
   if (value === null || value === undefined) return null;
