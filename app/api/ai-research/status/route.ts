@@ -20,19 +20,7 @@ export async function GET(request: NextRequest) {
     }
 
     const sql = getDatabase();
-    await sql`
-      CREATE TABLE IF NOT EXISTS ai_research_generation_reviews (
-        cycle_id TEXT NOT NULL,
-        generation INTEGER NOT NULL,
-        review JSONB NOT NULL,
-        compact_input JSONB NOT NULL,
-        model TEXT NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        PRIMARY KEY (cycle_id, generation)
-      )
-    `;
-
-    const [cycleRows, runRows, candidateRows, evaluationRows, reviewRows] =
+    const [cycleRows, runRows, candidateRows, evaluationRows] =
       await Promise.all([
         sql`
           SELECT
@@ -87,13 +75,20 @@ export async function GET(request: NextRequest) {
           GROUP BY evaluation_stage, dataset_role
           ORDER BY evaluation_stage, dataset_role
         `,
-        sql`
-          SELECT generation, review, created_at
-          FROM ai_research_generation_reviews
-          WHERE cycle_id = ${String(cycleId)}
-          ORDER BY generation ASC
-        `,
       ]);
+
+    let reviewRows: unknown[] = [];
+    try {
+      reviewRows = await sql`
+        SELECT generation, review, created_at
+        FROM ai_research_generation_reviews
+        WHERE cycle_id = ${String(cycleId)}
+        ORDER BY generation ASC
+      `;
+    } catch {
+      // The additive review table is created on the first review step.
+      // Older cycles may not have reached that step yet.
+    }
 
     if (cycleRows.length === 0) {
       return NextResponse.json(
