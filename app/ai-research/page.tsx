@@ -53,6 +53,10 @@ type ResearchStatus = {
     detail: string;
     retryAt: string | null;
   };
+  geminiUsage?: {
+    requestCount: number;
+    plannedCalls: number;
+  };
 };
 
 
@@ -462,6 +466,21 @@ export default function AIResearchPage() {
               </p>
             </div>
           </section>
+
+          {data.geminiUsage && (
+            <section className="rounded-xl border p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-semibold">이번 연구 Gemini 요청</h2>
+                <span className="font-semibold tabular-nums">{data.geminiUsage.requestCount} / {data.geminiUsage.plannedCalls}회</span>
+              </div>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-gray-200">
+                <div className="h-full rounded-full bg-blue-600" style={{ width: `${Math.min(100, data.geminiUsage.requestCount / data.geminiUsage.plannedCalls * 100)}%` }} />
+              </div>
+              <p className="mt-2 text-xs text-gray-500">
+                5세대 × (전략 생성 1회 + 세대 평가 1회)의 기본 계획 호출 수입니다. 실제 무료 제공자 한도와는 별도이며, 실패한 요청도 사용량에 포함됩니다.
+              </p>
+            </section>
+          )}
 
           {data.providerStatus && (
             <section className={`rounded-xl border p-5 ${data.providerStatus.code === 'DAILY_LIMIT' || data.providerStatus.code === 'RATE_LIMIT' ? 'border-amber-400 bg-amber-50' : 'bg-gray-50'}`}>
