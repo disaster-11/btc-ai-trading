@@ -76,6 +76,24 @@ async function advanceResearchOneStep(
   return { ok: response.ok && data.success === true, httpStatus: response.status, data };
 }
 
+async function markResearchPaused(cycleId: number, reason: string): Promise<void> {
+  'use step';
+  console.warn('[research-workflow] Pausing after safety iteration limit', { cycleId, reason });
+
+  const sql = getDatabase();
+  await sql`
+    UPDATE ai_research_runs
+    SET
+      status = 'PAUSED',
+      locked_until = NULL,
+      last_error = ${reason},
+      last_heartbeat_at = NOW(),
+      updated_at = NOW()
+    WHERE cycle_id = ${cycleId}
+      AND status IN ('CREATED', 'RUNNING')
+  `;
+}
+
 function secondsUntil(timestamp: string | null): number {
   if (!timestamp) return 0;
   const value = Date.parse(timestamp);
@@ -175,9 +193,7 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
     await sleep('2s');
   }
 
-  return {
-    status: 'PAUSED',
-    cycleId,
-    error: '안전 제한인 300회 단계 호출에 도달했습니다. 상태를 확인한 뒤 이어서 실행해 주세요.',
-  };
+  const safetyMessage = '안전 제한인 300회 단계 호출에 도달했습니다. 상태를 확인한 뒤 이어서 실행해 주세요.';
+  await markResearchPaused(cycleId, safetyMessage);
+  return { status: 'PAUSED', cycleId, error: safetyMessage };
 }
