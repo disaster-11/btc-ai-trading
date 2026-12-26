@@ -160,6 +160,7 @@ function getRetryDelayMs(
 async function requestGeminiWithRetry(
   apiKey: string,
   requestPayload: Record<string, unknown>,
+  cycleId: string,
 ): Promise<string> {
   const url =
     `https://generativelanguage.googleapis.com/v1beta/models/` +
@@ -181,6 +182,7 @@ async function requestGeminiWithRetry(
         `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}`,
       );
 
+      await recordGeminiResearchRequest(cycleId);
       const response = await fetch(url, {
         method: 'POST',
         headers: {
@@ -852,10 +854,10 @@ ${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
       },
     };
 
-    await recordGeminiResearchRequest(cycleId);
     const responseText = await requestGeminiWithRetry(
       apiKey,
       requestPayload,
+      cycleId,
     );
 
     let geminiData: {
