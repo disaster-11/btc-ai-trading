@@ -477,7 +477,7 @@ export default function AIResearchPage() {
                 <div className="h-full rounded-full bg-blue-600" style={{ width: `${Math.min(100, data.geminiUsage.requestCount / data.geminiUsage.plannedCalls * 100)}%` }} />
               </div>
               <p className="mt-2 text-xs text-gray-500">
-                5세대 × (전략 생성 1회 + 세대 평가 1회)의 기본 계획 호출 수입니다. 실제 무료 제공자 한도와는 별도이며, 실패한 요청도 사용량에 포함됩니다.
+                5세대 × (전략 생성 1회 + 세대 평가 1회)의 기본 계획 호출 수입니다. 이 카운터는 기능 적용 이후 요청부터 집계하며, 실제 무료 제공자 한도와는 별도입니다.
               </p>
             </section>
           )}
