@@ -36,6 +36,12 @@ type ResearchStatus = {
     failed: number;
   }[];
   error: string | null;
+  providerStatus?: {
+    code: string;
+    label: string;
+    detail: string;
+    retryAt: string | null;
+  };
 };
 
 
@@ -445,6 +451,24 @@ export default function AIResearchPage() {
               </p>
             </div>
           </section>
+
+          {data.providerStatus && (
+            <section className={`rounded-xl border p-5 ${data.providerStatus.code === 'DAILY_LIMIT' || data.providerStatus.code === 'RATE_LIMIT' ? 'border-amber-400 bg-amber-50' : 'bg-gray-50'}`}>
+              <h2 className="font-semibold">Gemini API / 무료 한도 상태</h2>
+              <p className="mt-2 font-medium">{data.providerStatus.label}</p>
+              <p className="mt-1 text-sm text-gray-600">{data.providerStatus.detail}</p>
+              {data.providerStatus.retryAt && (
+                <p className="mt-2 text-sm">
+                  자동 재시도 예정: {new Date(data.providerStatus.retryAt).toLocaleString('ko-KR')}
+                </p>
+              )}
+              {data.providerStatus.code === 'DAILY_LIMIT' && (
+                <p className="mt-2 text-sm font-medium text-amber-800">
+                  무료 일일 요청 한도가 소진됐습니다. 한도 복구 전에는 Gemini를 다시 호출하지 않습니다.
+                </p>
+              )}
+            </section>
+          )}
 
           <section className="rounded-xl border p-5">
             <h2 className="mb-4 text-lg font-semibold">전략 현황</h2>
