@@ -37,7 +37,7 @@ type ResearchStatus = {
   error: string | null;
 };
 
-const MAX_CALLS = 10;
+const MAX_CALLS = 20;
 
 export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
