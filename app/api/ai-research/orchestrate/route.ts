@@ -41,11 +41,11 @@ function parseCycleId(value: unknown): string | null {
 }
 
 function getProviderRetryDelayMs(errorMessage: string): number | null {
-  const statusMatch = errorMessage.match(/HTTP\\s+(408|429|500|502|503|504)/i);
+  const statusMatch = errorMessage.match(/HTTP\s+(408|429|500|502|503|504)/i);
   if (!statusMatch) return null;
 
   const status = Number(statusMatch[1]);
-  const retryMatch = errorMessage.match(/Please retry in\\s+([\\d.]+)s/i);
+  const retryMatch = errorMessage.match(/Please retry in\s+([\d.]+)s/i);
   if (retryMatch) {
     const seconds = Number(retryMatch[1]);
     if (Number.isFinite(seconds) && seconds >= 0) {
