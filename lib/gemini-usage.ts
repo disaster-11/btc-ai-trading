@@ -153,7 +153,7 @@ let cooldownTableReady: Promise<void> | null = null;
 async function ensureGeminiCooldownTable() {
   if (!cooldownTableReady) {
     const sql = getDatabase();
-    cooldownTableReady = sql\`
+    cooldownTableReady = sql`
       CREATE TABLE IF NOT EXISTS ai_research_gemini_model_cooldowns (
         cycle_id TEXT NOT NULL,
         model TEXT NOT NULL,
@@ -163,7 +163,7 @@ async function ensureGeminiCooldownTable() {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY (cycle_id, model)
       )
-    \`.then(() => undefined).catch((error) => { cooldownTableReady = null; throw error; });
+    `.then(() => undefined).catch((error) => { cooldownTableReady = null; throw error; });
   }
   await cooldownTableReady;
 }
@@ -172,31 +172,31 @@ export async function setGeminiModelCooldown(cycleId: string, model: string, rea
   await ensureGeminiCooldownTable();
   const sql = getDatabase();
   const until = cooldownMs === null ? null : new Date(Date.now() + Math.max(1_000, cooldownMs));
-  await sql\`
+  await sql`
     INSERT INTO ai_research_gemini_model_cooldowns
       (cycle_id, model, reason, cooldown_until, daily_quota, updated_at)
-    VALUES (\${cycleId}, \${model}, \${reason.slice(0, 500)}, \${until}, \${dailyQuota}, NOW())
+    VALUES (${cycleId}, ${model}, ${reason.slice(0, 500)}, ${until}, ${dailyQuota}, NOW())
     ON CONFLICT (cycle_id, model) DO UPDATE SET
       reason = EXCLUDED.reason, cooldown_until = EXCLUDED.cooldown_until,
       daily_quota = EXCLUDED.daily_quota, updated_at = NOW()
-  \`;
+  `;
 }
 
 export async function clearGeminiModelCooldown(cycleId: string, model: string): Promise<void> {
   await ensureGeminiCooldownTable();
   const sql = getDatabase();
-  await sql\`DELETE FROM ai_research_gemini_model_cooldowns WHERE cycle_id = \${cycleId} AND model = \${model}\`;
+  await sql`DELETE FROM ai_research_gemini_model_cooldowns WHERE cycle_id = ${cycleId} AND model = ${model}`;
 }
 
 export async function getGeminiModelCooldowns(cycleId: string): Promise<GeminiModelCooldown[]> {
   await ensureGeminiCooldownTable();
   const sql = getDatabase();
-  const rows = await sql\`
+  const rows = await sql`
     SELECT model, reason, cooldown_until, daily_quota
     FROM ai_research_gemini_model_cooldowns
-    WHERE cycle_id = \${cycleId} AND cooldown_until > NOW()
+    WHERE cycle_id = ${cycleId} AND cooldown_until > NOW()
     ORDER BY cooldown_until ASC NULLS LAST
-  \`;
+  `;
   return rows.map((row) => ({
     model: String(row.model), reason: String(row.reason),
     cooldownUntil: row.cooldown_until ? new Date(row.cooldown_until).toISOString() : null,
