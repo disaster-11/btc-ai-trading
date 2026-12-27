@@ -59,6 +59,7 @@ type ResearchStatus = {
     detail: string;
     retryAt: string | null;
   };
+  preferredGeminiModel?: string;
   geminiUsage?: {
     requestCount: number;
     plannedCalls: number;
@@ -88,6 +89,13 @@ export default function AIResearchPage() {
       .catch(() => setAuthenticated(false))
       .finally(() => setAuthLoading(false));
   }, []);
+
+  useEffect(() => {
+    const saved = data?.preferredGeminiModel;
+    if (saved && ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash'].includes(saved)) {
+      setPreferredGeminiModel(saved);
+    }
+  }, [data?.preferredGeminiModel]);
 
   useEffect(() => {
     if (!authenticated) return;
