@@ -204,7 +204,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (
-      !['CREATED', 'RUNNING'].includes(String(cycle.status))
+      !['CREATED', 'RUNNING', 'PAUSED'].includes(String(cycle.status))
     ) {
       return response(
         {
@@ -315,6 +315,13 @@ export async function POST(request: NextRequest) {
     }
 
     lockAcquired = true;
+
+    await sql`
+      UPDATE ai_research_cycles
+      SET status = 'RUNNING'
+      WHERE id = ${cycleId}
+        AND status IN ('CREATED', 'PAUSED', 'RUNNING')
+    `;
 
     const run = claimed[0];
 
@@ -571,6 +578,16 @@ export async function POST(request: NextRequest) {
           'AI research lock release failed:',
           releaseError,
         );
+      }
+      try {
+        await sql`
+          UPDATE ai_research_cycles
+          SET status = 'PAUSED'
+          WHERE id = ${cycleId}
+            AND status <> 'COMPLETED'
+        `;
+      } catch (cycleStatusError) {
+        console.error('AI research cycle pause sync failed:', cycleStatusError);
       }
     }
 
