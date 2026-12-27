@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
-import { recordGeminiResearchRequest } from '../../../../lib/gemini-usage';
+import { requestGeminiWithFallback } from '../../../../lib/gemini-provider';
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
-const MODEL = 'gemini-3.8-flash';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -115,23 +114,16 @@ export async function POST(request: NextRequest) {
       '전략 규칙은 압축되어 있다. entry의 각 항목은 [좌변,연산자,우변]이다.',
       JSON.stringify({ generation, timeframe: cycleRows[0].timeframe, candidates: compact }),
     ].join('\n');
-    await recordGeminiResearchRequest(cycleId);
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
+    const geminiResponse = await requestGeminiWithFallback(
+      apiKey,
+      {
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 1800, temperature: 0.2 },
-      }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(70000),
-    });
-    const raw = await response.text();
-    if (!response.ok) {
-      let detail = raw.slice(0, 1200);
-      try { detail = JSON.parse(raw)?.error?.message ?? detail; } catch {}
-      throw new Error(`Gemini API 오류 (HTTP ${response.status}): ${detail}`);
-    }
+      },
+      cycleId,
+    );
+    const raw = geminiResponse.responseText;
+    const modelUsed = geminiResponse.model;
     const envelope = JSON.parse(raw);
     const text = envelope.candidates?.[0]?.content?.parts?.map((p: {text?:string}) => p.text ?? '').join('').trim();
     if (!text) throw new Error('Gemini 평가 응답이 비어 있습니다.');
@@ -139,7 +131,7 @@ export async function POST(request: NextRequest) {
     const review = JSON.parse(cleaned);
     await sql`
       INSERT INTO ai_research_generation_reviews (cycle_id, generation, review, compact_input, model)
-      VALUES (${cycleId}, ${generation}, ${JSON.stringify(review)}::jsonb, ${JSON.stringify(compact)}::jsonb, ${MODEL})
+      VALUES (${cycleId}, ${generation}, ${JSON.stringify(review)}::jsonb, ${JSON.stringify(compact)}::jsonb, ${modelUsed})
       ON CONFLICT (cycle_id, generation) DO NOTHING
     `;
     return NextResponse.json({ success: true, reused: false, review, compactCandidateCount: compact.length });

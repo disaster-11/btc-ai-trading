@@ -6,6 +6,8 @@ import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../
 
 export const dynamic = 'force-dynamic';
 
+let providerErrorColumnReady = false;
+
 export async function GET(request: NextRequest) {
   if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
 
@@ -20,6 +22,13 @@ export async function GET(request: NextRequest) {
     }
 
     const sql = getDatabase();
+    if (!providerErrorColumnReady) {
+      await sql`
+        ALTER TABLE ai_research_runs
+        ADD COLUMN IF NOT EXISTS provider_error TEXT
+      `;
+      providerErrorColumnReady = true;
+    }
     const [cycleRows, runRows, candidateRows, evaluationRows] =
       await Promise.all([
         sql`
@@ -40,6 +49,7 @@ export async function GET(request: NextRequest) {
             max_generations,
             current_step,
             last_error,
+            provider_error,
             attempt_count,
             last_heartbeat_at,
             started_at,
@@ -89,13 +99,58 @@ export async function GET(request: NextRequest) {
       // Older cycles may not have reached their first AI review yet.
     }
 
+    let preferredGeminiModel = 'gemini-helium';
+    try {
+      const preferenceRows = await sql`
+        SELECT preferred_model
+        FROM ai_research_model_preferences
+        WHERE cycle_id = ${String(cycleId)}
+        LIMIT 1
+      `;
+      const savedPreference = String(preferenceRows[0]?.preferred_model ?? '');
+      if (['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash'].includes(savedPreference)) {
+        preferredGeminiModel = savedPreference;
+      }
+    } catch {
+      // Older cycles use Helium as the default preferred model.
+    }
+
     let geminiRequestCount = 0;
+    let geminiModelUsage: { model: string; requestCount: number }[] = [];
+    let geminiRequestLogs: { id: number; model: string; status: string; startedAt: string; completedAt: string | null; durationMs: number | null; httpStatus: number | null; errorMessage: string | null }[] = [];
     try {
       const usageRows = await sql`
         SELECT request_count FROM ai_research_gemini_usage
         WHERE cycle_id = ${String(cycleId)} LIMIT 1
       `;
       geminiRequestCount = Number(usageRows[0]?.request_count ?? 0);
+      const modelRows = await sql`
+        SELECT model, request_count
+        FROM ai_research_gemini_model_usage
+        WHERE cycle_id = ${String(cycleId)}
+        ORDER BY request_count DESC, model ASC
+      `;
+      geminiModelUsage = modelRows.map((row) => ({
+        model: String(row.model),
+        requestCount: Number(row.request_count ?? 0),
+      }));
+      const logRows = await sql`
+        SELECT id, model, status, started_at, completed_at, duration_ms, http_status, error_message
+        FROM ai_research_gemini_request_logs
+        WHERE cycle_id = ${String(cycleId)}
+        ORDER BY id DESC
+        LIMIT 30
+      `;
+      geminiRequestLogs = logRows.map((row) => ({
+        id: Number(row.id),
+        model: String(row.model),
+        status: String(row.status),
+        startedAt: new Date(row.started_at).toISOString(),
+        completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
+        durationMs: row.duration_ms == null ? null : Number(row.duration_ms),
+        httpStatus: row.http_status == null ? null : Number(row.http_status),
+        errorMessage: row.error_message == null ? null : String(row.error_message),
+      }));
     } catch {
       // The usage table is created on the first Gemini request.
     }
@@ -118,12 +173,15 @@ export async function GET(request: NextRequest) {
 
     const run = runRows[0] ?? null;
 
-    const lastError = typeof run?.last_error === 'string' ? run.last_error : '';
-    const dailyLimit = /free.?tier|per.?day|daily|quota|requests?\s*per\s*(day|minute)|limit\s*(exceeded|exhausted)|exceeded.{0,40}(quota|limit)|quota.{0,40}(exceeded|exhausted)|resource_exhausted/i.test(lastError);
+    // Keep provider quota/error state separate from the user's manual pause message.
+    const lastError = typeof run?.provider_error === 'string' && run.provider_error
+      ? run.provider_error
+      : typeof run?.last_error === 'string' ? run.last_error : '';
+    const dailyLimit = /free.?tier|per.?day|daily|generate_content_free_tier_requests|requests?\s*per\s*day|day.{0,40}limit|limit.{0,40}day/i.test(lastError);
     const rateLimit = /HTTP\s+429|rate.?limit|RESOURCE_EXHAUSTED/i.test(lastError);
     const overloaded = /HTTP\s+503|high demand|overloaded|over capacity/i.test(lastError);
     const providerStatus = dailyLimit
-      ? { code: 'DAILY_LIMIT', label: 'Gemini 무료 일일 한도 소진', detail: '한도 초기화까지 대기 중입니다. 불필요한 재호출은 하지 않습니다.', retryAt: run?.locked_until ?? null }
+      ? { code: 'DAILY_LIMIT', label: 'Gemini 무료 일일 한도 소진', detail: '자동 재시도는 중지했습니다. AI Studio에서 한도 복구를 확인한 뒤 직접 연구를 재개하세요.', retryAt: null }
       : rateLimit
         ? { code: 'RATE_LIMIT', label: 'Gemini 요청 한도 도달', detail: '짧은 시간 요청 한도에 걸려 재시도 대기 중입니다.', retryAt: run?.locked_until ?? null }
         : overloaded
@@ -152,7 +210,8 @@ export async function GET(request: NextRequest) {
       },
       evaluations: evaluationRows,
       reviews: reviewRows,
-      geminiUsage: { requestCount: geminiRequestCount, plannedCalls: 10 },
+      preferredGeminiModel,
+      geminiUsage: { requestCount: geminiRequestCount, plannedCalls: 10, models: geminiModelUsage, logs: geminiRequestLogs },
       error: run?.last_error ?? null,
     });
   } catch (error) {
