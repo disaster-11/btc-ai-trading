@@ -57,7 +57,7 @@ export type GeminiRequestLogStatus = 'PENDING' | 'SUCCESS' | 'FAILED';
 export async function createGeminiRequestLog(cycleId: string, model: string): Promise<number | null> {
   try {
     const sql = getDatabase();
-    await sql\`
+    await sql`
       CREATE TABLE IF NOT EXISTS ai_research_gemini_request_logs (
         id BIGSERIAL PRIMARY KEY,
         cycle_id TEXT NOT NULL,
@@ -70,12 +70,12 @@ export async function createGeminiRequestLog(cycleId: string, model: string): Pr
         error_message TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
-    \`;
-    const rows = await sql\`
+    `;
+    const rows = await sql`
       INSERT INTO ai_research_gemini_request_logs (cycle_id, model, status)
       VALUES (\${cycleId}, \${model}, 'PENDING')
       RETURNING id
-    \`;
+    `;
     return rows.length ? Number(rows[0].id) : null;
   } catch (error) {
     console.warn('[gemini-usage] Could not create request log; continuing without telemetry.', error);
@@ -93,9 +93,9 @@ export async function finishGeminiRequestLog(
   try {
     const sql = getDatabase();
     const safeError = options.errorMessage
-      ? options.errorMessage.replace(/https?:\\/\\/[^\\s]+/gi, '[URL]').slice(0, 500)
+      ? options.errorMessage.slice(0, 500)
       : null;
-    await sql\`
+    await sql`
       UPDATE ai_research_gemini_request_logs
       SET
         status = \${status},
@@ -104,7 +104,7 @@ export async function finishGeminiRequestLog(
         http_status = \${options.httpStatus ?? null},
         error_message = \${safeError}
       WHERE id = \${logId}
-    \`;
+    `;
   } catch (error) {
     console.warn('[gemini-usage] Could not finish request log; continuing.', error);
   }
