@@ -237,6 +237,14 @@ async function requestGeminiWithRetry(
         return responseText;
       }
     } catch (error) {
+      // A local safety-cap rejection means no provider request was sent; do not retry it.
+      if (
+        error instanceof Error &&
+        error.message.startsWith('이번 연구의 Gemini 안전 호출 상한')
+      ) {
+        throw error;
+      }
+
       if (
         error instanceof Error &&
         error.message.startsWith('Gemini API 오류')
