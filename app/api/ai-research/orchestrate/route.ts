@@ -41,7 +41,7 @@ function parseCycleId(value: unknown): string | null {
 }
 
 function isGeminiDailyQuotaError(message: string): boolean {
-  return /free.?tier|per.?day|daily|quota|requests?\s*per\s*(day|minute)|limit\s*(exceeded|exhausted)|exceeded.{0,40}(quota|limit)|quota.{0,40}(exceeded|exhausted)|resource_exhausted/i.test(message);
+  return /free.?tier|per.?day|daily|generate_content_free_tier_requests|requests?\s*per\s*day|day.{0,40}limit|limit.{0,40}day/i.test(message);
 }
 
 function getProviderRetryDelayMs(errorMessage: string): number | null {
@@ -51,7 +51,11 @@ function getProviderRetryDelayMs(errorMessage: string): number | null {
   if (!statusMatch) return null;
   const status = Number(statusMatch[1]);
 
-  // Gemini may report cooldowns as "23h 6m 27s", not just seconds.
+  // Daily free-tier exhaustion requires an explicit user resume.
+  // Never schedule a durable automatic retry for tomorrow.
+  if (status === 429 && isGeminiDailyQuotaError(errorMessage)) return null;
+
+  // Gemini may report short cooldowns as "30s" or "2m 10s".
   const duration = errorMessage.match(/Please retry in\s+((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
   if (duration?.[1]) {
     const parts = duration[1].match(/([\d.]+)\s*([hms])/gi) ?? [];
@@ -64,7 +68,6 @@ function getProviderRetryDelayMs(errorMessage: string): number | null {
     }, 0);
     if (milliseconds > 0) return Math.min(48 * 60 * 60_000, Math.max(10_000, Math.ceil(milliseconds) + 5_000));
   }
-  if (status === 429 && isGeminiDailyQuotaError(errorMessage)) return 24 * 60 * 60_000;
   if (status === 429) return 5 * 60_000;
   if (status === 503) return 90_000;
   return 30_000;
