@@ -1,6 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '@/lib/db';
+import { getGeminiRequestLimit } from '../../../../lib/gemini-usage';
 
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
