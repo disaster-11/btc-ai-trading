@@ -180,7 +180,19 @@ function requestPayloadForModel(
       const config = { ...(generationConfig as Record<string, unknown>) };
       // Gemini 4 / Helium ignore custom sampling values; reasoning depth is controlled by thinkingLevel.
       delete config.temperature;
-      config.thinkingConfig = config.thinkingConfig ?? { thinkingLevel: 'LOW' };
+      const thinkingConfig =
+        config.thinkingConfig && typeof config.thinkingConfig === 'object'
+          ? { ...(config.thinkingConfig as Record<string, unknown>) }
+          : {};
+      const requestedThinkingLevel = thinkingConfig.thinkingLevel;
+      // Helium supports MINIMAL; Hydrogen and 3.8 Flash require LOW as their minimum.
+      if (requestedThinkingLevel === 'MINIMAL' && model !== 'gemini-helium') {
+        config.thinkingConfig = { thinkingLevel: 'LOW' };
+      } else {
+        config.thinkingConfig = Object.keys(thinkingConfig).length
+          ? thinkingConfig
+          : { thinkingLevel: 'LOW' };
+      }
       next.generationConfig = config;
     }
   }
