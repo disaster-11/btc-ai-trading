@@ -20,6 +20,10 @@ export async function GET(request: NextRequest) {
     }
 
     const sql = getDatabase();
+    await sql`
+      ALTER TABLE ai_research_runs
+      ADD COLUMN IF NOT EXISTS provider_error TEXT
+    `;
     const [cycleRows, runRows, candidateRows, evaluationRows] =
       await Promise.all([
         sql`
@@ -40,6 +44,7 @@ export async function GET(request: NextRequest) {
             max_generations,
             current_step,
             last_error,
+            provider_error,
             attempt_count,
             last_heartbeat_at,
             started_at,
@@ -118,7 +123,10 @@ export async function GET(request: NextRequest) {
 
     const run = runRows[0] ?? null;
 
-    const lastError = typeof run?.last_error === 'string' ? run.last_error : '';
+    // Keep provider quota/error state separate from the user's manual pause message.
+    const lastError = typeof run?.provider_error === 'string' && run.provider_error
+      ? run.provider_error
+      : typeof run?.last_error === 'string' ? run.last_error : '';
     const dailyLimit = /free.?tier|per.?day|daily|quota|requests?\s*per\s*(day|minute)|limit\s*(exceeded|exhausted)|exceeded.{0,40}(quota|limit)|quota.{0,40}(exceeded|exhausted)|resource_exhausted/i.test(lastError);
     const rateLimit = /HTTP\s+429|rate.?limit|RESOURCE_EXHAUSTED/i.test(lastError);
     const overloaded = /HTTP\s+503|high demand|overloaded|over capacity/i.test(lastError);
