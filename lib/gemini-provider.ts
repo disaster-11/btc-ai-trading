@@ -90,7 +90,7 @@ export async function requestGeminiWithFallback(
         ? (error.name === 'AbortError' ? `Gemini 응답 시간이 초과되었습니다. (${model})` : error.message)
         : `Gemini 요청 실패 (${model})`;
       if (error instanceof Error && error.message.startsWith('Gemini API 오류')) {
-        const status = Number(error.message.match(/HTTP (\\d+)/)?.[1] ?? 0);
+        const status = Number(error.message.match(/HTTP (\d+)/)?.[1] ?? 0);
         if (!shouldTryNextModel(status, error.message)) throw error;
       }
       if (!errors.includes(message)) errors.push(message);
