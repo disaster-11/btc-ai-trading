@@ -681,7 +681,9 @@ ${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
       ],
       generationConfig: {
         responseMimeType: 'application/json',
-        maxOutputTokens: 7000,
+        // Reserve a larger combined budget for reasoning plus the required JSON answer.
+        maxOutputTokens: 10000,
+        thinkingConfig: { thinkingLevel: 'LOW' },
         temperature: generation === 1 ? 0.8 : 0.7,
       },
     };
