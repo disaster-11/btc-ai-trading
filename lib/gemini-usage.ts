@@ -1,11 +1,48 @@
 import { getDatabase } from './db';
 
-// Hard ceiling for newly tracked Gemini HTTP attempts in one research cycle.
-// Retries count because each retry is another provider request.
-export const MAX_GEMINI_REQUESTS_PER_CYCLE = 10;
+// Per-cycle request budget. Failed attempts and fallbacks count because each is a real provider request.
+export const DEFAULT_GEMINI_REQUEST_LIMIT = 50;
+export const MIN_GEMINI_REQUEST_LIMIT = 1;
+export const MAX_GEMINI_REQUEST_LIMIT = 500;
+
+let limitsTableReady: Promise<void> | null = null;
+async function ensureGeminiLimitTable() {
+  if (!limitsTableReady) {
+    const sql = getDatabase();
+    limitsTableReady = sql`\n      CREATE TABLE IF NOT EXISTS ai_research_gemini_limits (\n        cycle_id TEXT PRIMARY KEY,\n        max_requests INTEGER NOT NULL DEFAULT 50,\n        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n        CHECK (max_requests BETWEEN 1 AND 500)\n      )\n    `.then(() => undefined).catch((error) => { limitsTableReady = null; throw error; });
+  }
+  await limitsTableReady;
+}
+
+export async function getGeminiRequestLimit(cycleId: string): Promise<number> {
+  await ensureGeminiLimitTable();
+  const sql = getDatabase();
+  const rows = await sql`
+    SELECT max_requests FROM ai_research_gemini_limits WHERE cycle_id = ${cycleId} LIMIT 1
+  `;
+  return Math.min(MAX_GEMINI_REQUEST_LIMIT, Math.max(MIN_GEMINI_REQUEST_LIMIT,
+    Number(rows[0]?.max_requests ?? DEFAULT_GEMINI_REQUEST_LIMIT)));
+}
+
+export async function setGeminiRequestLimit(cycleId: string, requested: number): Promise<number> {
+  const limit = Math.floor(requested);
+  if (!Number.isInteger(limit) || limit < MIN_GEMINI_REQUEST_LIMIT || limit > MAX_GEMINI_REQUEST_LIMIT) {
+    throw new Error(`호출 상한은 ${MIN_GEMINI_REQUEST_LIMIT}~${MAX_GEMINI_REQUEST_LIMIT}회 사이여야 합니다.`);
+  }
+  await ensureGeminiLimitTable();
+  const sql = getDatabase();
+  await sql`
+    INSERT INTO ai_research_gemini_limits (cycle_id, max_requests, updated_at)
+    VALUES (${cycleId}, ${limit}, NOW())
+    ON CONFLICT (cycle_id) DO UPDATE
+    SET max_requests = EXCLUDED.max_requests, updated_at = NOW()
+  `;
+  return limit;
+}
 
 export async function recordGeminiResearchRequest(cycleId: string, model = 'unknown'): Promise<number> {
   const sql = getDatabase();
+  const limit = await getGeminiRequestLimit(cycleId);
   await sql`
     CREATE TABLE IF NOT EXISTS ai_research_gemini_usage (
       cycle_id TEXT PRIMARY KEY,
@@ -21,13 +58,13 @@ export async function recordGeminiResearchRequest(cycleId: string, model = 'unkn
     DO UPDATE SET
       request_count = ai_research_gemini_usage.request_count + 1,
       updated_at = NOW()
-    WHERE ai_research_gemini_usage.request_count < ${MAX_GEMINI_REQUESTS_PER_CYCLE}
+    WHERE ai_research_gemini_usage.request_count < ${limit}
     RETURNING request_count
   `;
 
   if (rows.length === 0) {
     throw new Error(
-      `이번 연구의 Gemini 안전 호출 상한(${MAX_GEMINI_REQUESTS_PER_CYCLE}회)에 도달했습니다. 추가 API 요청은 차단했습니다.`,
+      `이번 연구의 Gemini 호출 상한(${limit}회)에 도달했습니다. 관리자 설정에서 상한을 높인 뒤 재개할 수 있습니다.`,
     );
   }
 

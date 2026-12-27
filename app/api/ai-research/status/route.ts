@@ -1,6 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '@/lib/db';
+import { getGeminiRequestLimit } from '../../../../lib/gemini-usage';
 
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
@@ -217,7 +218,7 @@ export async function GET(request: NextRequest) {
       evaluations: evaluationRows,
       reviews: reviewRows,
       preferredGeminiModel,
-      geminiUsage: { requestCount: geminiRequestCount, plannedCalls: 10, models: geminiModelUsage, logs: geminiRequestLogs },
+      geminiUsage: { requestCount: geminiRequestCount, plannedCalls: await getGeminiRequestLimit(String(cycleId)), models: geminiModelUsage, logs: geminiRequestLogs },
       error: run?.last_error ?? null,
     });
   } catch (error) {
