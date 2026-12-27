@@ -50,3 +50,62 @@ export async function recordGeminiResearchRequest(cycleId: string, model = 'unkn
   `;
   return Number(rows[0].request_count);
 }
+
+
+export type GeminiRequestLogStatus = 'PENDING' | 'SUCCESS' | 'FAILED';
+
+export async function createGeminiRequestLog(cycleId: string, model: string): Promise<number | null> {
+  try {
+    const sql = getDatabase();
+    await sql\`
+      CREATE TABLE IF NOT EXISTS ai_research_gemini_request_logs (
+        id BIGSERIAL PRIMARY KEY,
+        cycle_id TEXT NOT NULL,
+        model TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        completed_at TIMESTAMPTZ,
+        duration_ms INTEGER,
+        http_status INTEGER,
+        error_message TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    \`;
+    const rows = await sql\`
+      INSERT INTO ai_research_gemini_request_logs (cycle_id, model, status)
+      VALUES (\${cycleId}, \${model}, 'PENDING')
+      RETURNING id
+    \`;
+    return rows.length ? Number(rows[0].id) : null;
+  } catch (error) {
+    console.warn('[gemini-usage] Could not create request log; continuing without telemetry.', error);
+    return null;
+  }
+}
+
+export async function finishGeminiRequestLog(
+  logId: number | null,
+  status: Exclude<GeminiRequestLogStatus, 'PENDING'>,
+  startedAt: number,
+  options: { httpStatus?: number | null; errorMessage?: string | null } = {},
+): Promise<void> {
+  if (logId === null) return;
+  try {
+    const sql = getDatabase();
+    const safeError = options.errorMessage
+      ? options.errorMessage.replace(/https?:\\/\\/[^\\s]+/gi, '[URL]').slice(0, 500)
+      : null;
+    await sql\`
+      UPDATE ai_research_gemini_request_logs
+      SET
+        status = \${status},
+        completed_at = NOW(),
+        duration_ms = \${Math.max(0, Date.now() - startedAt)},
+        http_status = \${options.httpStatus ?? null},
+        error_message = \${safeError}
+      WHERE id = \${logId}
+    \`;
+  } catch (error) {
+    console.warn('[gemini-usage] Could not finish request log; continuing.', error);
+  }
+}
