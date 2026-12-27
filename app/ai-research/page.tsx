@@ -65,6 +65,7 @@ type ResearchStatus = {
     plannedCalls: number;
     models?: { model: string; requestCount: number }[];
     logs?: { id: number; model: string; status: 'PENDING' | 'SUCCESS' | 'FAILED'; startedAt: string; completedAt: string | null; durationMs: number | null; httpStatus: number | null; errorMessage: string | null }[];
+    cooldowns?: { model: string; reason: string; cooldownUntil: string | null; dailyQuota: boolean }[];
   };
 };
 
@@ -564,6 +565,17 @@ export default function AIResearchPage() {
                   })}
                 </div>
                 <p className="mt-3 text-xs text-gray-500">호출 수 0회는 아직 해당 모델로 요청을 시도하지 않았다는 뜻이며, 모델 지원 또는 무료 한도 잔여를 의미하지 않습니다.</p>
+                {data.geminiUsage.cooldowns && data.geminiUsage.cooldowns.length > 0 && (
+                  <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
+                    <p className="font-semibold text-amber-900">모델별 자동 제외 / 대기</p>
+                    {data.geminiUsage.cooldowns.map((item) => (
+                      <p key={item.model} className="mt-1 text-amber-800">
+                        {item.model}: {item.reason}
+                        {item.dailyQuota ? ' · Google 한도 복구 확인 필요' : item.cooldownUntil ? ' · 재시도 가능: ' + new Date(item.cooldownUntil).toLocaleString('ko-KR') : ''}
+                      </p>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="mt-4 rounded-lg border p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -705,7 +717,7 @@ export default function AIResearchPage() {
 
           {data.error && (
             <section className="rounded-xl border border-red-300 p-5">
-              <h2 className="font-semibold text-red-600">최근 오류</h2>
+              <h2 className="font-semibold text-red-600">최근 오류 / 중단 사유</h2>
               <p className="mt-2 whitespace-pre-wrap text-sm">
                 {data.error}
               </p>
