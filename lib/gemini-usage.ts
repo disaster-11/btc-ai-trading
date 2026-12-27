@@ -194,7 +194,7 @@ export async function getGeminiModelCooldowns(cycleId: string): Promise<GeminiMo
   const rows = await sql\`
     SELECT model, reason, cooldown_until, daily_quota
     FROM ai_research_gemini_model_cooldowns
-    WHERE cycle_id = \${cycleId} AND (daily_quota = TRUE OR cooldown_until > NOW())
+    WHERE cycle_id = \${cycleId} AND cooldown_until > NOW()
     ORDER BY cooldown_until ASC NULLS LAST
   \`;
   return rows.map((row) => ({
