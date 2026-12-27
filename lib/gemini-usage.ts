@@ -4,7 +4,7 @@ import { getDatabase } from './db';
 // Retries count because each retry is another provider request.
 export const MAX_GEMINI_REQUESTS_PER_CYCLE = 10;
 
-export async function recordGeminiResearchRequest(cycleId: string): Promise<number> {
+export async function recordGeminiResearchRequest(cycleId: string, model = 'unknown'): Promise<number> {
   const sql = getDatabase();
   await sql`
     CREATE TABLE IF NOT EXISTS ai_research_gemini_usage (
@@ -31,5 +31,22 @@ export async function recordGeminiResearchRequest(cycleId: string): Promise<numb
     );
   }
 
+  await sql`
+    CREATE TABLE IF NOT EXISTS ai_research_gemini_model_usage (
+      cycle_id TEXT NOT NULL,
+      model TEXT NOT NULL,
+      request_count INTEGER NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (cycle_id, model)
+    )
+  `;
+  await sql`
+    INSERT INTO ai_research_gemini_model_usage (cycle_id, model, request_count, updated_at)
+    VALUES (${cycleId}, ${model}, 1, NOW())
+    ON CONFLICT (cycle_id, model)
+    DO UPDATE SET
+      request_count = ai_research_gemini_model_usage.request_count + 1,
+      updated_at = NOW()
+  `;
   return Number(rows[0].request_count);
 }
