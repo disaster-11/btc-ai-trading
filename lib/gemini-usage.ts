@@ -5,16 +5,18 @@ export const DEFAULT_GEMINI_REQUEST_LIMIT = 50;
 export const MIN_GEMINI_REQUEST_LIMIT = 1;
 export const MAX_GEMINI_REQUEST_LIMIT = 500;
 
+let limitsTableReady: Promise<void> | null = null;
+async function ensureGeminiLimitTable() {
+  if (!limitsTableReady) {
+    const sql = getDatabase();
+    limitsTableReady = sql`\n      CREATE TABLE IF NOT EXISTS ai_research_gemini_limits (\n        cycle_id TEXT PRIMARY KEY,\n        max_requests INTEGER NOT NULL DEFAULT 50,\n        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n        CHECK (max_requests BETWEEN 1 AND 500)\n      )\n    `.then(() => undefined).catch((error) => { limitsTableReady = null; throw error; });
+  }
+  await limitsTableReady;
+}
+
 export async function getGeminiRequestLimit(cycleId: string): Promise<number> {
+  await ensureGeminiLimitTable();
   const sql = getDatabase();
-  await sql`
-    CREATE TABLE IF NOT EXISTS ai_research_gemini_limits (
-      cycle_id TEXT PRIMARY KEY,
-      max_requests INTEGER NOT NULL DEFAULT ${DEFAULT_GEMINI_REQUEST_LIMIT},
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      CHECK (max_requests BETWEEN ${MIN_GEMINI_REQUEST_LIMIT} AND ${MAX_GEMINI_REQUEST_LIMIT})
-    )
-  `;
   const rows = await sql`
     SELECT max_requests FROM ai_research_gemini_limits WHERE cycle_id = ${cycleId} LIMIT 1
   `;
@@ -27,15 +29,8 @@ export async function setGeminiRequestLimit(cycleId: string, requested: number):
   if (!Number.isInteger(limit) || limit < MIN_GEMINI_REQUEST_LIMIT || limit > MAX_GEMINI_REQUEST_LIMIT) {
     throw new Error(`호출 상한은 ${MIN_GEMINI_REQUEST_LIMIT}~${MAX_GEMINI_REQUEST_LIMIT}회 사이여야 합니다.`);
   }
+  await ensureGeminiLimitTable();
   const sql = getDatabase();
-  await sql`
-    CREATE TABLE IF NOT EXISTS ai_research_gemini_limits (
-      cycle_id TEXT PRIMARY KEY,
-      max_requests INTEGER NOT NULL DEFAULT ${DEFAULT_GEMINI_REQUEST_LIMIT},
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      CHECK (max_requests BETWEEN ${MIN_GEMINI_REQUEST_LIMIT} AND ${MAX_GEMINI_REQUEST_LIMIT})
-    )
-  `;
   await sql`
     INSERT INTO ai_research_gemini_limits (cycle_id, max_requests, updated_at)
     VALUES (${cycleId}, ${limit}, NOW())
