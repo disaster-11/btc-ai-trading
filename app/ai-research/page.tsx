@@ -3,6 +3,12 @@
 
 import { useEffect, useState } from 'react';
 
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-helium',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+] as const;
+
 type ResearchStatus = {
   success: boolean;
   cycle: {
@@ -53,15 +59,19 @@ type ResearchStatus = {
     detail: string;
     retryAt: string | null;
   };
+  preferredGeminiModel?: string;
   geminiUsage?: {
     requestCount: number;
     plannedCalls: number;
+    models?: { model: string; requestCount: number }[];
+    logs?: { id: number; model: string; status: 'PENDING' | 'SUCCESS' | 'FAILED'; startedAt: string; completedAt: string | null; durationMs: number | null; httpStatus: number | null; errorMessage: string | null }[];
   };
 };
 
 
 export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
+  const [preferredGeminiModel, setPreferredGeminiModel] = useState('gemini-helium');
   const [data, setData] = useState<ResearchStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
@@ -80,6 +90,13 @@ export default function AIResearchPage() {
       .catch(() => setAuthenticated(false))
       .finally(() => setAuthLoading(false));
   }, []);
+
+  useEffect(() => {
+    const saved = data?.preferredGeminiModel;
+    if (saved && ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash'].includes(saved)) {
+      setPreferredGeminiModel(saved);
+    }
+  }, [data?.preferredGeminiModel]);
 
   useEffect(() => {
     if (!authenticated) return;
@@ -182,7 +199,7 @@ export default function AIResearchPage() {
       const response = await fetch('/api/ai-research/background', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cycleId: id }),
+        body: JSON.stringify({ cycleId: id, preferredModel: preferredGeminiModel }),
       });
       const result = await response.json();
 
@@ -360,6 +377,23 @@ export default function AIResearchPage() {
           className="mb-4 w-full rounded-lg border px-3 py-2"
         />
 
+        <label className="mb-2 mt-1 block text-sm text-gray-600">
+          연구에 사용할 Gemini 우선 모델
+        </label>
+        <select
+          value={preferredGeminiModel}
+          onChange={(event) => setPreferredGeminiModel(event.target.value)}
+          disabled={loading || autoRunning}
+          className="mb-3 w-full rounded-lg border bg-white px-3 py-2"
+        >
+          <option value="gemini-helium">Gemini Helium 우선 (권장)</option>
+          <option value="gemini-4-hydrogen">Gemini 4 Hydrogen 우선</option>
+          <option value="gemini-3.8-flash">Gemini 3.8 Flash 우선</option>
+        </select>
+        <p className="mb-4 text-xs text-gray-500">
+          선택한 모델을 먼저 호출하고, 실패하면 나머지 모델을 순서대로 시도합니다. 선택 변경은 다음 연구 시작/재개 요청부터 적용됩니다.
+        </p>
+
         <div className="flex flex-wrap gap-3">
           <button
             onClick={() => {
@@ -475,6 +509,51 @@ export default function AIResearchPage() {
               <p className="mt-2 text-xs text-gray-500">
                 추적 기능이 적용된 이후 성공·실패와 관계없이 실제 Gemini 요청을 시도할 때마다 증가합니다. 기존 추적 기능 적용 전 요청은 포함되지 않을 수 있습니다. 연구당 최대 10회로 제한하며, 실제 무료 제공자 한도와는 별도입니다.
               </p>
+              <div className="mt-3 rounded-lg bg-gray-50 p-3">
+                <p className="mb-1 text-sm font-medium">Gemini 모델 전환 순서 및 호출 내역</p>
+                <p className="mb-3 text-xs text-gray-500">선택한 우선 모델부터 시도하고, 사용 불가·일시 오류 등이 발생하면 나머지 모델을 순서대로 시도합니다. 실제 사용 가능 여부는 호출 전까지 확인되지 않습니다.</p>
+                <div className="space-y-2">
+                  {GEMINI_FALLBACK_MODELS.map((model, index) => {
+                    const usage = data.geminiUsage?.models?.find((item) => item.model === model);
+                    return (
+                      <div key={model} className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                        <span className="break-all"><span className="mr-2 text-gray-500">{index + 1}순위</span>{model}</span>
+                        <span className="shrink-0 font-medium tabular-nums">{usage?.requestCount ?? 0}회 시도</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="mt-3 text-xs text-gray-500">호출 수 0회는 아직 해당 모델로 요청을 시도하지 않았다는 뜻이며, 모델 지원 또는 무료 한도 잔여를 의미하지 않습니다.</p>
+              </div>
+              <div className="mt-4 rounded-lg border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold">실시간 Gemini 요청 기록</p>
+                  <span className="text-xs text-gray-500">최근 30건 · 3~10초 간격 갱신</span>
+                </div>
+                <p className="mt-1 text-xs text-gray-500">연구소 서버가 기록한 실제 요청입니다. ‘API 응답 성공’은 HTTP 응답 성공을 뜻하며, AI 분석 결과의 유효성까지 보증하지는 않습니다.</p>
+                {data.geminiUsage.logs && data.geminiUsage.logs.length > 0 ? (
+                  <div className="mt-3 space-y-2">
+                    {data.geminiUsage.logs.map((log) => (
+                      <div key={log.id} className="rounded-lg bg-gray-50 p-3 text-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-medium break-all">{log.model}</span>
+                          <span className={log.status === 'SUCCESS' ? 'font-medium text-green-700' : log.status === 'FAILED' ? 'font-medium text-red-700' : 'font-medium text-amber-700'}>
+                            {log.status === 'SUCCESS' ? 'API 응답 성공' : log.status === 'FAILED' ? '실패' : '응답 대기 중'}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-600">
+                          <span>시작: {new Date(log.startedAt).toLocaleString('ko-KR')}</span>
+                          {log.durationMs !== null && <span>소요: {(log.durationMs / 1000).toFixed(1)}초</span>}
+                          {log.httpStatus !== null && <span>HTTP {log.httpStatus}</span>}
+                        </div>
+                        {log.errorMessage && <p className="mt-2 break-words text-xs text-red-700">{log.errorMessage}</p>}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-3 text-sm text-gray-500">아직 기록된 요청이 없습니다. 다음 실제 연구 요청부터 표시됩니다.</p>
+                )}
+              </div>
             </section>
           )}
 

@@ -29,12 +29,33 @@ export async function POST(request: NextRequest) {
     const cycleId = body && typeof body === 'object' && !Array.isArray(body)
       ? Number((body as Record<string, unknown>).cycleId)
       : NaN;
+    const preferredModel = body && typeof body === 'object' && !Array.isArray(body)
+      ? String((body as Record<string, unknown>).preferredModel ?? 'gemini-helium')
+      : 'gemini-helium';
+    const allowedModels = ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash'];
 
     if (!Number.isSafeInteger(cycleId) || cycleId <= 0) {
       return NextResponse.json({ success: false, error: '올바른 cycleId가 필요합니다.' }, { status: 400 });
     }
 
+    if (!allowedModels.includes(preferredModel)) {
+      return NextResponse.json({ success: false, error: '지원하지 않는 Gemini 모델 선택입니다.' }, { status: 400 });
+    }
+
     const sql = await ensureWorkflowRunTable();
+    await sql`
+      CREATE TABLE IF NOT EXISTS ai_research_model_preferences (
+        cycle_id TEXT PRIMARY KEY,
+        preferred_model TEXT NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `;
+    await sql`
+      INSERT INTO ai_research_model_preferences (cycle_id, preferred_model, updated_at)
+      VALUES (${String(cycleId)}, ${preferredModel}, NOW())
+      ON CONFLICT (cycle_id)
+      DO UPDATE SET preferred_model = EXCLUDED.preferred_model, updated_at = NOW()
+    `;
     const cycles = await sql`
       SELECT id, status
       FROM ai_research_cycles
@@ -124,9 +145,10 @@ export async function POST(request: NextRequest) {
       success: true,
       runId,
       reused,
+      preferredModel,
       message: reused
-        ? '기존 백그라운드 연구 실행을 확인했습니다.'
-        : '백그라운드 연구를 시작했습니다. 브라우저를 닫아도 서버에서 계속 진행됩니다.',
+        ? `기존 백그라운드 연구 실행을 확인했습니다. 우선 모델: ${preferredModel}`
+        : `백그라운드 연구를 시작했습니다. 우선 모델: ${preferredModel}. 브라우저를 닫아도 서버에서 계속 진행됩니다.`,
     });
   } catch (error) {
     console.error('Background AI research start failed:', error);

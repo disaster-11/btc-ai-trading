@@ -1,7 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
-import { recordGeminiResearchRequest } from '../../../../lib/gemini-usage';
+import { requestGeminiWithFallback } from '../../../../lib/gemini-provider';
 import {
   STRATEGY_SPEC_VERSION,
   validateStrategySpec,
@@ -16,11 +16,8 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
-const GEMINI_MODEL = 'gemini-3.8-flash';
 const MAX_CANDIDATES = 3;
 const MAX_GENERATION = 5;
-const GEMINI_MAX_ATTEMPTS = 2;
-const GEMINI_ATTEMPT_TIMEOUT_MS = 70_000;
 
 type ResearchCycle = {
   id: string;
@@ -115,180 +112,6 @@ function strategyFingerprint(strategy: StrategySpec): string {
     exit: strategy.exit,
     risk: strategy.risk,
   });
-}
-
-function isRetryableStatus(status: number): boolean {
-  return (
-    status === 408 ||
-    status === 429 ||
-    status === 500 ||
-    status === 502 ||
-    status === 503 ||
-    status === 504
-  );
-}
-
-function getRetryDelayMs(
-  response: Response,
-  responseText: string,
-  attempt: number,
-): number {
-  const retryAfter = response.headers.get('retry-after');
-  if (retryAfter) {
-    const seconds = Number(retryAfter);
-    if (Number.isFinite(seconds) && seconds >= 0) {
-      return Math.ceil(seconds * 1000) + 1000;
-    }
-
-    const retryAt = Date.parse(retryAfter);
-    if (Number.isFinite(retryAt)) {
-      return Math.max(1000, retryAt - Date.now() + 1000);
-    }
-  }
-
-  const bodyDelay = responseText.match(/Please retry in\s+([\d.]+)s/i);
-  if (bodyDelay) {
-    const seconds = Number(bodyDelay[1]);
-    if (Number.isFinite(seconds) && seconds >= 0) {
-      return Math.ceil(seconds * 1000) + 1000;
-    }
-  }
-
-  return Math.min(60_000, 10_000 * attempt);
-}
-
-async function requestGeminiWithRetry(
-  apiKey: string,
-  requestPayload: Record<string, unknown>,
-  cycleId: string,
-): Promise<string> {
-  const url =
-    `https://generativelanguage.googleapis.com/v1beta/models/` +
-    `${GEMINI_MODEL}:generateContent`;
-
-  let lastError = '알 수 없는 Gemini 오류';
-
-  for (let attempt = 1; attempt <= GEMINI_MAX_ATTEMPTS; attempt++) {
-    const controller = new AbortController();
-
-    const timeout = setTimeout(
-      () => controller.abort(),
-      GEMINI_ATTEMPT_TIMEOUT_MS,
-    );
-    let delayMs = attempt === 1 ? 2000 : 5000;
-
-    try {
-      console.log(
-        `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}`,
-      );
-
-      // Count every outbound HTTP attempt, including retries, before contacting Gemini.
-      await recordGeminiResearchRequest(cycleId);
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify(requestPayload),
-        signal: controller.signal,
-        cache: 'no-store',
-      });
-
-      const responseText = await response.text();
-
-      if (!response.ok) {
-        let detail = responseText.slice(0, 1000);
-
-        try {
-          const parsed = JSON.parse(responseText);
-          detail =
-            parsed?.error?.message ??
-            parsed?.message ??
-            detail;
-        } catch {
-          // Keep the original response text.
-        }
-
-        lastError =
-          `Gemini API 오류 (HTTP ${response.status}): ${detail}`;
-
-        console.error(
-          `Gemini API error on attempt ${attempt}:`,
-          response.status,
-          detail,
-        );
-
-        // A 429 consumes quota too. Do not immediately spend another request
-        // when the provider has already told us to wait; the durable workflow
-        // records the cooldown and resumes later.
-        if (
-          !isRetryableStatus(response.status) ||
-          response.status === 429 ||
-          attempt === GEMINI_MAX_ATTEMPTS
-        ) {
-          throw new Error(lastError);
-        }
-
-        if (response.status === 429) {
-          delayMs = getRetryDelayMs(response, responseText, attempt);
-        }
-      } else {
-        return responseText;
-      }
-    } catch (error) {
-      // A local safety-cap rejection means no provider request was sent; do not retry it.
-      if (
-        error instanceof Error &&
-        error.message.startsWith('이번 연구의 Gemini 안전 호출 상한')
-      ) {
-        throw error;
-      }
-
-      if (
-        error instanceof Error &&
-        error.message.startsWith('Gemini API 오류')
-      ) {
-        lastError = error.message;
-
-        const statusMatch = error.message.match(/HTTP (\d+)/);
-        const status = statusMatch ? Number(statusMatch[1]) : 0;
-
-        if (
-          !isRetryableStatus(status) ||
-          attempt === GEMINI_MAX_ATTEMPTS
-        ) {
-          throw error;
-        }
-      } else {
-        lastError =
-          error instanceof Error
-            ? error.name === 'AbortError'
-              ? 'Gemini 응답 시간이 초과되었습니다.'
-              : error.message
-            : 'Gemini 네트워크 요청에 실패했습니다.';
-
-        console.error(
-          `Gemini network error on attempt ${attempt}:`,
-          lastError,
-        );
-
-        if (attempt === GEMINI_MAX_ATTEMPTS) {
-          throw new Error(lastError);
-        }
-      }
-    } finally {
-      clearTimeout(timeout);
-    }
-
-    console.log(
-      `Gemini retry scheduled after ${delayMs}ms`,
-    );
-
-    await sleep(delayMs);
-  }
-
-  throw new Error(lastError);
 }
 
 function compactMetrics(metrics: Record<string, unknown>): Record<string, unknown> {
@@ -863,11 +686,12 @@ ${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
       },
     };
 
-    const responseText = await requestGeminiWithRetry(
+    const geminiResponse = await requestGeminiWithFallback(
       apiKey,
       requestPayload,
       cycleId,
     );
+    const responseText = geminiResponse.responseText;
 
     let geminiData: {
       candidates?: Array<{
