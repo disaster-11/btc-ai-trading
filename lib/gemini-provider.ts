@@ -180,7 +180,7 @@ function requestPayloadForModel(
       const config = { ...(generationConfig as Record<string, unknown>) };
       // Gemini 4 / Helium ignore custom sampling values; reasoning depth is controlled by thinkingLevel.
       delete config.temperature;
-      config.thinkingConfig = config.thinkingConfig ?? { thinkingLevel: 'HIGH' };
+      config.thinkingConfig = config.thinkingConfig ?? { thinkingLevel: 'LOW' };
       next.generationConfig = config;
     }
   }
@@ -258,6 +258,13 @@ export async function requestGeminiWithFallback(
             errorMessage: message,
           });
           requestLogFinished = true;
+          const maxTokens = extracted.diagnostic.candidates.some((candidate) => candidate.finishReason === 'MAX_TOKENS');
+          await setGeminiModelCooldown(
+            cycleId,
+            model,
+            maxTokens ? '추론 토큰 소진으로 최종 응답 미생성' : '최종 텍스트 응답 미생성',
+            10 * 60_000,
+          );
           errors.push(message);
           continue;
         }
@@ -304,7 +311,7 @@ export async function requestGeminiWithFallback(
         : 'Gemini 요청 실패 (' + model + ')';
       if (!requestLogFinished) {
         if (error instanceof Error && (error.name === 'AbortError' || /timed? out|fetch failed|ECONNRESET/i.test(error.message))) {
-          await setGeminiModelCooldown(cycleId, model, 'Gemini 응답 시간 초과 또는 네트워크 오류', 5 * 60_000);
+          await setGeminiModelCooldown(cycleId, model, 'Gemini 응답 시간 초과 또는 네트워크 오류', 10 * 60_000);
         }
         const status = error instanceof Error
           ? Number(error.message.match(/HTTP (\d+)/)?.[1] ?? 0) || null
