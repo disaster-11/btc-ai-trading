@@ -1,7 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
-import { requestGeminiWithFallback } from '../../../../lib/gemini-provider';
+import { extractGeminiFinalText, requestGeminiWithFallback } from '../../../../lib/gemini-provider';
 import {
   STRATEGY_SPEC_VERSION,
   validateStrategySpec,
@@ -693,28 +693,10 @@ ${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
     );
     const responseText = geminiResponse.responseText;
 
-    let geminiData: {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{ text?: string }>;
-        };
-      }>;
-    };
-
-    try {
-      geminiData = JSON.parse(responseText);
-    } catch {
-      throw new Error('Gemini 응답을 JSON으로 해석할 수 없습니다.');
-    }
-
-    const generatedText =
-      geminiData.candidates?.[0]?.content?.parts
-        ?.map((part) => part.text ?? '')
-        .join('')
-        .trim() ?? '';
-
+    const extracted = extractGeminiFinalText(responseText);
+    const generatedText = extracted.text;
     if (!generatedText) {
-      throw new Error('Gemini가 전략 후보를 반환하지 않았습니다.');
+      throw new Error('Gemini가 최종 전략 후보 텍스트를 반환하지 않았습니다: ' + JSON.stringify(extracted.diagnostic).slice(0, 900));
     }
 
     const jsonText = extractJson(generatedText);
