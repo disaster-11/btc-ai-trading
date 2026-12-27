@@ -1,7 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '@/lib/db';
-import { getGeminiRequestLimit } from '../../../../lib/gemini-usage';
+import { getGeminiModelCooldowns, getGeminiRequestLimit } from '../../../../lib/gemini-usage';
 
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
@@ -173,15 +173,23 @@ export async function GET(request: NextRequest) {
     }
 
     const run = runRows[0] ?? null;
-
-    // Keep provider quota/error state separate from the user's manual pause message.
+    const requestLimit = await getGeminiRequestLimit(String(cycleId));
+    const cooldowns = await getGeminiModelCooldowns(String(cycleId));
+    const storedRunError = typeof run?.last_error === 'string' ? run.last_error : '';
+    const isObsoleteBudgetError = /Gemini 안전 호출 상한\(10회\)|Gemini 호출 상한\(10회\)/i.test(storedRunError)
+      && geminiRequestCount < requestLimit;
+    const visibleRunError = isObsoleteBudgetError ? null : (storedRunError || null);
     const lastError = typeof run?.provider_error === 'string' && run.provider_error
       ? run.provider_error
-      : typeof run?.last_error === 'string' ? run.last_error : '';
+      : isObsoleteBudgetError ? '' : storedRunError;
     const dailyLimit = /free.?tier|per.?day|daily|generate_content_free_tier_requests|requests?\s*per\s*day|day.{0,40}limit|limit.{0,40}day/i.test(lastError);
     const rateLimit = /HTTP\s+429|rate.?limit|RESOURCE_EXHAUSTED/i.test(lastError);
     const overloaded = /HTTP\s+503|high demand|overloaded|over capacity/i.test(lastError);
-    const providerStatus = dailyLimit
+    const providerStatus = cooldowns.some((item) => item.dailyQuota)
+      ? { code: 'MODEL_COOLDOWN', label: '일부 Gemini 모델의 무료 일일 한도 소진', detail: cooldowns.filter((item) => item.dailyQuota).map((item) => item.model).join(', ') + ' 모델은 한도 복구 확인 전까지 제외합니다. 다른 사용 가능한 모델은 계속 사용할 수 있습니다.', retryAt: null }
+      : cooldowns.length
+        ? { code: 'MODEL_COOLDOWN', label: '일부 Gemini 모델 일시 대기', detail: cooldowns.map((item) => item.model + ': ' + item.reason).join(' · ') + '. 대기 중인 모델을 제외하고 다른 모델을 시도합니다.', retryAt: cooldowns.find((item) => item.cooldownUntil)?.cooldownUntil ?? null }
+      : dailyLimit
       ? { code: 'DAILY_LIMIT', label: 'Gemini 무료 일일 한도 소진', detail: '자동 재시도는 중지했습니다. AI Studio에서 한도 복구를 확인한 뒤 직접 연구를 재개하세요.', retryAt: null }
       : rateLimit
         ? { code: 'RATE_LIMIT', label: 'Gemini 요청 한도 도달', detail: '짧은 시간 요청 한도에 걸려 재시도 대기 중입니다.', retryAt: run?.locked_until ?? null }
@@ -218,8 +226,8 @@ export async function GET(request: NextRequest) {
       evaluations: evaluationRows,
       reviews: reviewRows,
       preferredGeminiModel,
-      geminiUsage: { requestCount: geminiRequestCount, plannedCalls: await getGeminiRequestLimit(String(cycleId)), models: geminiModelUsage, logs: geminiRequestLogs },
-      error: run?.last_error ?? null,
+      geminiUsage: { requestCount: geminiRequestCount, plannedCalls: requestLimit, models: geminiModelUsage, logs: geminiRequestLogs, cooldowns },
+      error: visibleRunError,
     });
   } catch (error) {
     console.error('AI research status error:', error);
