@@ -9,6 +9,22 @@ const GEMINI_FALLBACK_MODELS = [
   'gemini-3.8-flash',
 ] as const;
 
+type PreflightResult = {
+  ready: boolean;
+  cycleId: number;
+  runStatus: string;
+  currentStep: string;
+  requestCount: number;
+  requestLimit: number;
+  remainingCalls: number;
+  preferredModel: string;
+  apiKeyConfigured: boolean;
+  models: { model: string; state: 'AVAILABLE_TO_TRY' | 'COOLDOWN'; reason: string | null; cooldownUntil: string | null; dailyQuota: boolean }[];
+  blockers: string[];
+  warnings: string[];
+  checkedAt: string;
+};
+
 type ResearchStatus = {
   success: boolean;
   cycle: {
@@ -75,6 +91,7 @@ export default function AIResearchPage() {
   const [preferredGeminiModel, setPreferredGeminiModel] = useState('gemini-helium');
   const [requestLimitInput, setRequestLimitInput] = useState('50');
   const [data, setData] = useState<ResearchStatus | null>(null);
+  const [preflight, setPreflight] = useState<PreflightResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
   const [monitoring, setMonitoring] = useState(false);
@@ -208,6 +225,18 @@ export default function AIResearchPage() {
     finally { setLoading(false); }
   }
 
+  async function checkPreflight(id = Number(cycleId)) {
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('올바른 연구 번호를 입력해 주세요.');
+    const response = await fetch(
+      `/api/ai-research/preflight?cycleId=${id}&preferredModel=${encodeURIComponent(preferredGeminiModel)}`,
+      { cache: 'no-store' }
+    );
+    const result = await response.json();
+    if (!response.ok || result.success !== true) throw new Error(result.error || '재개 전 점검에 실패했습니다.');
+    setPreflight(result.preflight as PreflightResult);
+    return result.preflight as PreflightResult;
+  }
+
   async function runResearch() {
     const id = Number(cycleId);
 
@@ -218,9 +247,12 @@ export default function AIResearchPage() {
 
     setLoading(true);
     setError('');
-    setMessage('서버 백그라운드 연구를 시작하고 있습니다.');
+    setMessage('Gemini API 호출 없이 재개 전 점검을 진행하고 있습니다.');
 
     try {
+      const check = await checkPreflight(id);
+      if (!check.ready) throw new Error(check.blockers.join('\n'));
+      setMessage('내부 점검 통과. 백그라운드 연구 시작 요청을 전달하고 있습니다.');
       const response = await fetch('/api/ai-research/background', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -445,6 +477,24 @@ export default function AIResearchPage() {
           </button>
 
           <button
+            onClick={() => {
+              setLoading(true);
+              setError('');
+              setMessage('Gemini API 호출 없이 재개 전 점검 중입니다.');
+              checkPreflight()
+                .then((result) => setMessage(result.ready
+                  ? '내부 점검 통과. 단, Google의 실제 무료 잔여 한도는 API 호출 전 확인할 수 없습니다.'
+                  : '재개 차단 조건이 발견되었습니다. 아래 점검 결과를 확인해 주세요.'))
+                .catch((err) => setError(err instanceof Error ? err.message : '재개 전 점검에 실패했습니다.'))
+                .finally(() => setLoading(false));
+            }}
+            disabled={loading || autoRunning}
+            className="rounded-lg border border-amber-600 px-4 py-2 text-amber-800 disabled:opacity-50"
+          >
+            재개 전 점검
+          </button>
+
+          <button
             onClick={runResearch}
             disabled={loading || autoRunning}
             className="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white disabled:opacity-50"
@@ -482,6 +532,41 @@ export default function AIResearchPage() {
           <p className="mt-4 whitespace-pre-wrap rounded-lg bg-gray-100 p-3 text-sm">
             {message}
           </p>
+        )}
+
+        {preflight && (
+          <div className={`mt-4 rounded-lg border p-4 ${preflight.ready ? 'border-green-300 bg-green-50' : 'border-red-300 bg-red-50'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold">{preflight.ready ? '재개 전 점검 통과' : '재개 전 점검 차단'}</p>
+              <span className="text-xs text-gray-600">확인: {new Date(preflight.checkedAt).toLocaleString('ko-KR')}</span>
+            </div>
+            <p className="mt-1 text-sm">Gemini 호출량: {preflight.requestCount}/{preflight.requestLimit}회 · 남은 내부 상한: {preflight.remainingCalls}회 · API 키: {preflight.apiKeyConfigured ? '설정됨' : '미설정'}</p>
+            <div className="mt-3 space-y-2">
+              {preflight.models.map((item) => (
+                <div key={item.model} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span>{item.model}</span>
+                  <span className={item.state === 'COOLDOWN' ? 'text-amber-800' : 'text-green-800'}>
+                    {item.state === 'COOLDOWN'
+                      ? `제외 · ${item.reason ?? '대기 중'}${item.cooldownUntil ? ' · ' + new Date(item.cooldownUntil).toLocaleString('ko-KR') + '까지' : ''}`
+                      : '호출 시도 가능(실제 Google 한도 미확인)'}
+                  </span>
+                </div>
+              ))}
+            </div>
+            {preflight.blockers.length > 0 && (
+              <div className="mt-3">
+                <p className="text-sm font-semibold text-red-800">차단 사유</p>
+                {preflight.blockers.map((item, index) => <p key={index} className="mt-1 text-sm text-red-800">• {item}</p>)}
+              </div>
+            )}
+            {preflight.warnings.length > 0 && (
+              <div className="mt-3">
+                <p className="text-sm font-semibold text-amber-900">주의 사항</p>
+                {preflight.warnings.map((item, index) => <p key={index} className="mt-1 text-sm text-amber-900">• {item}</p>)}
+              </div>
+            )}
+            <p className="mt-3 text-xs text-gray-600">이 점검은 연구소 DB와 설정만 확인합니다. Gemini API를 호출하지 않으며, Google 측 무료 한도 잔여량도 조회하지 않습니다.</p>
+          </div>
         )}
 
         {error && (
