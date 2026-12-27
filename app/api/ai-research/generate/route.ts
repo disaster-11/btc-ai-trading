@@ -681,8 +681,9 @@ ${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
       ],
       generationConfig: {
         responseMimeType: 'application/json',
-        // Reserve a larger combined budget for reasoning plus the required JSON answer.
-        maxOutputTokens: 10000,
+        // Reserve enough combined budget for model reasoning and the final structured strategy JSON.
+        // The previous 10,000-token cap could be exhausted by reasoning before any JSON was returned.
+        maxOutputTokens: 16000,
         thinkingConfig: { thinkingLevel: 'LOW' },
         temperature: generation === 1 ? 0.8 : 0.7,
       },
