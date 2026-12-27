@@ -9,15 +9,15 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function getQuotaCooldown(errorMessage: string, errorAt: unknown): { retryAt: Date | null; blockedWithoutRetryAt: boolean } | null {
-  const isQuotaError = /HTTP\\s*429|free.?tier|quota exceeded|resource_exhausted|requests?.{0,30}per.?day|daily.{0,30}limit|limit.{0,30}day/i.test(errorMessage);
+  const isQuotaError = /HTTP\s*429|free.?tier|quota exceeded|resource_exhausted|requests?.{0,30}per.?day|daily.{0,30}limit|limit.{0,30}day/i.test(errorMessage);
   if (!isQuotaError) return null;
 
-  const retryMatch = errorMessage.match(/Please retry in\\s*((?:\\d+\\s*h)?\\s*(?:\\d+\\s*m)?\\s*(?:[\\d.]+\\s*s)?)/i);
+  const retryMatch = errorMessage.match(/Please retry in\s*((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
   if (!retryMatch?.[1]) return { retryAt: null, blockedWithoutRetryAt: true };
 
-  const parts = retryMatch[1].match(/([\\d.]+)\\s*([hms])/gi) ?? [];
+  const parts = retryMatch[1].match(/([\d.]+)\s*([hms])/gi) ?? [];
   const delayMs = parts.reduce((total, part) => {
-    const match = part.match(/([\\d.]+)\\s*([hms])/i);
+    const match = part.match(/([\d.]+)\s*([hms])/i);
     if (!match) return total;
     const amount = Number(match[1]);
     const unit = match[2].toLowerCase();
@@ -103,6 +103,28 @@ export async function POST(request: NextRequest) {
     `;
     const persistedRun = persistedRuns[0] ?? null;
     const isPersistentlyPaused = persistedRun?.status === 'PAUSED';
+    const quotaError = isPersistentlyPaused
+      ? getQuotaCooldown(String(persistedRun?.provider_error || persistedRun?.last_error || ''), persistedRun?.updated_at)
+      : null;
+
+    if (quotaError?.blockedWithoutRetryAt) {
+      return NextResponse.json({
+        success: false,
+        status: 'PAUSED',
+        error: 'Gemini 무료 한도 초과 기록이 있습니다. 재시도 가능 시각을 확인할 수 없어 안전을 위해 연구를 시작하지 않았습니다. Google AI Studio에서 한도 복구를 확인한 뒤 다시 눌러 주세요.',
+      }, { status: 429 });
+    }
+
+    if (quotaError?.retryAt && quotaError.retryAt.getTime() > Date.now()) {
+      const remainingMinutes = Math.ceil((quotaError.retryAt.getTime() - Date.now()) / 60_000);
+      return NextResponse.json({
+        success: false,
+        status: 'PAUSED',
+        retryAt: quotaError.retryAt.toISOString(),
+        error: \`Gemini 무료 일일 한도 대기 중입니다. 약 \${remainingMinutes}분 후 Google AI Studio에서 한도 복구를 확인하고 다시 시작해 주세요. 이번 요청으로 Gemini API를 호출하지 않았습니다.\`,
+      }, { status: 429 });
+    }
+
     const hasActiveCooldown = Boolean(
       persistedRun?.locked_until && new Date(persistedRun.locked_until).getTime() > Date.now()
     );
