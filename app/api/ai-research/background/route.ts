@@ -4,6 +4,7 @@ import { HookConflictError } from 'workflow/errors';
 import { getDatabase } from '../../../../lib/db';
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 import { runAIResearchInBackground } from '../../../../workflows/ai-research';
+import { getGeminiResearchPreflight } from '../../../../lib/gemini-preflight';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -168,6 +169,18 @@ export async function POST(request: NextRequest) {
       } catch (error) {
         console.warn('Could not inspect previous workflow run; starting a new run.', error);
       }
+    }
+
+    // Final server-side safety gate. This reads internal state only and never calls Gemini.
+    const preflight = await getGeminiResearchPreflight(cycleId, preferredModel);
+    if (!preflight.ready) {
+      return NextResponse.json({
+        success: false,
+        status: 'PAUSED',
+        error: preflight.blockers.join(' '),
+        preflight,
+        message: '재개 전 점검에서 차단 조건이 발견되어 Gemini API를 호출하지 않았습니다.',
+      }, { status: 409 });
     }
 
     // A manual resume starts a fresh durable workflow when the database says
