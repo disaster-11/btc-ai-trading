@@ -1,4 +1,4 @@
-import { createGeminiRequestLog, finishGeminiRequestLog, recordGeminiResearchRequest } from './gemini-usage';
+import { clearGeminiModelCooldown, createGeminiRequestLog, finishGeminiRequestLog, getGeminiModelCooldowns, recordGeminiResearchRequest, setGeminiModelCooldown } from './gemini-usage';
 import { getDatabase } from './db';
 
 export const DEFAULT_GEMINI_RESEARCH_MODELS = [
@@ -61,7 +61,22 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
     console.warn('[gemini-provider] Could not load cycle model preference; using default order.', error);
   }
 
-  // Apply model-specific daily quota cooldown after preferred ordering is determined.
+  // Persisted cooldowns are model-specific; skip blocked models but retain healthy fallbacks.
+  try {
+    const cooldowns = await getGeminiModelCooldowns(cycleId);
+    const blocked = new Set(cooldowns.map((item) => item.model));
+    orderedModels = orderedModels.filter((model) => !blocked.has(model));
+    if (!orderedModels.length && cooldowns.length) {
+      const next = cooldowns.find((item) => item.cooldownUntil);
+      const when = next?.cooldownUntil ? new Date(next.cooldownUntil).toLocaleString('ko-KR') : 'Google 측 한도 복구 확인 후';
+      throw new Error(`현재 사용 가능한 Gemini 모델이 없습니다. 모델별 대기 상태를 확인하세요. 다음 확인 시각: ${when}`);
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('현재 사용 가능한 Gemini 모델')) throw error;
+    console.warn('[gemini-provider] Could not inspect model cooldowns; continuing with configured order.', error);
+  }
+
+  // Compatibility check for older runs.
   try {
     const sql = getDatabase();
     const rows = await sql`
@@ -133,8 +148,9 @@ export async function requestGeminiWithFallback(
       requestStartedAt = Date.now();
       requestLogId = await createGeminiRequestLog(cycleId, model);
       // Start the timeout immediately before the provider network call, not during DB bookkeeping.
-      timeout = setTimeout(() => controller.abort(), timeoutMs);
-      console.info('[gemini-provider] Request started', { cycleId, model, requestLogId, timeoutMs });
+      const effectiveTimeoutMs = Math.min(timeoutMs, model === 'gemini-3.8-flash' ? 25_000 : 45_000);
+      timeout = setTimeout(() => controller.abort(), effectiveTimeoutMs);
+      console.info('[gemini-provider] Request started', { cycleId, model, requestLogId, timeoutMs: effectiveTimeoutMs });
       const response = await fetch(
         'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
         {
@@ -179,6 +195,7 @@ export async function requestGeminiWithFallback(
 
         await finishGeminiRequestLog(requestLogId, 'SUCCESS', requestStartedAt, { httpStatus: response.status });
         requestLogFinished = true;
+        await clearGeminiModelCooldown(cycleId, model);
         return { responseText, model };
       }
 
@@ -190,6 +207,20 @@ export async function requestGeminiWithFallback(
         // Keep provider response text.
       }
       const message = 'Gemini API 오류 (HTTP ' + response.status + ', ' + model + '): ' + detail;
+      if (response.status === 429) {
+        const daily = /free.?tier|generate_content_free_tier_requests|per.?day|daily|requests?.{0,30}per.?day/i.test(detail);
+        const retry = detail.match(/Please retry in\s*((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
+        const parts = retry?.[1]?.match(/([\d.]+)\s*([hms])/gi) ?? [];
+        const retryMs = parts.reduce((total, part) => {
+          const match = part.match(/([\d.]+)\s*([hms])/i);
+          if (!match) return total;
+          const unit = match[2].toLowerCase();
+          return total + Number(match[1]) * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : 1_000);
+        }, 0);
+        await setGeminiModelCooldown(cycleId, model, daily ? 'Google 무료 일일 한도 초과' : 'Google 요청 속도 제한', daily ? null : (retryMs || Number(response.headers.get('retry-after') ?? 60) * 1_000), daily);
+      } else if (response.status === 503 || response.status === 502) {
+        await setGeminiModelCooldown(cycleId, model, 'Gemini 서버 혼잡', 120_000);
+      }
       await finishGeminiRequestLog(requestLogId, 'FAILED', requestStartedAt, {
         httpStatus: response.status,
         errorMessage: message,
@@ -203,6 +234,9 @@ export async function requestGeminiWithFallback(
         ? (error.name === 'AbortError' ? 'Gemini 응답 시간이 초과되었습니다. (' + model + ')' : error.message)
         : 'Gemini 요청 실패 (' + model + ')';
       if (!requestLogFinished) {
+        if (error instanceof Error && (error.name === 'AbortError' || /timed? out|fetch failed|ECONNRESET/i.test(error.message))) {
+          await setGeminiModelCooldown(cycleId, model, 'Gemini 응답 시간 초과 또는 네트워크 오류', 5 * 60_000);
+        }
         const status = error instanceof Error
           ? Number(error.message.match(/HTTP (\d+)/)?.[1] ?? 0) || null
           : null;
