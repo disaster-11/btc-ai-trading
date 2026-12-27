@@ -12,6 +12,69 @@ export type GeminiRequestResult = {
   model: string;
 };
 
+type GeminiTextExtraction = {
+  text: string;
+  diagnostic: {
+    candidateCount: number;
+    promptBlockReason: string | null;
+    candidates: Array<{
+      finishReason: string | null;
+      partCount: number;
+      textPartCount: number;
+      thoughtPartCount: number;
+      partKeys: string[][];
+    }>;
+    usage: Record<string, unknown> | null;
+  };
+};
+
+// Extract only final answer parts; internal thinking must not be mistaken for JSON output.
+export function extractGeminiFinalText(responseText: string): GeminiTextExtraction {
+  let envelope: unknown;
+  try { envelope = JSON.parse(responseText); } catch {
+    return { text: '', diagnostic: { candidateCount: 0, promptBlockReason: null, candidates: [], usage: null } };
+  }
+  const root = envelope && typeof envelope === 'object' ? envelope as Record<string, unknown> : {};
+  const rawCandidates = Array.isArray(root.candidates) ? root.candidates : [];
+  const candidates: GeminiTextExtraction['diagnostic']['candidates'] = [];
+  const finalTexts: string[] = [];
+  for (const rawCandidate of rawCandidates) {
+    const candidate = rawCandidate && typeof rawCandidate === 'object' ? rawCandidate as Record<string, unknown> : {};
+    const content = candidate.content && typeof candidate.content === 'object' ? candidate.content as Record<string, unknown> : {};
+    const parts = Array.isArray(content.parts) ? content.parts : [];
+    let textPartCount = 0;
+    let thoughtPartCount = 0;
+    const partKeys: string[][] = [];
+    for (const rawPart of parts) {
+      const part = rawPart && typeof rawPart === 'object' ? rawPart as Record<string, unknown> : {};
+      partKeys.push(Object.keys(part).sort());
+      if (part.thought === true) thoughtPartCount++;
+      if (typeof part.text === 'string' && part.text.trim()) {
+        textPartCount++;
+        if (part.thought !== true) finalTexts.push(part.text);
+      }
+    }
+    candidates.push({
+      finishReason: typeof candidate.finishReason === 'string' ? candidate.finishReason : null,
+      partCount: parts.length,
+      textPartCount,
+      thoughtPartCount,
+      partKeys,
+    });
+  }
+  const promptFeedback = root.promptFeedback && typeof root.promptFeedback === 'object' ? root.promptFeedback as Record<string, unknown> : {};
+  const usage = root.usageMetadata && typeof root.usageMetadata === 'object' ? root.usageMetadata as Record<string, unknown> : null;
+  return {
+    text: finalTexts.join('').trim(),
+    diagnostic: {
+      candidateCount: rawCandidates.length,
+      promptBlockReason: typeof promptFeedback.blockReason === 'string' ? promptFeedback.blockReason : null,
+      candidates,
+      usage,
+    },
+  };
+}
+
 function getDailyQuotaBlockedModel(errorMessage: string, errorAt: unknown): string | null {
   const isDailyQuota = /free.?tier|quota exceeded|generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}limit|limit.{0,30}day/i.test(errorMessage);
   if (!isDailyQuota) return null;
@@ -117,7 +180,7 @@ function requestPayloadForModel(
       const config = { ...(generationConfig as Record<string, unknown>) };
       // Gemini 4 / Helium ignore custom sampling values; reasoning depth is controlled by thinkingLevel.
       delete config.temperature;
-      config.thinkingConfig = { thinkingLevel: 'HIGH' };
+      config.thinkingConfig = config.thinkingConfig ?? { thinkingLevel: 'HIGH' };
       next.generationConfig = config;
     }
   }
@@ -182,11 +245,13 @@ export async function requestGeminiWithFallback(
           continue;
         }
 
-        const candidates = envelope && typeof envelope === 'object'
-          ? (envelope as { candidates?: unknown }).candidates
-          : undefined;
-        if (!Array.isArray(candidates) || candidates.length === 0) {
-          const message = 'Gemini API가 HTTP 200을 반환했지만 유효한 candidates 응답이 없습니다. (' + model + ')';
+        const extracted = extractGeminiFinalText(responseText);
+        if (!extracted.text) {
+          const message = 'Gemini API가 HTTP 200을 반환했지만 최종 텍스트 응답이 없습니다. (' +
+            model + '): ' + JSON.stringify(extracted.diagnostic).slice(0, 900);
+          console.warn('[gemini-provider] HTTP 200 without final text', {
+            cycleId, model, requestLogId, diagnostic: extracted.diagnostic,
+          });
           await finishGeminiRequestLog(requestLogId, 'FAILED', requestStartedAt, {
             httpStatus: response.status,
             errorMessage: message,

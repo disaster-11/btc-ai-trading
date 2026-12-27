@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
-import { requestGeminiWithFallback } from '../../../../lib/gemini-provider';
+import { extractGeminiFinalText, requestGeminiWithFallback } from '../../../../lib/gemini-provider';
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
 export const runtime = 'nodejs';
@@ -118,16 +118,17 @@ export async function POST(request: NextRequest) {
       apiKey,
       {
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 1800, temperature: 0.2 },
+        generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 4096, temperature: 0.2, thinkingConfig: { thinkingLevel: 'MEDIUM' } },
       },
       cycleId,
     );
     const raw = geminiResponse.responseText;
     const modelUsed = geminiResponse.model;
-    const envelope = JSON.parse(raw);
-    const text = envelope.candidates?.[0]?.content?.parts?.map((p: {text?:string}) => p.text ?? '').join('').trim();
-    if (!text) throw new Error('Gemini 평가 응답이 비어 있습니다.');
-    const cleaned = text.replace(/^```json/i, '').replace(/```$/i, '').trim();
+    const extracted = extractGeminiFinalText(raw);
+    if (!extracted.text) {
+      throw new Error('Gemini 평가 응답에 최종 텍스트가 없습니다: ' + JSON.stringify(extracted.diagnostic).slice(0, 900));
+    }
+    const cleaned = extracted.text.replace(/^\x60\x60\x60json/i, '').replace(/\x60\x60\x60$/i, '').trim();
     const review = JSON.parse(cleaned);
     await sql`
       INSERT INTO ai_research_generation_reviews (cycle_id, generation, review, compact_input, model)
