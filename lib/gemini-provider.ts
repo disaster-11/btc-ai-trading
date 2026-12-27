@@ -16,15 +16,15 @@ function getDailyQuotaBlockedModel(errorMessage: string, errorAt: unknown): stri
   const isDailyQuota = /free.?tier|quota exceeded|generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}limit|limit.{0,30}day/i.test(errorMessage);
   if (!isDailyQuota) return null;
 
-  const modelMatch = errorMessage.match(/(?:model:\\s*|HTTP\\s*429[, ]+\\(?)(gemini-[a-z0-9.-]+)/i);
+  const modelMatch = errorMessage.match(/(?:model:\s*|HTTP\s*429[, ]+\\(?)(gemini-[a-z0-9.-]+)/i);
   const model = modelMatch?.[1] ?? null;
   if (!model) return null;
 
-  const retryMatch = errorMessage.match(/Please retry in\\s*((?:\\d+\\s*h)?\\s*(?:\\d+\\s*m)?\\s*(?:[\\d.]+\\s*s)?)/i);
+  const retryMatch = errorMessage.match(/Please retry in\s*((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
   if (!retryMatch?.[1]) return model;
-  const parts = retryMatch[1].match(/([\\d.]+)\\s*([hms])/gi) ?? [];
+  const parts = retryMatch[1].match(/([\d.]+)\s*([hms])/gi) ?? [];
   const delayMs = parts.reduce((total, part) => {
-    const match = part.match(/([\\d.]+)\\s*([hms])/i);
+    const match = part.match(/([\d.]+)\s*([hms])/i);
     if (!match) return total;
     const amount = Number(match[1]);
     const unit = match[2].toLowerCase();
@@ -44,6 +44,7 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
   const models = (configured?.length ? configured : [...DEFAULT_GEMINI_RESEARCH_MODELS])
     .filter((model) => allowed.has(model));
   const uniqueModels = [...new Set(models)];
+  let orderedModels = uniqueModels;
   try {
     const sql = getDatabase();
     const rows = await sql`
@@ -54,7 +55,7 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
     `;
     const preferred = String(rows[0]?.preferred_model ?? '');
     if (uniqueModels.includes(preferred)) {
-      return [preferred, ...uniqueModels.filter((model) => model !== preferred)];
+      orderedModels = [preferred, ...uniqueModels.filter((model) => model !== preferred)];
     }
   } catch (error) {
     console.warn('[gemini-provider] Could not load cycle model preference; using default order.', error);
@@ -84,7 +85,31 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
     console.warn('[gemini-provider] Could not inspect model-specific quota state; using configured order.', error);
   }
 
-  return uniqueModels;
+  // Apply model-specific daily quota cooldown after preferred ordering is determined.
+  try {
+    const sql = getDatabase();
+    const rows = await sql`
+      SELECT COALESCE(provider_error, last_error, '') AS error_message, updated_at
+      FROM ai_research_runs
+      WHERE cycle_id = ${cycleId}
+      LIMIT 1
+    `;
+    const blockedModel = getDailyQuotaBlockedModel(
+      String(rows[0]?.error_message ?? ''),
+      rows[0]?.updated_at,
+    );
+    if (blockedModel) {
+      orderedModels = orderedModels.filter((model) => model !== blockedModel);
+      if (!orderedModels.length) {
+        throw new Error(`Gemini 모델 ${blockedModel}의 무료 일일 한도가 복구될 때까지 사용할 수 있는 대체 모델이 없습니다.`);
+      }
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('무료 일일 한도')) throw error;
+    console.warn('[gemini-provider] Could not inspect model-specific quota state; using configured order.', error);
+  }
+
+  return orderedModels;
 }
 
 function requestPayloadForModel(
