@@ -144,6 +144,35 @@ export async function requestGeminiWithFallback(
       );
       const responseText = await response.text();
       if (response.ok) {
+        let envelope: unknown;
+        try {
+          envelope = JSON.parse(responseText);
+        } catch (parseError) {
+          const detail = parseError instanceof Error ? parseError.message : 'invalid JSON';
+          const message = 'Gemini API가 HTTP 200을 반환했지만 응답 본문이 올바른 JSON이 아닙니다. (' + model + '): ' + detail;
+          await finishGeminiRequestLog(requestLogId, 'FAILED', requestStartedAt, {
+            httpStatus: response.status,
+            errorMessage: message,
+          });
+          requestLogFinished = true;
+          errors.push(message);
+          continue;
+        }
+
+        const candidates = envelope && typeof envelope === 'object'
+          ? (envelope as { candidates?: unknown }).candidates
+          : undefined;
+        if (!Array.isArray(candidates) || candidates.length === 0) {
+          const message = 'Gemini API가 HTTP 200을 반환했지만 유효한 candidates 응답이 없습니다. (' + model + ')';
+          await finishGeminiRequestLog(requestLogId, 'FAILED', requestStartedAt, {
+            httpStatus: response.status,
+            errorMessage: message,
+          });
+          requestLogFinished = true;
+          errors.push(message);
+          continue;
+        }
+
         await finishGeminiRequestLog(requestLogId, 'SUCCESS', requestStartedAt, { httpStatus: response.status });
         requestLogFinished = true;
         return { responseText, model };
