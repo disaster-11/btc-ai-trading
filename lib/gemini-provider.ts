@@ -174,27 +174,29 @@ function requestPayloadForModel(
   payload: Record<string, unknown>,
 ): Record<string, unknown> {
   const next = structuredClone(payload);
-  if (model !== 'gemini-3.8-flash') {
-    const generationConfig = next.generationConfig;
-    if (generationConfig && typeof generationConfig === 'object' && !Array.isArray(generationConfig)) {
-      const config = { ...(generationConfig as Record<string, unknown>) };
-      // Gemini 4 / Helium ignore custom sampling values; reasoning depth is controlled by thinkingLevel.
+  const generationConfig = next.generationConfig;
+  if (generationConfig && typeof generationConfig === 'object' && !Array.isArray(generationConfig)) {
+    const config = { ...(generationConfig as Record<string, unknown>) };
+    if (model !== 'gemini-3.8-flash') {
+      // Gemini 4 / Helium ignore custom sampling values.
       delete config.temperature;
-      const thinkingConfig =
-        config.thinkingConfig && typeof config.thinkingConfig === 'object'
-          ? { ...(config.thinkingConfig as Record<string, unknown>) }
-          : {};
-      const requestedThinkingLevel = thinkingConfig.thinkingLevel;
-      // Helium supports MINIMAL; Hydrogen and 3.8 Flash require LOW as their minimum.
-      if (requestedThinkingLevel === 'MINIMAL' && model !== 'gemini-helium') {
-        config.thinkingConfig = { thinkingLevel: 'LOW' };
-      } else {
-        config.thinkingConfig = Object.keys(thinkingConfig).length
-          ? thinkingConfig
-          : { thinkingLevel: 'LOW' };
-      }
-      next.generationConfig = config;
     }
+
+    const thinkingConfig =
+      config.thinkingConfig && typeof config.thinkingConfig === 'object'
+        ? { ...(config.thinkingConfig as Record<string, unknown>) }
+        : {};
+    const requestedThinkingLevel = thinkingConfig.thinkingLevel;
+
+    // Helium supports MINIMAL; Hydrogen and 3.8 Flash require LOW as their minimum.
+    if (requestedThinkingLevel === 'MINIMAL' && model !== 'gemini-helium') {
+      config.thinkingConfig = { thinkingLevel: 'LOW' };
+    } else {
+      config.thinkingConfig = Object.keys(thinkingConfig).length
+        ? thinkingConfig
+        : { thinkingLevel: 'LOW' };
+    }
+    next.generationConfig = config;
   }
   return next;
 }
