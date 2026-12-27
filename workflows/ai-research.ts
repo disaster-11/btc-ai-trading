@@ -94,6 +94,22 @@ async function markResearchPaused(cycleId: number, reason: string): Promise<void
   `;
 }
 
+async function finishWorkflow(cycleId: number, status: string) {
+  'use step';
+  const sql = getDatabase();
+  await sql`
+    UPDATE ai_research_background_runs
+    SET status = ${status}, updated_at = NOW()
+    WHERE cycle_id = ${String(cycleId)}
+  `;
+}
+
+async function finishWithStatus<T extends { status: string }>(cycleId: number, result: T): Promise<T> {
+  'use step';
+  await finishWorkflow(cycleId, result.status);
+  return result;
+}
+
 function secondsUntil(timestamp: string | null): number {
   if (!timestamp) return 0;
   const value = Date.parse(timestamp);
@@ -110,11 +126,11 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
     let state = await readResearchRunState(cycleId);
 
     if (state?.status === 'COMPLETED') {
-      return { status: 'COMPLETED', cycleId, generation: state.generation };
+      return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId, generation: state.generation });
     }
 
     if (state?.status === 'FAILED') {
-      return { status: 'FAILED', cycleId, error: state.lastError };
+      return await finishWithStatus(cycleId, { status: 'FAILED', cycleId, error: state.lastError });
     }
 
     if (state?.status === 'PAUSED') {
@@ -129,7 +145,7 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
       // cooldown that is ready to retry. A null lock means manual pause or
       // a non-retryable error and must remain stopped.
       if (!state.lockedUntil) {
-        return { status: 'PAUSED', cycleId, error: state.lastError };
+        return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: state.lastError });
       }
     }
 
@@ -157,7 +173,7 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
       }
 
       if (state?.status === 'PAUSED') {
-        return { status: 'PAUSED', cycleId, error: state.lastError ?? result.data.error };
+        return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: state.lastError ?? result.data.error });
       }
 
       if (result.httpStatus === 409 && state?.status === 'RUNNING') {
@@ -165,17 +181,17 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
         continue;
       }
 
-      return {
+      return await finishWithStatus(cycleId, {
         status: 'FAILED',
         cycleId,
         error: typeof result.data.error === 'string'
           ? result.data.error
           : '연구 실행 단계가 실패했습니다.',
-      };
+      });
     }
 
     if (result.data.status === 'COMPLETED') {
-      return { status: 'COMPLETED', cycleId };
+      return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId });
     }
 
     // A retryable Gemini error is persisted as PAUSED + locked_until by the
@@ -195,5 +211,5 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
 
   const safetyMessage = '안전 제한인 300회 단계 호출에 도달했습니다. 상태를 확인한 뒤 이어서 실행해 주세요.';
   await markResearchPaused(cycleId, safetyMessage);
-  return { status: 'PAUSED', cycleId, error: safetyMessage };
+  return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: safetyMessage });
 }
