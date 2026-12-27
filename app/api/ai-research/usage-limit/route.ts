@@ -25,6 +25,11 @@ export async function POST(request: NextRequest) {
     const sql = getDatabase();
     const rows = await sql`SELECT id FROM ai_research_cycles WHERE id = ${cycleId} LIMIT 1`;
     if (!rows.length) return NextResponse.json({ success: false, error: '연구 사이클을 찾을 수 없습니다.' }, { status: 404 });
+    const usageRows = await sql`SELECT request_count FROM ai_research_gemini_usage WHERE cycle_id = ${String(cycleId)} LIMIT 1`;
+    const used = Number(usageRows[0]?.request_count ?? 0);
+    if (maxRequests < used) {
+      return NextResponse.json({ success: false, error: `현재까지 ${used}회 사용했습니다. 호출 상한은 사용량 이상으로 설정해야 합니다.` }, { status: 400 });
+    }
     const saved = await setGeminiRequestLimit(String(cycleId), maxRequests);
     return NextResponse.json({ success: true, cycleId, maxRequests: saved });
   } catch (error) {
