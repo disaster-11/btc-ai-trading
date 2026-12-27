@@ -102,6 +102,17 @@ async function finishWorkflow(cycleId: number, status: string) {
     SET status = ${status}, updated_at = NOW()
     WHERE cycle_id = ${String(cycleId)}
   `;
+  // Keep the user-facing research cycle in sync with the authoritative run row.
+  await sql`
+    UPDATE ai_research_cycles
+    SET
+      status = ${status},
+      completed_at = CASE
+        WHEN ${status} = 'COMPLETED' THEN COALESCE(completed_at, NOW())
+        ELSE completed_at
+      END
+    WHERE id = ${cycleId}
+  `;
 }
 
 async function finishWithStatus<T extends { status: string }>(cycleId: number, result: T): Promise<T> {
@@ -163,7 +174,7 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
     if (!result.ok) {
       state = await readResearchRunState(cycleId);
       if (state?.status === 'COMPLETED') {
-        return { status: 'COMPLETED', cycleId, generation: state.generation };
+        return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId, generation: state.generation });
       }
 
       const waitSeconds = secondsUntil(state?.lockedUntil ?? null);
@@ -203,7 +214,7 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
         await sleep(`${waitSeconds}s`);
         continue;
       }
-      return { status: 'PAUSED', cycleId, error: state.lastError };
+      return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: state.lastError });
     }
 
     await sleep('2s');

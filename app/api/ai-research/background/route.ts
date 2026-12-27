@@ -90,7 +90,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: '연구 사이클을 찾을 수 없습니다.' }, { status: 404 });
     }
 
-    if (!['CREATED', 'RUNNING'].includes(String(cycles[0].status))) {
+    if (!['CREATED', 'RUNNING', 'PAUSED'].includes(String(cycles[0].status))) {
       return NextResponse.json({
         success: false,
         error: `현재 연구 상태(${cycles[0].status})에서는 백그라운드 실행을 시작할 수 없습니다.`,
@@ -173,6 +173,12 @@ export async function POST(request: NextRequest) {
     // A manual resume starts a fresh durable workflow when the database says
     // the previous run is paused without a scheduled cooldown. Keep the last
     // provider error until a real successful Gemini-backed step clears it.
+    await sql`
+      UPDATE ai_research_cycles
+      SET status = 'RUNNING'
+      WHERE id = ${cycleId}
+        AND status IN ('CREATED', 'PAUSED', 'RUNNING')
+    `;
     await sql`
       UPDATE ai_research_runs
       SET

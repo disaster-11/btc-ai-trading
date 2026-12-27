@@ -192,7 +192,13 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      cycle: cycleRows[0],
+      cycle: {
+        ...cycleRows[0],
+        // The run row is authoritative if an older cycle row was left stale.
+        status: ['RUNNING', 'CREATED', 'PAUSED', 'COMPLETED', 'FAILED'].includes(String(run?.status))
+          ? String(run.status)
+          : String(cycleRows[0].status),
+      },
       run,
       providerStatus,
       progress: {
