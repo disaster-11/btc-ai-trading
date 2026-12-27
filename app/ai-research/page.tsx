@@ -64,6 +64,7 @@ type ResearchStatus = {
     requestCount: number;
     plannedCalls: number;
     models?: { model: string; requestCount: number }[];
+    logs?: { id: number; model: string; status: 'PENDING' | 'SUCCESS' | 'FAILED'; startedAt: string; completedAt: string | null; durationMs: number | null; httpStatus: number | null; errorMessage: string | null }[];
   };
 };
 
@@ -522,7 +523,36 @@ export default function AIResearchPage() {
                     );
                   })}
                 </div>
-                <p className="mt-3 text-xs text-gray-500">호출 수 0회는 아직 해당 모델로 요청을 시도하지 않았다는 뜻이며, 모델 지원 또는 무료 한도 잔여를 의미하지 않습니다. 현재 추적 데이터에는 모델별 성공·실패 사유가 포함되지 않습니다.</p>
+                <p className="mt-3 text-xs text-gray-500">호출 수 0회는 아직 해당 모델로 요청을 시도하지 않았다는 뜻이며, 모델 지원 또는 무료 한도 잔여를 의미하지 않습니다.</p>
+              </div>
+              <div className="mt-4 rounded-lg border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold">실시간 Gemini 요청 기록</p>
+                  <span className="text-xs text-gray-500">최근 30건 · 3~10초 간격 갱신</span>
+                </div>
+                <p className="mt-1 text-xs text-gray-500">연구소 서버가 기록한 실제 요청입니다. ‘API 응답 성공’은 HTTP 응답 성공을 뜻하며, AI 분석 결과의 유효성까지 보증하지는 않습니다.</p>
+                {data.geminiUsage.logs && data.geminiUsage.logs.length > 0 ? (
+                  <div className="mt-3 space-y-2">
+                    {data.geminiUsage.logs.map((log) => (
+                      <div key={log.id} className="rounded-lg bg-gray-50 p-3 text-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-medium break-all">{log.model}</span>
+                          <span className={log.status === 'SUCCESS' ? 'font-medium text-green-700' : log.status === 'FAILED' ? 'font-medium text-red-700' : 'font-medium text-amber-700'}>
+                            {log.status === 'SUCCESS' ? 'API 응답 성공' : log.status === 'FAILED' ? '실패' : '응답 대기 중'}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-600">
+                          <span>시작: {new Date(log.startedAt).toLocaleString('ko-KR')}</span>
+                          {log.durationMs !== null && <span>소요: {(log.durationMs / 1000).toFixed(1)}초</span>}
+                          {log.httpStatus !== null && <span>HTTP {log.httpStatus}</span>}
+                        </div>
+                        {log.errorMessage && <p className="mt-2 break-words text-xs text-red-700">{log.errorMessage}</p>}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-3 text-sm text-gray-500">아직 기록된 요청이 없습니다. 다음 실제 연구 요청부터 표시됩니다.</p>
+                )}
               </div>
             </section>
           )}
