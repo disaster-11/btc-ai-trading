@@ -6,6 +6,8 @@ import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../
 
 export const dynamic = 'force-dynamic';
 
+let providerErrorColumnReady = false;
+
 export async function GET(request: NextRequest) {
   if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
 
@@ -20,10 +22,13 @@ export async function GET(request: NextRequest) {
     }
 
     const sql = getDatabase();
-    await sql`
-      ALTER TABLE ai_research_runs
-      ADD COLUMN IF NOT EXISTS provider_error TEXT
-    `;
+    if (!providerErrorColumnReady) {
+      await sql`
+        ALTER TABLE ai_research_runs
+        ADD COLUMN IF NOT EXISTS provider_error TEXT
+      `;
+      providerErrorColumnReady = true;
+    }
     const [cycleRows, runRows, candidateRows, evaluationRows] =
       await Promise.all([
         sql`
