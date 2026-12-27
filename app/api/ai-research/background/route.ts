@@ -8,12 +8,14 @@ import { runAIResearchInBackground } from '../../../../workflows/ai-research';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-function getQuotaCooldown(errorMessage: string, errorAt: unknown): { retryAt: Date | null; blockedWithoutRetryAt: boolean } | null {
+function getQuotaCooldown(errorMessage: string, errorAt: unknown): { retryAt: Date | null; blockedWithoutRetryAt: boolean; model: string | null } | null {
   const isQuotaError = /HTTP\s*429|free.?tier|quota exceeded|resource_exhausted|requests?.{0,30}per.?day|daily.{0,30}limit|limit.{0,30}day/i.test(errorMessage);
   if (!isQuotaError) return null;
 
+  const modelMatch = errorMessage.match(/(?:model:\s*|HTTP\s*429[, ]+\(?)(gemini-[a-z0-9.-]+)/i);
+  const model = modelMatch?.[1] ?? null;
   const retryMatch = errorMessage.match(/Please retry in\s*((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
-  if (!retryMatch?.[1]) return { retryAt: null, blockedWithoutRetryAt: true };
+  if (!retryMatch?.[1]) return { retryAt: null, blockedWithoutRetryAt: true, model };
 
   const parts = retryMatch[1].match(/([\d.]+)\s*([hms])/gi) ?? [];
   const delayMs = parts.reduce((total, part) => {
@@ -25,8 +27,8 @@ function getQuotaCooldown(errorMessage: string, errorAt: unknown): { retryAt: Da
   }, 0);
 
   const timestamp = errorAt ? new Date(errorAt as string | number | Date).getTime() : NaN;
-  if (!Number.isFinite(timestamp) || delayMs <= 0) return { retryAt: null, blockedWithoutRetryAt: true };
-  return { retryAt: new Date(timestamp + delayMs + 5_000), blockedWithoutRetryAt: false };
+  if (!Number.isFinite(timestamp) || delayMs <= 0) return { retryAt: null, blockedWithoutRetryAt: true, model };
+  return { retryAt: new Date(timestamp + delayMs + 5_000), blockedWithoutRetryAt: false, model };
 }
 
 async function ensureWorkflowRunTable() {
@@ -107,7 +109,13 @@ export async function POST(request: NextRequest) {
       ? getQuotaCooldown(String(persistedRun?.provider_error || persistedRun?.last_error || ''), persistedRun?.updated_at)
       : null;
 
-    if (quotaError?.blockedWithoutRetryAt) {
+    // A daily quota error belongs to the model named by Google's response.
+    // Do not block a different preferred model; the provider adapter will
+    // exclude only the exhausted model from this cycle's fallback order.
+    const quotaBlocksPreferredModel = quotaError &&
+      (!quotaError.model || quotaError.model === preferredModel);
+
+    if (quotaError?.blockedWithoutRetryAt && quotaBlocksPreferredModel) {
       return NextResponse.json({
         success: false,
         status: 'PAUSED',
@@ -115,7 +123,7 @@ export async function POST(request: NextRequest) {
       }, { status: 429 });
     }
 
-    if (quotaError?.retryAt && quotaError.retryAt.getTime() > Date.now()) {
+    if (quotaError?.retryAt && quotaError.retryAt.getTime() > Date.now() && quotaBlocksPreferredModel) {
       const remainingMinutes = Math.ceil((quotaError.retryAt.getTime() - Date.now()) / 60_000);
       return NextResponse.json({
         success: false,
