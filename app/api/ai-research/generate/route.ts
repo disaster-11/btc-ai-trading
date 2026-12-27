@@ -182,6 +182,7 @@ async function requestGeminiWithRetry(
         `Gemini request attempt ${attempt}/${GEMINI_MAX_ATTEMPTS}`,
       );
 
+      // Count every outbound HTTP attempt, including retries, before contacting Gemini.
       await recordGeminiResearchRequest(cycleId);
       const response = await fetch(url, {
         method: 'POST',
