@@ -398,7 +398,7 @@ export default function AIResearchPage() {
   }
 
   return (
-    <main className="mx-auto max-w-5xl space-y-6 p-6">
+    <main className="research-page">
       <div>
         <h1 className="text-3xl font-bold">AI 전략 연구소</h1>
         <p className="mt-2 text-sm text-gray-500">
