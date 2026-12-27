@@ -69,6 +69,7 @@ type ResearchStatus = {
 
 export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
+  const [preferredGeminiModel, setPreferredGeminiModel] = useState('gemini-helium');
   const [data, setData] = useState<ResearchStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
@@ -189,7 +190,7 @@ export default function AIResearchPage() {
       const response = await fetch('/api/ai-research/background', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cycleId: id }),
+        body: JSON.stringify({ cycleId: id, preferredModel: preferredGeminiModel }),
       });
       const result = await response.json();
 
@@ -367,6 +368,23 @@ export default function AIResearchPage() {
           className="mb-4 w-full rounded-lg border px-3 py-2"
         />
 
+        <label className="mb-2 mt-1 block text-sm text-gray-600">
+          연구에 사용할 Gemini 우선 모델
+        </label>
+        <select
+          value={preferredGeminiModel}
+          onChange={(event) => setPreferredGeminiModel(event.target.value)}
+          disabled={loading || autoRunning}
+          className="mb-3 w-full rounded-lg border bg-white px-3 py-2"
+        >
+          <option value="gemini-helium">Gemini Helium 우선 (권장)</option>
+          <option value="gemini-4-hydrogen">Gemini 4 Hydrogen 우선</option>
+          <option value="gemini-3.8-flash">Gemini 3.8 Flash 우선</option>
+        </select>
+        <p className="mb-4 text-xs text-gray-500">
+          선택한 모델을 먼저 호출하고, 실패하면 나머지 모델을 순서대로 시도합니다. 선택 변경은 다음 연구 시작/재개 요청부터 적용됩니다.
+        </p>
+
         <div className="flex flex-wrap gap-3">
           <button
             onClick={() => {
@@ -484,7 +502,7 @@ export default function AIResearchPage() {
               </p>
               <div className="mt-3 rounded-lg bg-gray-50 p-3">
                 <p className="mb-1 text-sm font-medium">Gemini 모델 전환 순서 및 호출 내역</p>
-                <p className="mb-3 text-xs text-gray-500">앞 모델에서 사용 불가·일시 오류 등이 발생하면 다음 모델을 순서대로 시도합니다. 실제 사용 가능 여부는 호출 전까지 확인되지 않습니다.</p>
+                <p className="mb-3 text-xs text-gray-500">선택한 우선 모델부터 시도하고, 사용 불가·일시 오류 등이 발생하면 나머지 모델을 순서대로 시도합니다. 실제 사용 가능 여부는 호출 전까지 확인되지 않습니다.</p>
                 <div className="space-y-2">
                   {GEMINI_FALLBACK_MODELS.map((model, index) => {
                     const usage = data.geminiUsage?.models?.find((item) => item.model === model);
