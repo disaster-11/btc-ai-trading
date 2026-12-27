@@ -121,7 +121,7 @@ export async function POST(request: NextRequest) {
         success: false,
         status: 'PAUSED',
         retryAt: quotaError.retryAt.toISOString(),
-        error: \`Gemini 무료 일일 한도 대기 중입니다. 약 ${remainingMinutes}분 후 Google AI Studio에서 한도 복구를 확인하고 다시 시작해 주세요. 이번 요청으로 Gemini API를 호출하지 않았습니다.\`,
+        error: 'Gemini 무료 일일 한도 대기 중입니다. 약 ' + remainingMinutes + '분 후 Google AI Studio에서 한도 복구를 확인하고 다시 시작해 주세요. 이번 요청으로 Gemini API를 호출하지 않았습니다.',
       }, { status: 429 });
     }
 
