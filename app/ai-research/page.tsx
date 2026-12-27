@@ -116,7 +116,10 @@ export default function AIResearchPage() {
           const status = await response.json();
           if (!response.ok) break;
 
-          if (active) setData(status);
+          if (active) {
+            setData(status);
+            setRequestLimitInput(String(status.geminiUsage?.plannedCalls ?? 50));
+          }
 
           const runStatus = status.progress?.runStatus;
           const retryAt = status.run?.locked_until;
