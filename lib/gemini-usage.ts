@@ -73,7 +73,7 @@ export async function createGeminiRequestLog(cycleId: string, model: string): Pr
     `;
     const rows = await sql`
       INSERT INTO ai_research_gemini_request_logs (cycle_id, model, status)
-      VALUES (\${cycleId}, \${model}, 'PENDING')
+      VALUES (${cycleId}, ${model}, 'PENDING')
       RETURNING id
     `;
     return rows.length ? Number(rows[0].id) : null;
@@ -98,12 +98,12 @@ export async function finishGeminiRequestLog(
     await sql`
       UPDATE ai_research_gemini_request_logs
       SET
-        status = \${status},
+        status = ${status},
         completed_at = NOW(),
-        duration_ms = \${Math.max(0, Date.now() - startedAt)},
-        http_status = \${options.httpStatus ?? null},
-        error_message = \${safeError}
-      WHERE id = \${logId}
+        duration_ms = ${Math.max(0, Date.now() - startedAt)},
+        http_status = ${options.httpStatus ?? null},
+        error_message = ${safeError}
+      WHERE id = ${logId}
     `;
   } catch (error) {
     console.warn('[gemini-usage] Could not finish request log; continuing.', error);
