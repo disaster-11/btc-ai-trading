@@ -122,6 +122,10 @@ export async function POST(request: NextRequest) {
   const sql = getDatabase();
 
   try {
+    await sql`
+      ALTER TABLE ai_research_runs
+      ADD COLUMN IF NOT EXISTS provider_error TEXT
+    `;
     let body: unknown;
 
     try {
@@ -363,6 +367,7 @@ export async function POST(request: NextRequest) {
           current_step = 'EVALUATE',
           attempt_count = attempt_count + 1,
           last_error = NULL,
+          provider_error = NULL,
           last_heartbeat_at = NOW(),
           locked_until = NULL,
           updated_at = NOW()
@@ -466,6 +471,7 @@ export async function POST(request: NextRequest) {
           current_step = 'GENERATE',
           attempt_count = attempt_count + 1,
           last_error = NULL,
+          provider_error = NULL,
           last_heartbeat_at = NOW(),
           locked_until = NULL,
           updated_at = NOW()
@@ -544,6 +550,7 @@ export async function POST(request: NextRequest) {
           SET
             status = 'PAUSED',
             last_error = ${errorMessage.slice(0, 2000)},
+            provider_error = ${errorMessage.slice(0, 2000)},
             attempt_count = attempt_count + 1,
             last_heartbeat_at = NOW(),
             locked_until = CASE
