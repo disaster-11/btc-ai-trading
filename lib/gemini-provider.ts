@@ -124,7 +124,7 @@ export async function requestGeminiWithFallback(
   const errors: string[] = [];
   for (const model of models) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let timeout: ReturnType<typeof setTimeout> | null = null;
     let requestLogId: number | null = null;
     let requestStartedAt = Date.now();
     let requestLogFinished = false;
@@ -132,6 +132,9 @@ export async function requestGeminiWithFallback(
       await recordGeminiResearchRequest(cycleId, model);
       requestStartedAt = Date.now();
       requestLogId = await createGeminiRequestLog(cycleId, model);
+      // Start the timeout immediately before the provider network call, not during DB bookkeeping.
+      timeout = setTimeout(() => controller.abort(), timeoutMs);
+      console.info('[gemini-provider] Request started', { cycleId, model, requestLogId, timeoutMs });
       const response = await fetch(
         'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
         {
@@ -143,6 +146,7 @@ export async function requestGeminiWithFallback(
         },
       );
       const responseText = await response.text();
+      console.info('[gemini-provider] Response received', { cycleId, model, requestLogId, httpStatus: response.status, elapsedMs: Date.now() - requestStartedAt });
       if (response.ok) {
         let envelope: unknown;
         try {
@@ -214,7 +218,7 @@ export async function requestGeminiWithFallback(
       }
       if (!errors.includes(message)) errors.push(message);
     } finally {
-      clearTimeout(timeout);
+      if (timeout) clearTimeout(timeout);
     }
   }
 
