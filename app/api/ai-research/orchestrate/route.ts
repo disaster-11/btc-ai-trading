@@ -413,6 +413,7 @@ export async function POST(request: NextRequest) {
             current_step = 'EVALUATE',
             attempt_count = attempt_count + 1,
             last_error = NULL,
+            provider_error = NULL,
             last_heartbeat_at = NOW(),
             locked_until = NULL,
             updated_at = NOW()
@@ -498,6 +499,7 @@ export async function POST(request: NextRequest) {
         current_step = 'COMPLETED',
         completed_at = NOW(),
         last_error = NULL,
+        provider_error = NULL,
         last_heartbeat_at = NOW(),
         locked_until = NULL,
         updated_at = NOW()
