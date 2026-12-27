@@ -458,12 +458,11 @@ export async function POST(request: NextRequest) {
 
     const requestedCount = Number(config.candidateCount ?? 3);
 
+    // Smaller batches reduce reasoning and JSON-generation latency while preserving multiple candidates.
     const candidateCount =
-      Number.isInteger(requestedCount) &&
-      requestedCount >= 1 &&
-      requestedCount <= MAX_CANDIDATES
-        ? requestedCount
-        : MAX_CANDIDATES;
+      Number.isInteger(requestedCount) && requestedCount >= 1
+        ? Math.min(requestedCount, 2)
+        : 2;
 
     let parents: ParentCandidate[] = [];
 
@@ -681,10 +680,9 @@ ${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
       ],
       generationConfig: {
         responseMimeType: 'application/json',
-        // Reserve enough combined budget for model reasoning and the final structured strategy JSON.
-        // The previous 10,000-token cap could be exhausted by reasoning before any JSON was returned.
-        maxOutputTokens: 16000,
-        thinkingConfig: { thinkingLevel: 'LOW' },
+        // Keep each generation compact; the model should return two valid candidates, not spend the budget on extended reasoning.
+        maxOutputTokens: 8192,
+        thinkingConfig: { thinkingLevel: 'MINIMAL' },
         temperature: generation === 1 ? 0.8 : 0.7,
       },
     };
