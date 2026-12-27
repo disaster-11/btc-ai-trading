@@ -99,6 +99,22 @@ export async function GET(request: NextRequest) {
       // Older cycles may not have reached their first AI review yet.
     }
 
+    let preferredGeminiModel = 'gemini-helium';
+    try {
+      const preferenceRows = await sql`
+        SELECT preferred_model
+        FROM ai_research_model_preferences
+        WHERE cycle_id = ${String(cycleId)}
+        LIMIT 1
+      `;
+      const savedPreference = String(preferenceRows[0]?.preferred_model ?? '');
+      if (['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash'].includes(savedPreference)) {
+        preferredGeminiModel = savedPreference;
+      }
+    } catch {
+      // Older cycles use Helium as the default preferred model.
+    }
+
     let geminiRequestCount = 0;
     let geminiModelUsage: { model: string; requestCount: number }[] = [];
     try {
@@ -176,6 +192,7 @@ export async function GET(request: NextRequest) {
       },
       evaluations: evaluationRows,
       reviews: reviewRows,
+      preferredGeminiModel,
       geminiUsage: { requestCount: geminiRequestCount, plannedCalls: 10, models: geminiModelUsage },
       error: run?.last_error ?? null,
     });
