@@ -8,6 +8,27 @@ import { runAIResearchInBackground } from '../../../../workflows/ai-research';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+function getQuotaCooldown(errorMessage: string, errorAt: unknown): { retryAt: Date | null; blockedWithoutRetryAt: boolean } | null {
+  const isQuotaError = /HTTP\\s*429|free.?tier|quota exceeded|resource_exhausted|requests?.{0,30}per.?day|daily.{0,30}limit|limit.{0,30}day/i.test(errorMessage);
+  if (!isQuotaError) return null;
+
+  const retryMatch = errorMessage.match(/Please retry in\\s*((?:\\d+\\s*h)?\\s*(?:\\d+\\s*m)?\\s*(?:[\\d.]+\\s*s)?)/i);
+  if (!retryMatch?.[1]) return { retryAt: null, blockedWithoutRetryAt: true };
+
+  const parts = retryMatch[1].match(/([\\d.]+)\\s*([hms])/gi) ?? [];
+  const delayMs = parts.reduce((total, part) => {
+    const match = part.match(/([\\d.]+)\\s*([hms])/i);
+    if (!match) return total;
+    const amount = Number(match[1]);
+    const unit = match[2].toLowerCase();
+    return total + amount * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : 1_000);
+  }, 0);
+
+  const timestamp = errorAt ? new Date(errorAt as string | number | Date).getTime() : NaN;
+  if (!Number.isFinite(timestamp) || delayMs <= 0) return { retryAt: null, blockedWithoutRetryAt: true };
+  return { retryAt: new Date(timestamp + delayMs + 5_000), blockedWithoutRetryAt: false };
+}
+
 async function ensureWorkflowRunTable() {
   const sql = getDatabase();
   await sql`
@@ -75,7 +96,7 @@ export async function POST(request: NextRequest) {
     }
 
     const persistedRuns = await sql`
-      SELECT status, locked_until, last_error, provider_error
+      SELECT status, locked_until, last_error, provider_error, updated_at
       FROM ai_research_runs
       WHERE cycle_id = ${cycleId}
       LIMIT 1
