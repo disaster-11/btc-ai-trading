@@ -76,6 +76,12 @@ export async function POST(request: NextRequest) {
       SET status = 'CANCELLED', updated_at = NOW()
       WHERE cycle_id = ${String(cycleId)}
     `;
+    await sql`
+      UPDATE ai_research_cycles
+      SET status = 'PAUSED'
+      WHERE id = ${cycleId}
+        AND status <> 'COMPLETED'
+    `;
 
     if (updated.length === 0) {
       return NextResponse.json({
