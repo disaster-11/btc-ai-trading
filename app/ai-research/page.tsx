@@ -72,6 +72,7 @@ type ResearchStatus = {
 export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
   const [preferredGeminiModel, setPreferredGeminiModel] = useState('gemini-helium');
+  const [requestLimitInput, setRequestLimitInput] = useState('50');
   const [data, setData] = useState<ResearchStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
@@ -179,9 +180,29 @@ export default function AIResearchPage() {
     }
 
     setData(result);
+    setRequestLimitInput(String(result.geminiUsage?.plannedCalls ?? 50));
     return result as ResearchStatus;
   }
 
+
+  async function saveGeminiLimit() {
+    const id = Number(cycleId);
+    const limit = Number(requestLimitInput);
+    if (!Number.isSafeInteger(id) || id <= 0) { setError('올바른 연구 번호를 입력해 주세요.'); return; }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) { setError('호출 상한은 1~500회로 설정해 주세요.'); return; }
+    setLoading(true); setError(''); setMessage('');
+    try {
+      const response = await fetch('/api/ai-research/usage-limit', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cycleId: id, maxRequests: limit }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.success !== true) throw new Error(result.error || '호출 상한 저장에 실패했습니다.');
+      setMessage(`이 연구의 Gemini 호출 상한을 ${result.maxRequests}회로 저장했습니다. 기존 호출 기록은 유지됩니다.`);
+      await loadStatus(id);
+    } catch (err) { setError(err instanceof Error ? err.message : '호출 상한 저장에 실패했습니다.'); }
+    finally { setLoading(false); }
+  }
 
   async function runResearch() {
     const id = Number(cycleId);
@@ -511,8 +532,20 @@ export default function AIResearchPage() {
                 <div className="h-full rounded-full bg-blue-600" style={{ width: `${Math.min(100, data.geminiUsage.requestCount / data.geminiUsage.plannedCalls * 100)}%` }} />
               </div>
               <p className="mt-2 text-xs text-gray-500">
-                추적 기능이 적용된 이후 성공·실패와 관계없이 실제 Gemini 요청을 시도할 때마다 증가합니다. 기존 추적 기능 적용 전 요청은 포함되지 않을 수 있습니다. 연구당 최대 10회로 제한하며, 실제 무료 제공자 한도와는 별도입니다.
+                추적 기능이 적용된 이후 성공·실패와 관계없이 실제 Gemini 요청을 시도할 때마다 증가합니다. 기존 추적 기능 적용 전 요청은 포함되지 않을 수 있습니다. 관리자가 설정한 연구별 상한까지 허용하며(1~500회), 실제 Google 무료 제공자 한도와는 별도입니다.
               </p>
+              <div className="mt-3 flex flex-wrap items-end gap-3 rounded-lg border p-3">
+                <div className="min-w-0 flex-1">
+                  <label className="mb-1 block text-sm font-medium">이 연구의 Gemini 호출 상한</label>
+                  <input type="number" min="1" max="500" step="1" value={requestLimitInput}
+                    onChange={(event) => setRequestLimitInput(event.target.value)}
+                    disabled={loading || autoRunning}
+                    className="w-full rounded-lg border px-3 py-2" />
+                  <p className="mt-1 text-xs text-gray-500">1~500회 · 성공/실패 및 모델 전환 요청 모두 포함 · 현재까지 사용한 횟수는 초기화되지 않습니다.</p>
+                </div>
+                <button onClick={saveGeminiLimit} disabled={loading || autoRunning}
+                  className="rounded-lg border px-4 py-2 disabled:opacity-50">상한 저장</button>
+              </div>
               <div className="mt-3 rounded-lg bg-gray-50 p-3">
                 <p className="mb-1 text-sm font-medium">Gemini 모델 전환 순서 및 호출 내역</p>
                 <p className="mb-3 text-xs text-gray-500">선택한 우선 모델부터 시도하고, 사용 불가·일시 오류 등이 발생하면 나머지 모델을 순서대로 시도합니다. 실제 사용 가능 여부는 호출 전까지 확인되지 않습니다.</p>
