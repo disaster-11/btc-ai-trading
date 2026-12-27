@@ -1,4 +1,4 @@
-import { recordGeminiResearchRequest } from './gemini-usage';
+import { createGeminiRequestLog, finishGeminiRequestLog, recordGeminiResearchRequest } from './gemini-usage';
 import { getDatabase } from './db';
 
 export const DEFAULT_GEMINI_RESEARCH_MODELS = [
@@ -76,10 +76,15 @@ export async function requestGeminiWithFallback(
   for (const model of models) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    let requestLogId: number | null = null;
+    let requestStartedAt = Date.now();
+    let requestLogFinished = false;
     try {
       await recordGeminiResearchRequest(cycleId, model);
+      requestStartedAt = Date.now();
+      requestLogId = await createGeminiRequestLog(cycleId, model);
       const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
@@ -89,7 +94,11 @@ export async function requestGeminiWithFallback(
         },
       );
       const responseText = await response.text();
-      if (response.ok) return { responseText, model };
+      if (response.ok) {
+        await finishGeminiRequestLog(requestLogId, 'SUCCESS', requestStartedAt, { httpStatus: response.status });
+        requestLogFinished = true;
+        return { responseText, model };
+      }
 
       let detail = responseText.slice(0, 1200);
       try {
@@ -98,14 +107,29 @@ export async function requestGeminiWithFallback(
       } catch {
         // Keep provider response text.
       }
-      const message = `Gemini API 오류 (HTTP ${response.status}, ${model}): ${detail}`;
+      const message = 'Gemini API 오류 (HTTP ' + response.status + ', ' + model + '): ' + detail;
+      await finishGeminiRequestLog(requestLogId, 'FAILED', requestStartedAt, {
+        httpStatus: response.status,
+        errorMessage: message,
+      });
+      requestLogFinished = true;
       errors.push(message);
       if (!shouldTryNextModel(response.status, detail)) throw new Error(message);
     } catch (error) {
       if (error instanceof Error && error.message.startsWith('이번 연구의 Gemini 안전 호출 상한')) throw error;
       const message = error instanceof Error
-        ? (error.name === 'AbortError' ? `Gemini 응답 시간이 초과되었습니다. (${model})` : error.message)
-        : `Gemini 요청 실패 (${model})`;
+        ? (error.name === 'AbortError' ? 'Gemini 응답 시간이 초과되었습니다. (' + model + ')' : error.message)
+        : 'Gemini 요청 실패 (' + model + ')';
+      if (!requestLogFinished) {
+        const status = error instanceof Error
+          ? Number(error.message.match(/HTTP (\d+)/)?.[1] ?? 0) || null
+          : null;
+        await finishGeminiRequestLog(requestLogId, 'FAILED', requestStartedAt, {
+          httpStatus: status,
+          errorMessage: message,
+        });
+        requestLogFinished = true;
+      }
       if (error instanceof Error && error.message.startsWith('Gemini API 오류')) {
         const status = Number(error.message.match(/HTTP (\d+)/)?.[1] ?? 0);
         if (!shouldTryNextModel(status, error.message)) throw error;
