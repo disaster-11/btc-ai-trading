@@ -56,6 +56,7 @@ type ResearchStatus = {
   geminiUsage?: {
     requestCount: number;
     plannedCalls: number;
+    models?: { model: string; requestCount: number }[];
   };
 };
 
@@ -475,6 +476,19 @@ export default function AIResearchPage() {
               <p className="mt-2 text-xs text-gray-500">
                 추적 기능이 적용된 이후 성공·실패와 관계없이 실제 Gemini 요청을 시도할 때마다 증가합니다. 기존 추적 기능 적용 전 요청은 포함되지 않을 수 있습니다. 연구당 최대 10회로 제한하며, 실제 무료 제공자 한도와는 별도입니다.
               </p>
+              {data.geminiUsage.models && data.geminiUsage.models.length > 0 && (
+                <div className="mt-3 rounded-lg bg-gray-50 p-3">
+                  <p className="mb-2 text-sm font-medium">모델별 호출 내역</p>
+                  <div className="space-y-1">
+                    {data.geminiUsage.models.map((item) => (
+                      <div key={item.model} className="flex justify-between gap-3 text-sm">
+                        <span className="break-all">{item.model}</span>
+                        <span className="shrink-0 font-medium tabular-nums">{item.requestCount}회</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
           )}
 
