@@ -183,7 +183,7 @@ export async function POST(request: NextRequest) {
           ELSE NULL
         END,
         last_heartbeat_at = NOW(),
-        updated_at = NOW()
+        updated_at = CASE WHEN provider_error IS NULL THEN NOW() ELSE updated_at END
       WHERE cycle_id = ${cycleId}
         AND status = 'PAUSED'
     `;
