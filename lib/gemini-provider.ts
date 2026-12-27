@@ -12,6 +12,29 @@ export type GeminiRequestResult = {
   model: string;
 };
 
+function getDailyQuotaBlockedModel(errorMessage: string, errorAt: unknown): string | null {
+  const isDailyQuota = /free.?tier|quota exceeded|generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}limit|limit.{0,30}day/i.test(errorMessage);
+  if (!isDailyQuota) return null;
+
+  const modelMatch = errorMessage.match(/(?:model:\\s*|HTTP\\s*429[, ]+\\(?)(gemini-[a-z0-9.-]+)/i);
+  const model = modelMatch?.[1] ?? null;
+  if (!model) return null;
+
+  const retryMatch = errorMessage.match(/Please retry in\\s*((?:\\d+\\s*h)?\\s*(?:\\d+\\s*m)?\\s*(?:[\\d.]+\\s*s)?)/i);
+  if (!retryMatch?.[1]) return model;
+  const parts = retryMatch[1].match(/([\\d.]+)\\s*([hms])/gi) ?? [];
+  const delayMs = parts.reduce((total, part) => {
+    const match = part.match(/([\\d.]+)\\s*([hms])/i);
+    if (!match) return total;
+    const amount = Number(match[1]);
+    const unit = match[2].toLowerCase();
+    return total + amount * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : 1_000);
+  }, 0);
+  const timestamp = errorAt ? new Date(errorAt as string | number | Date).getTime() : NaN;
+  if (!Number.isFinite(timestamp) || delayMs <= 0) return model;
+  return timestamp + delayMs + 5_000 > Date.now() ? model : null;
+}
+
 async function getModelOrder(cycleId: string): Promise<string[]> {
   const configured = process.env.GEMINI_RESEARCH_MODELS
     ?.split(',')
@@ -36,6 +59,31 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
   } catch (error) {
     console.warn('[gemini-provider] Could not load cycle model preference; using default order.', error);
   }
+
+  // Google free-tier daily limits are model-specific. Keep the cycle moving
+  // with other models while excluding only the model named in the saved 429.
+  try {
+    const sql = getDatabase();
+    const rows = await sql`
+      SELECT COALESCE(provider_error, last_error, '') AS error_message, updated_at
+      FROM ai_research_runs
+      WHERE cycle_id = ${cycleId}
+      LIMIT 1
+    `;
+    const blockedModel = getDailyQuotaBlockedModel(
+      String(rows[0]?.error_message ?? ''),
+      rows[0]?.updated_at,
+    );
+    if (blockedModel) {
+      const available = uniqueModels.filter((model) => model !== blockedModel);
+      if (available.length) return available;
+      throw new Error(`Gemini 모델 ${blockedModel}의 무료 일일 한도가 복구될 때까지 사용할 수 있는 대체 모델이 없습니다.`);
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('무료 일일 한도')) throw error;
+    console.warn('[gemini-provider] Could not inspect model-specific quota state; using configured order.', error);
+  }
+
   return uniqueModels;
 }
 
