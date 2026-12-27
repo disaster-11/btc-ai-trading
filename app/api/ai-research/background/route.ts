@@ -168,6 +168,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      status: 'RUNNING',
       runId,
       reused,
       preferredModel,
