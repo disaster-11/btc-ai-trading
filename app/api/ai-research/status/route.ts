@@ -100,12 +100,23 @@ export async function GET(request: NextRequest) {
     }
 
     let geminiRequestCount = 0;
+    let geminiModelUsage: { model: string; requestCount: number }[] = [];
     try {
       const usageRows = await sql`
         SELECT request_count FROM ai_research_gemini_usage
         WHERE cycle_id = ${String(cycleId)} LIMIT 1
       `;
       geminiRequestCount = Number(usageRows[0]?.request_count ?? 0);
+      const modelRows = await sql`
+        SELECT model, request_count
+        FROM ai_research_gemini_model_usage
+        WHERE cycle_id = ${String(cycleId)}
+        ORDER BY request_count DESC, model ASC
+      `;
+      geminiModelUsage = modelRows.map((row) => ({
+        model: String(row.model),
+        requestCount: Number(row.request_count ?? 0),
+      }));
     } catch {
       // The usage table is created on the first Gemini request.
     }
@@ -165,7 +176,7 @@ export async function GET(request: NextRequest) {
       },
       evaluations: evaluationRows,
       reviews: reviewRows,
-      geminiUsage: { requestCount: geminiRequestCount, plannedCalls: 10 },
+      geminiUsage: { requestCount: geminiRequestCount, plannedCalls: 10, models: geminiModelUsage },
       error: run?.last_error ?? null,
     });
   } catch (error) {
