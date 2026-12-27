@@ -132,11 +132,11 @@ export async function GET(request: NextRequest) {
     const lastError = typeof run?.provider_error === 'string' && run.provider_error
       ? run.provider_error
       : typeof run?.last_error === 'string' ? run.last_error : '';
-    const dailyLimit = /free.?tier|per.?day|daily|quota|requests?\s*per\s*(day|minute)|limit\s*(exceeded|exhausted)|exceeded.{0,40}(quota|limit)|quota.{0,40}(exceeded|exhausted)|resource_exhausted/i.test(lastError);
+    const dailyLimit = /free.?tier|per.?day|daily|generate_content_free_tier_requests|requests?\s*per\s*day|day.{0,40}limit|limit.{0,40}day/i.test(lastError);
     const rateLimit = /HTTP\s+429|rate.?limit|RESOURCE_EXHAUSTED/i.test(lastError);
     const overloaded = /HTTP\s+503|high demand|overloaded|over capacity/i.test(lastError);
     const providerStatus = dailyLimit
-      ? { code: 'DAILY_LIMIT', label: 'Gemini 무료 일일 한도 소진', detail: '한도 초기화까지 대기 중입니다. 불필요한 재호출은 하지 않습니다.', retryAt: run?.locked_until ?? null }
+      ? { code: 'DAILY_LIMIT', label: 'Gemini 무료 일일 한도 소진', detail: '자동 재시도는 중지했습니다. AI Studio에서 한도 복구를 확인한 뒤 직접 연구를 재개하세요.', retryAt: null }
       : rateLimit
         ? { code: 'RATE_LIMIT', label: 'Gemini 요청 한도 도달', detail: '짧은 시간 요청 한도에 걸려 재시도 대기 중입니다.', retryAt: run?.locked_until ?? null }
         : overloaded
