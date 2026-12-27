@@ -117,6 +117,7 @@ export async function GET(request: NextRequest) {
 
     let geminiRequestCount = 0;
     let geminiModelUsage: { model: string; requestCount: number }[] = [];
+    let geminiRequestLogs: { id: number; model: string; status: string; startedAt: string; completedAt: string | null; durationMs: number | null; httpStatus: number | null; errorMessage: string | null }[] = [];
     try {
       const usageRows = await sql`
         SELECT request_count FROM ai_research_gemini_usage
@@ -132,6 +133,23 @@ export async function GET(request: NextRequest) {
       geminiModelUsage = modelRows.map((row) => ({
         model: String(row.model),
         requestCount: Number(row.request_count ?? 0),
+      }));
+      const logRows = await sql`
+        SELECT id, model, status, started_at, completed_at, duration_ms, http_status, error_message
+        FROM ai_research_gemini_request_logs
+        WHERE cycle_id = ${String(cycleId)}
+        ORDER BY id DESC
+        LIMIT 30
+      `;
+      geminiRequestLogs = logRows.map((row) => ({
+        id: Number(row.id),
+        model: String(row.model),
+        status: String(row.status),
+        startedAt: new Date(row.started_at).toISOString(),
+        completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
+        durationMs: row.duration_ms == null ? null : Number(row.duration_ms),
+        httpStatus: row.http_status == null ? null : Number(row.http_status),
+        errorMessage: row.error_message == null ? null : String(row.error_message),
       }));
     } catch {
       // The usage table is created on the first Gemini request.
@@ -193,7 +211,7 @@ export async function GET(request: NextRequest) {
       evaluations: evaluationRows,
       reviews: reviewRows,
       preferredGeminiModel,
-      geminiUsage: { requestCount: geminiRequestCount, plannedCalls: 10, models: geminiModelUsage },
+      geminiUsage: { requestCount: geminiRequestCount, plannedCalls: 10, models: geminiModelUsage, logs: geminiRequestLogs },
       error: run?.last_error ?? null,
     });
   } catch (error) {
