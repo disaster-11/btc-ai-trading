@@ -74,6 +74,19 @@ export async function POST(request: NextRequest) {
       }, { status: 409 });
     }
 
+    const persistedRuns = await sql`
+      SELECT status, locked_until, last_error, provider_error
+      FROM ai_research_runs
+      WHERE cycle_id = ${cycleId}
+      LIMIT 1
+    `;
+    const persistedRun = persistedRuns[0] ?? null;
+    const isPersistentlyPaused = persistedRun?.status === 'PAUSED';
+    const hasActiveCooldown = Boolean(
+      persistedRun?.locked_until && new Date(persistedRun.locked_until).getTime() > Date.now()
+    );
+    const needsFreshWorkflow = isPersistentlyPaused && !hasActiveCooldown;
+
     const existing = await sql`
       SELECT workflow_run_id, status
       FROM ai_research_background_runs
@@ -81,16 +94,24 @@ export async function POST(request: NextRequest) {
       LIMIT 1
     `;
 
-    if (existing.length > 0) {
+    // The durable workflow provider can briefly report an old run as
+    // pending/running after our database run has already reached a terminal
+    // pause. The persisted ai_research_runs row is authoritative: never tell
+    // the UI that research is active when that row is PAUSED without a
+    // future cooldown timestamp.
+    if (existing.length > 0 && !needsFreshWorkflow) {
       try {
         const existingRun = getRun(String(existing[0].workflow_run_id));
         const existingStatus = await existingRun.status;
         if (existingStatus === 'pending' || existingStatus === 'running') {
           return NextResponse.json({
             success: true,
+            status: persistedRun?.status ?? 'RUNNING',
             runId: String(existing[0].workflow_run_id),
             reused: true,
-            message: '이미 백그라운드 연구가 실행 중입니다.',
+            message: hasActiveCooldown
+              ? '제공자 재시도 대기 중입니다. 예약된 시간이 되면 자동으로 이어서 실행합니다.'
+              : '이미 백그라운드 연구가 실행 중입니다.',
           });
         }
       } catch (error) {
@@ -98,8 +119,9 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // A user-initiated resume clears a manual/non-retryable pause while
-    // preserving any provider cooldown that has not expired yet.
+    // A manual resume starts a fresh durable workflow when the database says
+    // the previous run is paused without a scheduled cooldown. Keep the last
+    // provider error until a real successful Gemini-backed step clears it.
     await sql`
       UPDATE ai_research_runs
       SET
@@ -119,10 +141,13 @@ export async function POST(request: NextRequest) {
     let reused = false;
 
     try {
+      const hookToken = needsFreshWorkflow
+        ? `ai-research-cycle-${cycleId}-resume-${Date.now()}`
+        : `ai-research-cycle-${cycleId}`;
       const run = await start(
         runAIResearchInBackground,
         [cycleId, request.nextUrl.origin],
-        { hook: { token: `ai-research-cycle-${cycleId}` } },
+        { hook: { token: hookToken } },
       );
       runId = run.runId;
     } catch (error) {
