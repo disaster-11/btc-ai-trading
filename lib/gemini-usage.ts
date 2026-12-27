@@ -195,7 +195,8 @@ async function backfillGeminiModelCooldownsFromLogs(cycleId: string): Promise<vo
   // A later successful request for the same model cancels an older failure.
   // The inferred expiry is anchored to the original failure timestamp, so
   // repeated status polling never extends a cooldown.
-  await sql`
+  try {
+    await sql`
     WITH latest_failures AS (
       SELECT DISTINCT ON (failed.model)
         failed.cycle_id,
@@ -253,7 +254,11 @@ async function backfillGeminiModelCooldownsFromLogs(cycleId: string): Promise<vo
       updated_at = NOW()
     WHERE ai_research_gemini_model_cooldowns.cooldown_until IS NULL
        OR ai_research_gemini_model_cooldowns.cooldown_until < EXCLUDED.cooldown_until
-  `;
+    `;
+  } catch (error) {
+    // Older cycles may not have request-log telemetry tables yet.
+    console.warn('[gemini-usage] Could not backfill model cooldowns from request logs.', error);
+  }
 }
 
 export async function getGeminiModelCooldowns(cycleId: string): Promise<GeminiModelCooldown[]> {
