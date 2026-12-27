@@ -171,7 +171,8 @@ async function ensureGeminiCooldownTable() {
 export async function setGeminiModelCooldown(cycleId: string, model: string, reason: string, cooldownMs: number | null, dailyQuota = false): Promise<void> {
   await ensureGeminiCooldownTable();
   const sql = getDatabase();
-  const until = cooldownMs === null ? null : new Date(Date.now() + Math.max(1_000, cooldownMs));
+  const effectiveCooldownMs = cooldownMs === null && dailyQuota ? 24 * 60 * 60_000 : cooldownMs;
+  const until = effectiveCooldownMs === null ? null : new Date(Date.now() + Math.max(1_000, effectiveCooldownMs));
   await sql`
     INSERT INTO ai_research_gemini_model_cooldowns
       (cycle_id, model, reason, cooldown_until, daily_quota, updated_at)
@@ -188,8 +189,81 @@ export async function clearGeminiModelCooldown(cycleId: string, model: string): 
   await sql`DELETE FROM ai_research_gemini_model_cooldowns WHERE cycle_id = ${cycleId} AND model = ${model}`;
 }
 
+async function backfillGeminiModelCooldownsFromLogs(cycleId: string): Promise<void> {
+  const sql = getDatabase();
+  // Reconstruct only still-active cooldowns from historical request logs.
+  // A later successful request for the same model cancels an older failure.
+  // The inferred expiry is anchored to the original failure timestamp, so
+  // repeated status polling never extends a cooldown.
+  try {
+    await sql`
+    WITH latest_failures AS (
+      SELECT DISTINCT ON (failed.model)
+        failed.cycle_id,
+        failed.model,
+        failed.http_status,
+        failed.error_message,
+        COALESCE(failed.completed_at, failed.started_at) AS failed_at
+      FROM ai_research_gemini_request_logs failed
+      WHERE failed.cycle_id = ${cycleId}
+        AND failed.status = 'FAILED'
+        AND NOT EXISTS (
+          SELECT 1
+          FROM ai_research_gemini_request_logs succeeded
+          WHERE succeeded.cycle_id = failed.cycle_id
+            AND succeeded.model = failed.model
+            AND succeeded.status = 'SUCCESS'
+            AND succeeded.started_at > failed.started_at
+        )
+      ORDER BY failed.model, failed.started_at DESC
+    ),
+    inferred AS (
+      SELECT
+        cycle_id,
+        model,
+        CASE
+          WHEN http_status = 429 AND error_message ~* '(free.?tier|generate_content_free_tier_requests|per.?day|daily|quota exceeded)'
+            THEN 'Google 무료 일일 한도 초과(과거 요청 기록 복원)'
+          WHEN error_message ~* '(응답 시간이 초과|timed.?out|AbortError|ECONNRESET|fetch failed)'
+            THEN 'Gemini 응답 시간 초과 또는 네트워크 오류(과거 요청 기록 복원)'
+          WHEN http_status IN (502, 503)
+            THEN 'Gemini 서버 혼잡(과거 요청 기록 복원)'
+          ELSE NULL
+        END AS reason,
+        CASE
+          WHEN http_status = 429 AND error_message ~* '(free.?tier|generate_content_free_tier_requests|per.?day|daily|quota exceeded)'
+            THEN failed_at + INTERVAL '24 hours'
+          WHEN error_message ~* '(응답 시간이 초과|timed.?out|AbortError|ECONNRESET|fetch failed)'
+            THEN failed_at + INTERVAL '5 minutes'
+          WHEN http_status IN (502, 503)
+            THEN failed_at + INTERVAL '2 minutes'
+          ELSE NULL
+        END AS cooldown_until,
+        (http_status = 429 AND error_message ~* '(free.?tier|generate_content_free_tier_requests|per.?day|daily|quota exceeded)') AS daily_quota
+      FROM latest_failures
+    )
+    INSERT INTO ai_research_gemini_model_cooldowns
+      (cycle_id, model, reason, cooldown_until, daily_quota, updated_at)
+    SELECT cycle_id, model, reason, cooldown_until, daily_quota, NOW()
+    FROM inferred
+    WHERE reason IS NOT NULL AND cooldown_until > NOW()
+    ON CONFLICT (cycle_id, model) DO UPDATE SET
+      reason = EXCLUDED.reason,
+      cooldown_until = EXCLUDED.cooldown_until,
+      daily_quota = EXCLUDED.daily_quota,
+      updated_at = NOW()
+    WHERE ai_research_gemini_model_cooldowns.cooldown_until IS NULL
+       OR ai_research_gemini_model_cooldowns.cooldown_until < EXCLUDED.cooldown_until
+    `;
+  } catch (error) {
+    // Older cycles may not have request-log telemetry tables yet.
+    console.warn('[gemini-usage] Could not backfill model cooldowns from request logs.', error);
+  }
+}
+
 export async function getGeminiModelCooldowns(cycleId: string): Promise<GeminiModelCooldown[]> {
   await ensureGeminiCooldownTable();
+  await backfillGeminiModelCooldownsFromLogs(cycleId);
   const sql = getDatabase();
   const rows = await sql`
     SELECT model, reason, cooldown_until, daily_quota
