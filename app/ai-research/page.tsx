@@ -111,16 +111,9 @@ export default function AIResearchPage() {
 
           if (active) setAutoRunning(Boolean(isActive));
 
-          if (!isActive) {
-            if (monitoring && runStatus === 'NOT_STARTED') {
-              await new Promise((resolve) => setTimeout(resolve, 2000));
-              continue;
-            }
-            if (active) setMonitoring(false);
-            break;
-          }
-
-          await new Promise((resolve) => setTimeout(resolve, 3000));
+          // Keep quota/error telemetry fresh even while research is paused.
+          // This reads our own counters and provider's last response; it does not call Gemini.
+          await new Promise((resolve) => setTimeout(resolve, isActive ? 3000 : 10000));
         } catch {
           break;
         }
@@ -470,7 +463,10 @@ export default function AIResearchPage() {
           {data.geminiUsage && (
             <section className="rounded-xl border p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-semibold">현재 집계된 Gemini 호출 시도</h2>
+                <div>
+                  <h2 className="font-semibold">연구소에서 추적한 Gemini 호출</h2>
+                  <p className="mt-1 text-xs text-gray-500">서버 상태를 3~10초 간격으로 자동 갱신 · 조회 자체는 Gemini 요청을 소비하지 않음</p>
+                </div>
                 <span className="font-semibold tabular-nums">{data.geminiUsage.requestCount} / {data.geminiUsage.plannedCalls}회</span>
               </div>
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-gray-200">
@@ -484,9 +480,13 @@ export default function AIResearchPage() {
 
           {data.providerStatus && (
             <section className={`rounded-xl border p-5 ${data.providerStatus.code === 'DAILY_LIMIT' || data.providerStatus.code === 'RATE_LIMIT' ? 'border-amber-400 bg-amber-50' : 'bg-gray-50'}`}>
-              <h2 className="font-semibold">Gemini API / 무료 한도 상태</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-semibold">Gemini API / 무료 한도 상태</h2>
+                <a href="https://aistudio.google.com/usage?timeRange=last-28-days&tab=rate-limit" target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">Google AI Studio에서 실제 한도 확인</a>
+              </div>
               <p className="mt-2 font-medium">{data.providerStatus.label}</p>
               <p className="mt-1 text-sm text-gray-600">{data.providerStatus.detail}</p>
+              <p className="mt-2 text-xs text-gray-500">참고: Google은 무료 API의 남은 요청 수를 외부 앱이 읽는 공개 API를 제공하지 않습니다. 이 화면은 이 연구소가 보낸 요청 수와 마지막 Gemini 응답을 실시간에 가깝게 표시합니다. Google 측 사용량 그래프는 반영 지연이 있을 수 있습니다.</p>
               {data.providerStatus.retryAt && (
                 <p className="mt-2 text-sm">
                   자동 재시도 예정: {new Date(data.providerStatus.retryAt).toLocaleString('ko-KR')}
@@ -494,7 +494,7 @@ export default function AIResearchPage() {
               )}
               {data.providerStatus.code === 'DAILY_LIMIT' && (
                 <p className="mt-2 text-sm font-medium text-amber-800">
-                  무료 일일 요청 한도가 소진됐습니다. 한도 복구 전에는 Gemini를 다시 호출하지 않습니다.
+                  자동 재시도는 중지되어 있습니다. Google AI Studio에서 한도 복구를 직접 확인한 뒤 ‘자동 연구 시작 / 이어서 실행’을 눌러 주세요.
                 </p>
               )}
             </section>
