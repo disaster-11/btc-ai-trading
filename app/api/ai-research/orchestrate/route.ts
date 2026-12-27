@@ -40,28 +40,35 @@ function parseCycleId(value: unknown): string | null {
   return null;
 }
 
+function isGeminiDailyQuotaError(message: string): boolean {
+  return /free.?tier|per.?day|daily|generate_content_free_tier_requests|requests?\s*per\s*day|day.{0,40}limit|limit.{0,40}day/i.test(message);
+}
+
 function getProviderRetryDelayMs(errorMessage: string): number | null {
   const statusMatch = errorMessage.match(/HTTP\s+(408|429|500|502|503|504)/i);
-  const isTimeout =
-    /응답 시간이 초과|timed?\s*out|AbortError|ETIMEDOUT|ECONNRESET/i.test(
-      errorMessage,
-    );
-
-  // Gemini can time out without returning an HTTP status. Treat this as a
-  // transient provider failure so the paused research can resume safely.
+  const isTimeout = /응답 시간이 초과|timed?\s*out|AbortError|ETIMEDOUT|ECONNRESET/i.test(errorMessage);
   if (!statusMatch && isTimeout) return 60_000;
   if (!statusMatch) return null;
-
   const status = Number(statusMatch[1]);
-  const retryMatch = errorMessage.match(/Please retry in\s+([\d.]+)s/i);
-  if (retryMatch) {
-    const seconds = Number(retryMatch[1]);
-    if (Number.isFinite(seconds) && seconds >= 0) {
-      return Math.min(15 * 60_000, Math.max(10_000, Math.ceil(seconds * 1000) + 2_000));
-    }
-  }
 
-  if (status === 429) return 60_000;
+  // Daily free-tier exhaustion requires an explicit user resume.
+  // Never schedule a durable automatic retry for tomorrow.
+  if (status === 429 && isGeminiDailyQuotaError(errorMessage)) return null;
+
+  // Gemini may report short cooldowns as "30s" or "2m 10s".
+  const duration = errorMessage.match(/Please retry in\s+((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
+  if (duration?.[1]) {
+    const parts = duration[1].match(/([\d.]+)\s*([hms])/gi) ?? [];
+    const milliseconds = parts.reduce((sum, part) => {
+      const match = part.match(/([\d.]+)\s*([hms])/i);
+      if (!match) return sum;
+      const amount = Number(match[1]);
+      const unit = match[2].toLowerCase();
+      return sum + amount * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : 1_000);
+    }, 0);
+    if (milliseconds > 0) return Math.min(48 * 60 * 60_000, Math.max(10_000, Math.ceil(milliseconds) + 5_000));
+  }
+  if (status === 429) return 5 * 60_000;
   if (status === 503) return 90_000;
   return 30_000;
 }
@@ -118,6 +125,10 @@ export async function POST(request: NextRequest) {
   const sql = getDatabase();
 
   try {
+    await sql`
+      ALTER TABLE ai_research_runs
+      ADD COLUMN IF NOT EXISTS provider_error TEXT
+    `;
     let body: unknown;
 
     try {
@@ -359,6 +370,7 @@ export async function POST(request: NextRequest) {
           current_step = 'EVALUATE',
           attempt_count = attempt_count + 1,
           last_error = NULL,
+          provider_error = NULL,
           last_heartbeat_at = NOW(),
           locked_until = NULL,
           updated_at = NOW()
@@ -404,6 +416,7 @@ export async function POST(request: NextRequest) {
             current_step = 'EVALUATE',
             attempt_count = attempt_count + 1,
             last_error = NULL,
+            provider_error = NULL,
             last_heartbeat_at = NOW(),
             locked_until = NULL,
             updated_at = NOW()
@@ -449,6 +462,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // One compact Gemini review per generation; the endpoint reuses persisted reviews.
+    await callInternalApi(origin, '/api/ai-research/review', { cycleId, generation });
+
     if (generation < maxGenerations) {
       const nextGeneration = generation + 1;
 
@@ -459,6 +475,7 @@ export async function POST(request: NextRequest) {
           current_step = 'GENERATE',
           attempt_count = attempt_count + 1,
           last_error = NULL,
+          provider_error = NULL,
           last_heartbeat_at = NOW(),
           locked_until = NULL,
           updated_at = NOW()
@@ -485,6 +502,7 @@ export async function POST(request: NextRequest) {
         current_step = 'COMPLETED',
         completed_at = NOW(),
         last_error = NULL,
+        provider_error = NULL,
         last_heartbeat_at = NOW(),
         locked_until = NULL,
         updated_at = NOW()
@@ -537,6 +555,7 @@ export async function POST(request: NextRequest) {
           SET
             status = 'PAUSED',
             last_error = ${errorMessage.slice(0, 2000)},
+            provider_error = ${errorMessage.slice(0, 2000)},
             attempt_count = attempt_count + 1,
             last_heartbeat_at = NOW(),
             locked_until = CASE

@@ -3,6 +3,12 @@
 
 import { useEffect, useState } from 'react';
 
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-helium',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+] as const;
+
 type ResearchStatus = {
   success: boolean;
   cycle: {
@@ -35,12 +41,37 @@ type ResearchStatus = {
     passed: number;
     failed: number;
   }[];
+  reviews?: {
+    generation: number;
+    review: {
+      overall?: string;
+      ranking?: { id: string; score: number; reason: string }[];
+      commonFailures?: string[];
+      nextGeneration?: string[];
+      keepPrinciples?: string[];
+    };
+    created_at: string;
+  }[];
   error: string | null;
+  providerStatus?: {
+    code: string;
+    label: string;
+    detail: string;
+    retryAt: string | null;
+  };
+  preferredGeminiModel?: string;
+  geminiUsage?: {
+    requestCount: number;
+    plannedCalls: number;
+    models?: { model: string; requestCount: number }[];
+    logs?: { id: number; model: string; status: 'PENDING' | 'SUCCESS' | 'FAILED'; startedAt: string; completedAt: string | null; durationMs: number | null; httpStatus: number | null; errorMessage: string | null }[];
+  };
 };
 
 
 export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
+  const [preferredGeminiModel, setPreferredGeminiModel] = useState('gemini-helium');
   const [data, setData] = useState<ResearchStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
@@ -59,6 +90,13 @@ export default function AIResearchPage() {
       .catch(() => setAuthenticated(false))
       .finally(() => setAuthLoading(false));
   }, []);
+
+  useEffect(() => {
+    const saved = data?.preferredGeminiModel;
+    if (saved && ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash'].includes(saved)) {
+      setPreferredGeminiModel(saved);
+    }
+  }, [data?.preferredGeminiModel]);
 
   useEffect(() => {
     if (!authenticated) return;
@@ -90,16 +128,9 @@ export default function AIResearchPage() {
 
           if (active) setAutoRunning(Boolean(isActive));
 
-          if (!isActive) {
-            if (monitoring && runStatus === 'NOT_STARTED') {
-              await new Promise((resolve) => setTimeout(resolve, 2000));
-              continue;
-            }
-            if (active) setMonitoring(false);
-            break;
-          }
-
-          await new Promise((resolve) => setTimeout(resolve, 3000));
+          // Keep quota/error telemetry fresh even while research is paused.
+          // This reads our own counters and provider's last response; it does not call Gemini.
+          await new Promise((resolve) => setTimeout(resolve, isActive ? 3000 : 10000));
         } catch {
           break;
         }
@@ -168,7 +199,7 @@ export default function AIResearchPage() {
       const response = await fetch('/api/ai-research/background', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cycleId: id }),
+        body: JSON.stringify({ cycleId: id, preferredModel: preferredGeminiModel }),
       });
       const result = await response.json();
 
@@ -346,6 +377,23 @@ export default function AIResearchPage() {
           className="mb-4 w-full rounded-lg border px-3 py-2"
         />
 
+        <label className="mb-2 mt-1 block text-sm text-gray-600">
+          연구에 사용할 Gemini 우선 모델
+        </label>
+        <select
+          value={preferredGeminiModel}
+          onChange={(event) => setPreferredGeminiModel(event.target.value)}
+          disabled={loading || autoRunning}
+          className="mb-3 w-full rounded-lg border bg-white px-3 py-2"
+        >
+          <option value="gemini-helium">Gemini Helium 우선 (권장)</option>
+          <option value="gemini-4-hydrogen">Gemini 4 Hydrogen 우선</option>
+          <option value="gemini-3.8-flash">Gemini 3.8 Flash 우선</option>
+        </select>
+        <p className="mb-4 text-xs text-gray-500">
+          선택한 모델을 먼저 호출하고, 실패하면 나머지 모델을 순서대로 시도합니다. 선택 변경은 다음 연구 시작/재개 요청부터 적용됩니다.
+        </p>
+
         <div className="flex flex-wrap gap-3">
           <button
             onClick={() => {
@@ -446,6 +494,91 @@ export default function AIResearchPage() {
             </div>
           </section>
 
+          {data.geminiUsage && (
+            <section className="rounded-xl border p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-semibold">연구소에서 추적한 Gemini 호출</h2>
+                  <p className="mt-1 text-xs text-gray-500">서버 상태를 3~10초 간격으로 자동 갱신 · 조회 자체는 Gemini 요청을 소비하지 않음</p>
+                </div>
+                <span className="font-semibold tabular-nums">{data.geminiUsage.requestCount} / {data.geminiUsage.plannedCalls}회</span>
+              </div>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-gray-200">
+                <div className="h-full rounded-full bg-blue-600" style={{ width: `${Math.min(100, data.geminiUsage.requestCount / data.geminiUsage.plannedCalls * 100)}%` }} />
+              </div>
+              <p className="mt-2 text-xs text-gray-500">
+                추적 기능이 적용된 이후 성공·실패와 관계없이 실제 Gemini 요청을 시도할 때마다 증가합니다. 기존 추적 기능 적용 전 요청은 포함되지 않을 수 있습니다. 연구당 최대 10회로 제한하며, 실제 무료 제공자 한도와는 별도입니다.
+              </p>
+              <div className="mt-3 rounded-lg bg-gray-50 p-3">
+                <p className="mb-1 text-sm font-medium">Gemini 모델 전환 순서 및 호출 내역</p>
+                <p className="mb-3 text-xs text-gray-500">선택한 우선 모델부터 시도하고, 사용 불가·일시 오류 등이 발생하면 나머지 모델을 순서대로 시도합니다. 실제 사용 가능 여부는 호출 전까지 확인되지 않습니다.</p>
+                <div className="space-y-2">
+                  {GEMINI_FALLBACK_MODELS.map((model, index) => {
+                    const usage = data.geminiUsage?.models?.find((item) => item.model === model);
+                    return (
+                      <div key={model} className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                        <span className="break-all"><span className="mr-2 text-gray-500">{index + 1}순위</span>{model}</span>
+                        <span className="shrink-0 font-medium tabular-nums">{usage?.requestCount ?? 0}회 시도</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="mt-3 text-xs text-gray-500">호출 수 0회는 아직 해당 모델로 요청을 시도하지 않았다는 뜻이며, 모델 지원 또는 무료 한도 잔여를 의미하지 않습니다.</p>
+              </div>
+              <div className="mt-4 rounded-lg border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold">실시간 Gemini 요청 기록</p>
+                  <span className="text-xs text-gray-500">최근 30건 · 3~10초 간격 갱신</span>
+                </div>
+                <p className="mt-1 text-xs text-gray-500">연구소 서버가 기록한 실제 요청입니다. ‘API 응답 성공’은 HTTP 응답 성공을 뜻하며, AI 분석 결과의 유효성까지 보증하지는 않습니다.</p>
+                {data.geminiUsage.logs && data.geminiUsage.logs.length > 0 ? (
+                  <div className="mt-3 space-y-2">
+                    {data.geminiUsage.logs.map((log) => (
+                      <div key={log.id} className="rounded-lg bg-gray-50 p-3 text-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-medium break-all">{log.model}</span>
+                          <span className={log.status === 'SUCCESS' ? 'font-medium text-green-700' : log.status === 'FAILED' ? 'font-medium text-red-700' : 'font-medium text-amber-700'}>
+                            {log.status === 'SUCCESS' ? 'API 응답 성공' : log.status === 'FAILED' ? '실패' : '응답 대기 중'}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-600">
+                          <span>시작: {new Date(log.startedAt).toLocaleString('ko-KR')}</span>
+                          {log.durationMs !== null && <span>소요: {(log.durationMs / 1000).toFixed(1)}초</span>}
+                          {log.httpStatus !== null && <span>HTTP {log.httpStatus}</span>}
+                        </div>
+                        {log.errorMessage && <p className="mt-2 break-words text-xs text-red-700">{log.errorMessage}</p>}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-3 text-sm text-gray-500">아직 기록된 요청이 없습니다. 다음 실제 연구 요청부터 표시됩니다.</p>
+                )}
+              </div>
+            </section>
+          )}
+
+          {data.providerStatus && (
+            <section className={`rounded-xl border p-5 ${data.providerStatus.code === 'DAILY_LIMIT' || data.providerStatus.code === 'RATE_LIMIT' ? 'border-amber-400 bg-amber-50' : 'bg-gray-50'}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-semibold">Gemini API / 무료 한도 상태</h2>
+                <a href="https://aistudio.google.com/usage?timeRange=last-28-days&tab=rate-limit" target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">Google AI Studio에서 실제 한도 확인</a>
+              </div>
+              <p className="mt-2 font-medium">{data.providerStatus.label}</p>
+              <p className="mt-1 text-sm text-gray-600">{data.providerStatus.detail}</p>
+              <p className="mt-2 text-xs text-gray-500">참고: Google은 무료 API의 남은 요청 수를 외부 앱이 읽는 공개 API를 제공하지 않습니다. 이 화면은 이 연구소가 보낸 요청 수와 마지막 Gemini 응답을 실시간에 가깝게 표시합니다. Google 측 사용량 그래프는 반영 지연이 있을 수 있습니다.</p>
+              {data.providerStatus.retryAt && (
+                <p className="mt-2 text-sm">
+                  자동 재시도 예정: {new Date(data.providerStatus.retryAt).toLocaleString('ko-KR')}
+                </p>
+              )}
+              {data.providerStatus.code === 'DAILY_LIMIT' && (
+                <p className="mt-2 text-sm font-medium text-amber-800">
+                  자동 재시도는 중지되어 있습니다. Google AI Studio에서 한도 복구를 직접 확인한 뒤 ‘자동 연구 시작 / 이어서 실행’을 눌러 주세요.
+                </p>
+              )}
+            </section>
+          )}
+
           <section className="rounded-xl border p-5">
             <h2 className="mb-4 text-lg font-semibold">전략 현황</h2>
 
@@ -492,6 +625,43 @@ export default function AIResearchPage() {
               </div>
             )}
           </section>
+
+          {data.reviews && data.reviews.length > 0 && (
+            <section className="rounded-xl border p-5">
+              <h2 className="mb-4 text-lg font-semibold">Gemini 세대별 전략 평가</h2>
+              <div className="space-y-4">
+                {data.reviews.map((item) => (
+                  <div key={item.generation} className="border-b pb-4 last:border-b-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-semibold">{item.generation}세대 평가</h3>
+                      <span className="text-xs text-gray-500">{new Date(item.created_at).toLocaleString('ko-KR')}</span>
+                    </div>
+                    {item.review?.overall && <p className="mt-2 text-sm">{item.review.overall}</p>}
+                    {item.review?.ranking && item.review.ranking.length > 0 && (
+                      <div className="mt-2 space-y-1">
+                        {item.review.ranking.map((rank) => (
+                          <p key={rank.id} className="text-sm">
+                            <strong>{rank.id}</strong> · 점수 {rank.score}/100 · {rank.reason}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                    {item.review?.commonFailures && item.review.commonFailures.length > 0 && (
+                      <p className="mt-2 text-sm text-gray-600">공통 약점: {item.review.commonFailures.join(' / ')}</p>
+                    )}
+                    {item.review?.nextGeneration && item.review.nextGeneration.length > 0 && (
+                      <div className="mt-2 text-sm">
+                        <strong>다음 세대 개선 지시</strong>
+                        <ul className="ml-5 list-disc">
+                          {item.review.nextGeneration.map((tip, index) => <li key={index}>{tip}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {data.error && (
             <section className="rounded-xl border border-red-300 p-5">

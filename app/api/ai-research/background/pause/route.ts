@@ -21,6 +21,10 @@ export async function POST(request: NextRequest) {
 
     const sql = getDatabase();
     await sql`
+      ALTER TABLE ai_research_runs
+      ADD COLUMN IF NOT EXISTS provider_error TEXT
+    `;
+    await sql`
       CREATE TABLE IF NOT EXISTS ai_research_background_runs (
         cycle_id TEXT PRIMARY KEY,
         workflow_run_id TEXT NOT NULL,
@@ -53,6 +57,12 @@ export async function POST(request: NextRequest) {
       SET
         status = 'PAUSED',
         locked_until = NULL,
+        provider_error = CASE
+          WHEN last_error IS NOT NULL
+            AND last_error NOT LIKE '사용자가 백그라운드 연구를 일시 중지했습니다%'
+          THEN last_error
+          ELSE provider_error
+        END,
         last_error = '사용자가 백그라운드 연구를 일시 중지했습니다.',
         last_heartbeat_at = NOW(),
         updated_at = NOW()
