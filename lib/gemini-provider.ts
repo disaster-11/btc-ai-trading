@@ -214,7 +214,8 @@ export async function requestGeminiWithFallback(
       requestStartedAt = Date.now();
       requestLogId = await createGeminiRequestLog(cycleId, model);
       // Start the timeout immediately before the provider network call, not during DB bookkeeping.
-      const effectiveTimeoutMs = Math.min(timeoutMs, model === 'gemini-3.8-flash' ? 25_000 : 45_000);
+      // Give reasoning models a little more time while keeping the full fallback chain under the route's 180-second limit.
+      const effectiveTimeoutMs = Math.min(timeoutMs, model === 'gemini-3.8-flash' ? 25_000 : 55_000);
       timeout = setTimeout(() => controller.abort(), effectiveTimeoutMs);
       console.info('[gemini-provider] Request started', { cycleId, model, requestLogId, timeoutMs: effectiveTimeoutMs });
       const response = await fetch(
