@@ -95,7 +95,7 @@ export async function getGeminiResearchPreflight(
   if (['COMPLETED', 'FAILED'].includes(runStatus) || ['COMPLETED', 'FAILED'].includes(cycleStatus)) {
     blockers.push('이미 완료되었거나 실패로 종료된 연구입니다.');
   }
-  if (runStatus === 'RUNNING') blockers.push('현재 연구 실행 상태가 RUNNING입니다. 중복 재개를 막기 위해 시작을 차단했습니다.');
+  if (runStatus === 'RUNNING' && lockedUntil && Date.parse(lockedUntil) > Date.now()) blockers.push('현재 연구 실행이 잠금 상태입니다. 중복 재개를 막기 위해 시작을 차단했습니다.');
   if (lockedUntil && Date.parse(lockedUntil) > Date.now()) {
     blockers.push(`예약된 대기 시간이 남아 있습니다: ${new Date(lockedUntil).toLocaleString('ko-KR')}`);
   }
