@@ -208,8 +208,12 @@ export default function AIResearchPage() {
       }
 
       setMonitoring(true);
-      setAutoRunning(true);
-      setMessage(result.message || '백그라운드 연구가 실행 중입니다.');
+      const serverRunStatus = String(result.status ?? 'RUNNING');
+      const serverIsActive = serverRunStatus === 'RUNNING' || serverRunStatus === 'CREATED';
+      setAutoRunning(serverIsActive);
+      setMessage(result.message || (serverIsActive
+        ? '백그라운드 연구가 실행 중입니다.'
+        : '서버가 연구 상태를 확인했습니다.'));
       await loadStatus(id);
     } catch (err) {
       setMonitoring(false);
