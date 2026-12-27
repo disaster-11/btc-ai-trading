@@ -3,6 +3,12 @@
 
 import { useEffect, useState } from 'react';
 
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-helium',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+] as const;
+
 type ResearchStatus = {
   success: boolean;
   cycle: {
@@ -476,19 +482,22 @@ export default function AIResearchPage() {
               <p className="mt-2 text-xs text-gray-500">
                 추적 기능이 적용된 이후 성공·실패와 관계없이 실제 Gemini 요청을 시도할 때마다 증가합니다. 기존 추적 기능 적용 전 요청은 포함되지 않을 수 있습니다. 연구당 최대 10회로 제한하며, 실제 무료 제공자 한도와는 별도입니다.
               </p>
-              {data.geminiUsage.models && data.geminiUsage.models.length > 0 && (
-                <div className="mt-3 rounded-lg bg-gray-50 p-3">
-                  <p className="mb-2 text-sm font-medium">모델별 호출 내역</p>
-                  <div className="space-y-1">
-                    {data.geminiUsage.models.map((item) => (
-                      <div key={item.model} className="flex justify-between gap-3 text-sm">
-                        <span className="break-all">{item.model}</span>
-                        <span className="shrink-0 font-medium tabular-nums">{item.requestCount}회</span>
+              <div className="mt-3 rounded-lg bg-gray-50 p-3">
+                <p className="mb-1 text-sm font-medium">Gemini 모델 전환 순서 및 호출 내역</p>
+                <p className="mb-3 text-xs text-gray-500">앞 모델에서 사용 불가·일시 오류 등이 발생하면 다음 모델을 순서대로 시도합니다. 실제 사용 가능 여부는 호출 전까지 확인되지 않습니다.</p>
+                <div className="space-y-2">
+                  {GEMINI_FALLBACK_MODELS.map((model, index) => {
+                    const usage = data.geminiUsage?.models?.find((item) => item.model === model);
+                    return (
+                      <div key={model} className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                        <span className="break-all"><span className="mr-2 text-gray-500">{index + 1}순위</span>{model}</span>
+                        <span className="shrink-0 font-medium tabular-nums">{usage?.requestCount ?? 0}회 시도</span>
                       </div>
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
-              )}
+                <p className="mt-3 text-xs text-gray-500">호출 수 0회는 아직 해당 모델로 요청을 시도하지 않았다는 뜻이며, 모델 지원 또는 무료 한도 잔여를 의미하지 않습니다. 현재 추적 데이터에는 모델별 성공·실패 사유가 포함되지 않습니다.</p>
+              </div>
             </section>
           )}
 
