@@ -21,7 +21,10 @@ function getDailyQuotaBlockedModel(errorMessage: string, errorAt: unknown): stri
   if (!model) return null;
 
   const retryMatch = errorMessage.match(/Please retry in\s*((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
-  if (!retryMatch?.[1]) return model;
+  if (!retryMatch?.[1]) {
+    const timestamp = errorAt ? new Date(errorAt as string | number | Date).getTime() : NaN;
+    return Number.isFinite(timestamp) && Date.now() < timestamp + 24 * 60 * 60_000 ? model : null;
+  }
   const parts = retryMatch[1].match(/([\d.]+)\s*([hms])/gi) ?? [];
   const delayMs = parts.reduce((total, part) => {
     const match = part.match(/([\d.]+)\s*([hms])/i);
