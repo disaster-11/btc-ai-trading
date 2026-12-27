@@ -1,4 +1,5 @@
 import { recordGeminiResearchRequest } from './gemini-usage';
+import { getDatabase } from './db';
 
 export const DEFAULT_GEMINI_RESEARCH_MODELS = [
   'gemini-helium',
@@ -11,7 +12,7 @@ export type GeminiRequestResult = {
   model: string;
 };
 
-function getModelOrder(): string[] {
+async function getModelOrder(cycleId: string): Promise<string[]> {
   const configured = process.env.GEMINI_RESEARCH_MODELS
     ?.split(',')
     .map((model) => model.trim())
@@ -19,7 +20,23 @@ function getModelOrder(): string[] {
   const allowed = new Set<string>(DEFAULT_GEMINI_RESEARCH_MODELS);
   const models = (configured?.length ? configured : [...DEFAULT_GEMINI_RESEARCH_MODELS])
     .filter((model) => allowed.has(model));
-  return [...new Set(models)];
+  const uniqueModels = [...new Set(models)];
+  try {
+    const sql = getDatabase();
+    const rows = await sql`
+      SELECT preferred_model
+      FROM ai_research_model_preferences
+      WHERE cycle_id = ${cycleId}
+      LIMIT 1
+    `;
+    const preferred = String(rows[0]?.preferred_model ?? '');
+    if (uniqueModels.includes(preferred)) {
+      return [preferred, ...uniqueModels.filter((model) => model !== preferred)];
+    }
+  } catch (error) {
+    console.warn('[gemini-provider] Could not load cycle model preference; using default order.', error);
+  }
+  return uniqueModels;
 }
 
 function requestPayloadForModel(
@@ -52,7 +69,7 @@ export async function requestGeminiWithFallback(
   cycleId: string,
   timeoutMs = 70_000,
 ): Promise<GeminiRequestResult> {
-  const models = getModelOrder();
+  const models = await getModelOrder(cycleId);
   if (!models.length) throw new Error('사용 가능한 Gemini 연구 모델이 설정되지 않았습니다.');
 
   const errors: string[] = [];
