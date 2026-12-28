@@ -1,6 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
+import { getResearchDataReadiness } from '../../../../lib/research-data-readiness';
 
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
@@ -36,11 +37,6 @@ export async function POST(request: NextRequest) {
       !Array.isArray(body.researchConfig)
         ? body.researchConfig
         : {};
-    const researchConfig = {
-      candidateCount: 3,
-      ...suppliedResearchConfig,
-    };
-
     if (!cycleName || cycleName.length > 100) {
       return NextResponse.json(
         {
@@ -72,6 +68,34 @@ export async function POST(request: NextRequest) {
     }
 
     const sql = getDatabase();
+    const readiness = await getResearchDataReadiness(sql, instrument, timeframe);
+
+    if (!readiness.ready) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: '데이터 준비가 완료되지 않아 새 연구 사이클 생성을 차단했습니다.',
+          readiness,
+        },
+        { status: 422 },
+      );
+    }
+
+    const researchConfig = {
+      candidateCount: 3,
+      ...suppliedResearchConfig,
+      researchArchitectureVersion: 2,
+      regimeClassifierVersion: 'ema-rsi-atr-v1',
+      dataSnapshot: {
+        candleCount: readiness.candleCount,
+        oldestCandleTime: readiness.oldestCandleTime,
+        latestCandleTime: readiness.latestCandleTime,
+        gapCount: readiness.gapCount,
+        indicatorCoveragePct: readiness.indicatorCoveragePct,
+        regimeCoveragePct: readiness.regimeCoveragePct,
+        capturedAt: new Date().toISOString(),
+      },
+    };
 
     const rows = await sql`
       INSERT INTO ai_research_cycles (
