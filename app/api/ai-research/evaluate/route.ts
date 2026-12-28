@@ -46,6 +46,13 @@ type EvaluationMetrics = {
   totalFees: number | null;
   slippageCost: number | null;
   rawResult?: Record<string, unknown>;
+  allMarketMetrics?: {
+    totalReturnPct: number;
+    maxDrawdownPct: number;
+    totalTrades: number;
+    profitFactor: number | null;
+    entryRegimeBreakdown: Array<Record<string, unknown>>;
+  };
 };
 
 type EvaluationOutcome = {
@@ -248,6 +255,25 @@ function evaluateMetrics(
     rejectionReason:
       failures.length > 0 ? failures.join(' ') : null,
     metrics,
+  };
+}
+
+function attachAllMarketMetrics(
+  outcome: EvaluationOutcome,
+  strategy: StrategySpec,
+  candles: StrategyCandleSnapshot[],
+): void {
+  const baseline = runStrategyBacktest(strategy, candles, {
+    ...BACKTEST_CONFIG,
+    applyTargetRegimeFilter: false,
+  });
+  if (!baseline.success) return;
+  outcome.metrics.allMarketMetrics = {
+    totalReturnPct: baseline.totalReturnPct,
+    maxDrawdownPct: baseline.maxDrawdownPct,
+    totalTrades: baseline.totalTrades,
+    profitFactor: baseline.profitFactor,
+    entryRegimeBreakdown: baseline.entryRegimeBreakdown,
   };
 }
 
@@ -714,6 +740,7 @@ export async function POST(request: NextRequest) {
         trainEvaluation = evaluateMetrics(
           trainResult as unknown as Record<string, unknown>,
         );
+        attachAllMarketMetrics(trainEvaluation, strategy, trainCandles);
 
         await saveEvaluation(
           sql,
@@ -782,6 +809,7 @@ export async function POST(request: NextRequest) {
         validationEvaluation = evaluateMetrics(
           validationResult as unknown as Record<string, unknown>,
         );
+        attachAllMarketMetrics(validationEvaluation, strategy, validationCandles);
 
         await saveEvaluation(
           sql,
