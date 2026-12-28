@@ -119,7 +119,7 @@ export function parseStrategyCandleRow(
 
   const trend = row.trend_regime;
   const volatility = row.volatility_regime;
-  const regime =
+  const regime: StrategyCandleSnapshot['regime'] =
     (trend === 'UPTREND' || trend === 'DOWNTREND' || trend === 'SIDEWAYS') &&
     (volatility === 'HIGH' || volatility === 'NORMAL')
       ? { trend, volatility }
