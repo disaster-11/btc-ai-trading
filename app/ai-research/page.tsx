@@ -135,7 +135,6 @@ export default function AIResearchPage() {
 
           if (active) {
             setData(status);
-            setRequestLimitInput(String(status.geminiUsage?.plannedCalls ?? 50));
           }
 
           const runStatus = status.progress?.runStatus;
