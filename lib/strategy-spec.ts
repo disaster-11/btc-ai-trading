@@ -109,6 +109,14 @@ export interface StrategyRiskRules {
   positionSizePct: number;
 }
 
+export type StrategyTrendRegime = 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' | 'ANY';
+export type StrategyVolatilityRegime = 'HIGH' | 'NORMAL' | 'ANY';
+
+export interface StrategyRegimeTarget {
+  trend: StrategyTrendRegime;
+  volatility: StrategyVolatilityRegime;
+}
+
 export interface StrategySpec {
   specVersion: typeof STRATEGY_SPEC_VERSION;
   name: string;
@@ -118,6 +126,7 @@ export interface StrategySpec {
   direction: StrategyDirection;
   strategyType: StrategyType;
   hypothesis: string;
+  targetRegime?: StrategyRegimeTarget;
   entry: StrategyEntryRules;
   exit: StrategyExitRules;
   risk: StrategyRiskRules;
@@ -348,6 +357,7 @@ export function validateStrategySpec(
     'direction',
     'strategyType',
     'hypothesis',
+    'targetRegime',
     'entry',
     'exit',
     'risk',
