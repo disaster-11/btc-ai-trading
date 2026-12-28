@@ -25,6 +25,22 @@ type PreflightResult = {
   checkedAt: string;
 };
 
+
+type DataReadinessResult = {
+  ready: boolean;
+  instrument: string;
+  timeframe: string;
+  candleCount: number;
+  oldestCandleTime: number | null;
+  latestCandleTime: number | null;
+  ageHours: number | null;
+  gapCount: number;
+  indicatorCoveragePct: number;
+  regimeCoveragePct: number;
+  checks: Record<string, boolean>;
+  blockers: string[];
+};
+
 type ResearchStatus = {
   success: boolean;
   cycle: {
@@ -90,7 +106,7 @@ export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
   const [preferredGeminiModel, setPreferredGeminiModel] = useState('gemini-helium');
   const [data, setData] = useState<ResearchStatus | null>(null);
-  const [preflight, setPreflight] = useState<PreflightResult | null>(null);
+  const [preflight, setPreflight] = useState<PreflightResult | null>(null);\n  const [dataReadiness, setDataReadiness] = useState<DataReadinessResult | null>(null);\n  const [readinessLoading, setReadinessLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
   const [monitoring, setMonitoring] = useState(false);
@@ -204,7 +220,24 @@ export default function AIResearchPage() {
 
 
 
-  async function checkPreflight(id = Number(cycleId)) {
+
+  async function checkDataReadiness() {
+    setReadinessLoading(true);
+    setError('');
+    try {
+      const response = await fetch('/api/ai-research/data-readiness?timeframe=1H', { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.message || '데이터 준비 상태 조회에 실패했습니다.');
+      }
+      setDataReadiness(result.readiness as DataReadinessResult);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '데이터 준비 상태 조회에 실패했습니다.');
+    } finally {
+      setReadinessLoading(false);
+    }
+  }
+\n  async function checkPreflight(id = Number(cycleId)) {
     if (!Number.isSafeInteger(id) || id <= 0) throw new Error('올바른 연구 번호를 입력해 주세요.');
     const response = await fetch(
       `/api/ai-research/preflight?cycleId=${id}&preferredModel=${encodeURIComponent(preferredGeminiModel)}`,
@@ -514,7 +547,30 @@ export default function AIResearchPage() {
           </button>
         </div>
 
-        {message && (
+
+        {dataReadiness && (
+          <div className={`mt-4 rounded-lg border p-4 ${dataReadiness.ready ? 'border-green-300 bg-green-50' : 'border-amber-300 bg-amber-50'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold">{dataReadiness.ready ? '연구 데이터 준비 완료' : '연구 데이터 준비 미완료 · 새 연구 차단'}</p>
+              <span className="text-xs text-gray-600">{dataReadiness.instrument} · {dataReadiness.timeframe}</span>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+              <p>확정 캔들 <strong>{dataReadiness.candleCount.toLocaleString('ko-KR')}개</strong></p>
+              <p>최신 캔들 경과 <strong>{dataReadiness.ageHours === null ? '없음' : dataReadiness.ageHours.toFixed(1) + '시간'}</strong></p>
+              <p>시간 누락 <strong>{dataReadiness.gapCount}건</strong></p>
+              <p>지표 커버리지 <strong>{dataReadiness.indicatorCoveragePct.toFixed(2)}%</strong></p>
+              <p>레짐 커버리지 <strong>{dataReadiness.regimeCoveragePct.toFixed(2)}%</strong></p>
+            </div>
+            {dataReadiness.blockers.length > 0 && (
+              <div className="mt-3 space-y-1 text-sm text-amber-900">
+                <p className="font-semibold">먼저 해결할 항목</p>
+                {dataReadiness.blockers.map((item, index) => <p key={index}>• {item}</p>)}
+              </div>
+            )}
+            <p className="mt-3 text-xs text-gray-600">이 조회는 데이터베이스만 확인하며 Gemini를 호출하거나 연구를 시작하지 않습니다.</p>
+          </div>
+        )}
+\n        {message && (
           <p className="mt-4 whitespace-pre-wrap rounded-lg bg-gray-100 p-3 text-sm">
             {message}
           </p>
