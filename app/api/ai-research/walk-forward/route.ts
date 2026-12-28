@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDatabase } from '../../../../../lib/db';
-import { validateStrategySpec, type StrategySpec } from '../../../../../lib/strategy-spec';
-import { runStrategyBacktest } from '../../../../../lib/strategy-backtest-engine';
-import { parseStrategyCandleRow, type StrategyCandleSnapshot } from '../../../../../lib/strategy-market-data';
-import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../../lib/research-auth';
+import { getDatabase } from '../../../../lib/db';
+import { validateStrategySpec, type StrategySpec } from '../../../../lib/strategy-spec';
+import { runStrategyBacktest } from '../../../../lib/strategy-backtest-engine';
+import { parseStrategyCandleRow, type StrategyCandleSnapshot } from '../../../../lib/strategy-market-data';
+import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
