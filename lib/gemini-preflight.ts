@@ -70,14 +70,16 @@ export async function getGeminiResearchPreflight(
     ?.split(',')
     .map((model) => model.trim())
     .filter((model) => (RESEARCH_GEMINI_MODELS as readonly string[]).includes(model));
-  const configuredModels = [...new Set(configured?.length ? configured : [...RESEARCH_GEMINI_MODELS])];
+  const configuredModels = [...new Set([...(configured?.length ? configured : [...RESEARCH_GEMINI_MODELS]), 'gemini-3.8-flash'])];
   const orderedModels = [
     ...(configuredModels.includes(preferredModel) ? [preferredModel] : []),
     ...configuredModels.filter((model) => model !== preferredModel),
   ];
   const cooldownByModel = new Map(cooldowns.map((item) => [item.model, item]));
   const models = orderedModels.map((model) => {
-    const cooldown = cooldownByModel.get(model);
+    // Flash remains selectable for a manual provider-side quota check even if
+    // an older cooldown was recorded locally. Google still decides the real limit.
+    const cooldown = model === 'gemini-3.8-flash' ? undefined : cooldownByModel.get(model);
     return {
       model,
       state: cooldown ? 'COOLDOWN' as const : 'AVAILABLE_TO_TRY' as const,
