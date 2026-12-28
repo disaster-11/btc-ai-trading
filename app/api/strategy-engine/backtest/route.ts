@@ -204,7 +204,9 @@ export async function POST(request: NextRequest) {
           i.return_1,
           i.return_3,
           i.return_6,
-          i.return_24
+          i.return_24,
+          r.trend_regime,
+          r.volatility_regime
 
         FROM market_candles c
 
@@ -212,6 +214,11 @@ export async function POST(request: NextRequest) {
           ON c.instrument = i.instrument
           AND c.timeframe = i.timeframe
           AND c.candle_time = i.candle_time
+
+        LEFT JOIN market_regimes r
+          ON r.instrument = c.instrument
+          AND r.timeframe = c.timeframe
+          AND r.candle_time = c.candle_time
 
         WHERE c.instrument = ${strategy.instrument}
           AND c.timeframe = ${strategy.timeframe}
