@@ -261,7 +261,7 @@ function evaluateMetrics(
 }
 
 function attachAllMarketMetrics(
-  outcome: EvaluationOutcome,
+  outcome: Evaluation,
   strategy: StrategySpec,
   candles: StrategyCandleSnapshot[],
 ): void {
