@@ -106,7 +106,9 @@ export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
   const [preferredGeminiModel, setPreferredGeminiModel] = useState('gemini-helium');
   const [data, setData] = useState<ResearchStatus | null>(null);
-  const [preflight, setPreflight] = useState<PreflightResult | null>(null);\n  const [dataReadiness, setDataReadiness] = useState<DataReadinessResult | null>(null);\n  const [readinessLoading, setReadinessLoading] = useState(false);
+  const [preflight, setPreflight] = useState<PreflightResult | null>(null);
+  const [dataReadiness, setDataReadiness] = useState<DataReadinessResult | null>(null);
+  const [readinessLoading, setReadinessLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
   const [monitoring, setMonitoring] = useState(false);
