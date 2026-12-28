@@ -14,6 +14,7 @@ type TestEvaluation = {
   strategy_name: string;
   strategy_type: string;
   candidate_status: string;
+  test_evaluation_id: number | null;
   total_return_pct: number | string | null;
   max_drawdown_pct: number | string | null;
   profit_factor: number | string | null;
@@ -43,7 +44,7 @@ function qualifies(row: TestEvaluation): boolean {
 }
 
 function presentResult(row: TestEvaluation) {
-  const hasTest = row.total_trades !== null;
+  const hasTest = row.test_evaluation_id !== null;
   return {
     candidateId: row.candidate_id,
     strategyName: row.strategy_name,
@@ -80,6 +81,7 @@ export async function GET(request: NextRequest) {
         c.strategy_name,
         c.strategy_type,
         c.status AS candidate_status,
+        e.id AS test_evaluation_id,
         e.total_return_pct,
         e.max_drawdown_pct,
         e.profit_factor,
@@ -90,6 +92,7 @@ export async function GET(request: NextRequest) {
       FROM ai_strategy_candidates c
       LEFT JOIN LATERAL (
         SELECT
+          id,
           total_return_pct,
           max_drawdown_pct,
           profit_factor,
