@@ -587,6 +587,7 @@ export function validateStrategySpec(
 
   if (
     errors.length > 0 ||
+    !targetRegimeValid ||
     !entryValid ||
     !exitValid ||
     !riskValid
