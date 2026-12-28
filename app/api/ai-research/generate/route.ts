@@ -141,7 +141,13 @@ function buildSystemInstruction(
   candidateCount: number,
   generation: number,
   parents: ParentCandidate[],
+  existingRows: Array<Record<string, unknown>>,
 ): string {
+  const existingRegimeTargets = existingRows.map((row) => {
+    const parameters = isRecord(row.parameters) ? row.parameters : {};
+    return isRecord(parameters.targetRegime) ? parameters.targetRegime : null;
+  }).filter((item) => item !== null);
+
   const baseRules = `
 너는 BTC-USDT 자동매매 전략을 연구하는 퀀트 전략 연구 AI다.
 
@@ -180,6 +186,12 @@ function buildSystemInstruction(
 24. trend는 UPTREND, DOWNTREND, SIDEWAYS 중 하나를 선택한다.
 25. volatility는 HIGH, NORMAL 중 하나를 선택한다.
 26. 목표 레짐이 아닌 구간에서는 신규 진입하지 않으며, 보유 중인 포지션은 정상적으로 청산한다.
+27. 같은 세대의 후보들은 가능한 한 서로 다른 trend 레짐을 선택한다.
+28. 이전 세대에서 이미 충분히 탐색한 레짐보다 아직 탐색하지 않은 UPTREND, DOWNTREND, SIDEWAYS를 우선한다.
+29. volatility는 HIGH와 NORMAL을 모두 탐색하되, 근거 없이 HIGH만 반복하지 않는다.
+
+이전 세대까지 사용된 목표 레짐:
+${JSON.stringify(existingRegimeTargets)}
 
 각 전략은 다음 구조를 정확히 따른다.
 
@@ -635,6 +647,7 @@ export async function POST(request: NextRequest) {
       candidateCount,
       generation,
       parents,
+      existingRows as Array<Record<string, unknown>>,
     );
 
     if (generation > 1) {
