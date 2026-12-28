@@ -107,7 +107,7 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
     .map((model) => model.trim())
     .filter(Boolean);
   const allowed = new Set<string>(DEFAULT_GEMINI_RESEARCH_MODELS);
-  const models = (configured?.length ? configured : [...DEFAULT_GEMINI_RESEARCH_MODELS])
+  const models = [...(configured?.length ? configured : [...DEFAULT_GEMINI_RESEARCH_MODELS]), 'gemini-3.8-flash']
     .filter((model) => allowed.has(model));
   const uniqueModels = [...new Set(models)];
   let orderedModels = uniqueModels;
@@ -131,7 +131,9 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
   try {
     const cooldowns = await getGeminiModelCooldowns(cycleId);
     const blocked = new Set(cooldowns.map((item) => item.model));
-    orderedModels = orderedModels.filter((model) => !blocked.has(model));
+    // Keep Flash manually testable even if an older local cooldown was recorded;
+    // Google remains authoritative and can still return its real quota response.
+    orderedModels = orderedModels.filter((model) => !blocked.has(model) || model === 'gemini-3.8-flash');
     if (!orderedModels.length && cooldowns.length) {
       const next = cooldowns.find((item) => item.cooldownUntil);
       const when = next?.cooldownUntil ? new Date(next.cooldownUntil).toLocaleString('ko-KR') : 'Google 측 한도 복구 확인 후';
@@ -319,7 +321,6 @@ export async function requestGeminiWithFallback(
       errors.push(message);
       if (!shouldTryNextModel(response.status, detail)) throw new Error(message);
     } catch (error) {
-      if (error instanceof Error && error.message.startsWith('이번 연구의 Gemini 호출 상한')) throw error;
       const message = error instanceof Error
         ? (error.name === 'AbortError' ? 'Gemini 응답 시간이 초과되었습니다. (' + model + ')' : error.message)
         : 'Gemini 요청 실패 (' + model + ')';
