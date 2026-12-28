@@ -237,7 +237,9 @@ export default function AIResearchPage() {
       setReadinessLoading(false);
     }
   }
-\n  async function checkPreflight(id = Number(cycleId)) {
+
+
+  async function checkPreflight(id = Number(cycleId)) {
     if (!Number.isSafeInteger(id) || id <= 0) throw new Error('올바른 연구 번호를 입력해 주세요.');
     const response = await fetch(
       `/api/ai-research/preflight?cycleId=${id}&preferredModel=${encodeURIComponent(preferredGeminiModel)}`,
@@ -570,7 +572,9 @@ export default function AIResearchPage() {
             <p className="mt-3 text-xs text-gray-600">이 조회는 데이터베이스만 확인하며 Gemini를 호출하거나 연구를 시작하지 않습니다.</p>
           </div>
         )}
-\n        {message && (
+
+
+        {message && (
           <p className="mt-4 whitespace-pre-wrap rounded-lg bg-gray-100 p-3 text-sm">
             {message}
           </p>
