@@ -5,10 +5,17 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 
-type NavItem = { href: string; label: string; description: string };
+type NavItem = { href: string; label: string; description: string; external?: boolean };
 type NavGroup = { id: string; label: string; items: NavItem[] };
 
 const groups: NavGroup[] = [
+  {
+    id: 'chart',
+    label: '차트 작업실',
+    items: [
+      { href: 'https://chart-desk-disaster17.vercel.app', label: '웨돔 스타일 차트', description: '독립형 멀티자산 차트 · 작도 도구', external: true },
+    ],
+  },
   {
     id: 'dashboard',
     label: '대시보드',
@@ -97,12 +104,14 @@ export default function SiteNavigation() {
                   <Link
                     key={item.href}
                     href={item.href}
+                    target={item.external ? '_blank' : undefined}
+                    rel={item.external ? 'noopener noreferrer' : undefined}
                     className={`site-nav-link${active ? ' active' : ''}`}
                     onClick={() => setMobileOpen(false)}
                   >
                     <span className="site-nav-indicator" />
                     <span className="site-nav-copy">
-                      <strong>{item.label}</strong>
+                      <strong>{item.label}{item.external ? ' ↗' : ''}</strong>
                       <small>{item.description}</small>
                     </span>
                     {active && <span className="site-nav-current">현재</span>}
