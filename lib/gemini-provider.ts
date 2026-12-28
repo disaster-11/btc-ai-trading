@@ -158,7 +158,7 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
       rows[0]?.updated_at,
     );
     if (blockedModel) {
-      orderedModels = orderedModels.filter((model) => model !== blockedModel);
+      orderedModels = orderedModels.filter((model) => model !== blockedModel || model === 'gemini-3.8-flash');
       if (!orderedModels.length) {
         throw new Error(`Gemini 모델 ${blockedModel}의 무료 일일 한도가 복구될 때까지 사용할 수 있는 대체 모델이 없습니다.`);
       }
