@@ -337,15 +337,22 @@ export default function AIResearchPage() {
         throw new Error(result.error || '전략 선정에 실패했습니다.');
       }
 
-      if (result.status === 'WAIT') {
-        setMessage(result.message);
-      } else {
-        const selected = result.selectedStrategy;
-
-        setMessage(
-          `${result.message}\n선정 전략: ${selected.strategyName}\n수익률: ${selected.totalReturnPct}%\n수익 팩터: ${selected.profitFactor}\n최대 낙폭: ${selected.maxDrawdownPct}%`
-        );
-      }
+      const summary = result.summary;
+      const summaryText = summary
+        ? `\n\nTEST 현황: 전체 ${summary.candidateCount}개 · 평가 완료 ${summary.testedCount}개 · 통과 ${summary.passedCount}개 · 탈락 ${summary.rejectedCount}개 · 미평가 ${summary.pendingCount}개`
+        : '';
+      const resultLines = Array.isArray(result.testResults)
+        ? result.testResults.map((item: { candidateId: number; strategyName: string; testStatus: string; totalReturnPct: number | null; profitFactor: number | null; maxDrawdownPct: number | null; totalTrades: number | null; rejectionReason: string | null }) => {
+            const status = item.testStatus === 'PASSED' ? 'TEST 통과' : item.testStatus === 'REJECTED' ? 'TEST 탈락' : 'TEST 미평가';
+            const value = (number: number | null) => number === null ? '미측정' : number.toFixed(2);
+            const reason = item.rejectionReason ? `\n탈락 사유: ${item.rejectionReason}` : '';
+            return `후보 ${item.candidateId} · ${item.strategyName} · ${status}\n수익률 ${value(item.totalReturnPct)}% · PF ${value(item.profitFactor)} · MDD ${value(item.maxDrawdownPct)}% · 거래 ${item.totalTrades ?? '미측정'}회${reason}`;
+          })
+        : [];
+      const selectedText = result.status === 'SELECTED' && result.selectedStrategy
+        ? `\n\n선정 후보: ${result.selectedStrategy.strategyName}`
+        : '';
+      setMessage(`${result.message}${summaryText}${selectedText}${resultLines.length ? '\n\n후보별 독립 TEST 결과\n' + resultLines.join('\n\n') : ''}`);
     } catch (err) {
       setError(
         err instanceof Error
