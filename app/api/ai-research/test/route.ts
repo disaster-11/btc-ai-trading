@@ -372,7 +372,7 @@ async function loadExistingTest(
     FROM ai_strategy_evaluations
     WHERE candidate_id = ${candidateId}
       AND dataset_role = 'TEST'
-      AND evaluation_stage = 'FINAL_TEST'
+      AND evaluation_stage = 'OUT_OF_SAMPLE'
     ORDER BY created_at DESC
     LIMIT 1
   `;
@@ -429,7 +429,7 @@ async function saveTestEvaluation(
     )
     VALUES (
       ${candidateId},
-      'FINAL_TEST',
+      'OUT_OF_SAMPLE',
       'TEST',
       ${candles[0].candleTime},
       ${candles[candles.length - 1].candleTime},
@@ -573,7 +573,7 @@ export async function POST(request: NextRequest) {
           FROM ai_strategy_evaluations t
           WHERE t.candidate_id = c.id
             AND t.dataset_role = 'TEST'
-            AND t.evaluation_stage = 'FINAL_TEST'
+            AND t.evaluation_stage = 'OUT_OF_SAMPLE'
         )
       ORDER BY c.id ASC
       LIMIT ${MAX_CANDIDATES_PER_REQUEST}
@@ -753,7 +753,7 @@ export async function POST(request: NextRequest) {
           SELECT 1 FROM ai_strategy_evaluations t
           WHERE t.candidate_id = c.id
             AND t.dataset_role = 'TEST'
-            AND t.evaluation_stage = 'FINAL_TEST'
+            AND t.evaluation_stage = 'OUT_OF_SAMPLE'
         )
     `;
     const hasMore = Number(remainingRows[0]?.count ?? 0) > 0;
