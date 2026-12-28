@@ -14,6 +14,7 @@ type TestEvaluation = {
   strategy_name: string;
   strategy_type: string;
   candidate_status: string;
+  parameters: Record<string, unknown> | null;
   test_evaluation_id: number | string | null;
   total_return_pct: number | string | null;
   max_drawdown_pct: number | string | null;
@@ -50,6 +51,8 @@ function presentResult(row: TestEvaluation) {
     strategyName: row.strategy_name,
     strategyType: row.strategy_type,
     candidateStatus: row.candidate_status,
+    targetRegime: row.parameters && typeof row.parameters.targetRegime === 'object' ? row.parameters.targetRegime : null,
+    allMarketMetrics: row.metrics && typeof row.metrics.allMarketMetrics === 'object' ? row.metrics.allMarketMetrics : null,
     testStatus: !hasTest ? 'NOT_TESTED' : qualifies(row) ? 'PASSED' : 'REJECTED',
     totalReturnPct: toNullableNumber(row.total_return_pct),
     maxDrawdownPct: toNullableNumber(row.max_drawdown_pct),
@@ -81,6 +84,7 @@ export async function GET(request: NextRequest) {
         c.strategy_name,
         c.strategy_type,
         c.status AS candidate_status,
+        c.parameters,
         e.id AS test_evaluation_id,
         e.total_return_pct,
         e.max_drawdown_pct,
