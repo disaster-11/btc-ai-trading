@@ -328,6 +328,35 @@ export default function AIResearchPage() {
     }
   }
 
+  async function runWalkForward() {
+    const id = Number(cycleId);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      setError('올바른 연구 번호를 입력해 주세요.');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    setMessage('WALK-FORWARD 시간순 구간 검증을 진행하고 있습니다. Gemini는 호출하지 않습니다.');
+    try {
+      const response = await fetch('/api/ai-research/walk-forward', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cycleId: id }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || 'WALK-FORWARD 검증에 실패했습니다.');
+      }
+      const summary = result.summary;
+      setMessage(`${result.message}\n평가 ${summary?.evaluated ?? 0}개 · 통과 ${summary?.passed ?? 0}개 · 탈락 ${summary?.rejected ?? 0}개\n${result.warning ?? ''}`);
+      await loadStatus(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'WALK-FORWARD 검증 중 오류가 발생했습니다.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function runFinalTest() {
     const id = Number(cycleId);
     if (!Number.isInteger(id) || id <= 0) { setError('올바른 연구 번호를 입력해 주세요.'); return; }
@@ -546,6 +575,14 @@ export default function AIResearchPage() {
               백그라운드 연구 중지
             </button>
           )}
+
+          <button
+            onClick={runWalkForward}
+            disabled={loading || autoRunning}
+            className="rounded-lg border border-indigo-600 px-4 py-2 text-indigo-700 disabled:opacity-50"
+          >
+            WALK-FORWARD 검증
+          </button>
 
           <button
             onClick={runFinalTest}
