@@ -116,6 +116,7 @@ function reconstructStrategy(
     direction: candidate.parameters.direction,
     strategyType: candidate.strategy_type,
     hypothesis: candidate.hypothesis,
+    targetRegime: candidate.parameters.targetRegime,
     entry: candidate.entry_rules,
     exit: candidate.exit_rules,
     risk: candidate.parameters.risk,
