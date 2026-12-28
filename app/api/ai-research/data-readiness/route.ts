@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDatabase } from '../../../../../lib/db';
+import { getDatabase } from '../../../../lib/db';
 import {
   isResearchAuthorized,
   unauthorizedResearchResponse,
-} from '../../../../../lib/research-auth';
-import { getResearchDataReadiness } from '../../../../../lib/research-data-readiness';
+} from '../../../../lib/research-auth';
+import { getResearchDataReadiness } from '../../../../lib/research-data-readiness';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
