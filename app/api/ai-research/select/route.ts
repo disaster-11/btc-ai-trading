@@ -14,7 +14,7 @@ type TestEvaluation = {
   strategy_name: string;
   strategy_type: string;
   candidate_status: string;
-  test_evaluation_id: number | null;
+  test_evaluation_id: number | string | null;
   total_return_pct: number | string | null;
   max_drawdown_pct: number | string | null;
   profit_factor: number | string | null;
@@ -36,7 +36,7 @@ function qualifies(row: TestEvaluation): boolean {
   const drawdown = toNullableNumber(row.max_drawdown_pct);
   const totalReturn = toNullableNumber(row.total_return_pct);
 
-  return row.passed === true &&
+  return row.candidate_status === 'PASSED' && row.passed === true &&
     trades !== null && trades >= MIN_TRADES &&
     profitFactor !== null && profitFactor >= MIN_PROFIT_FACTOR &&
     drawdown !== null && drawdown <= MAX_DRAWDOWN_PCT &&
