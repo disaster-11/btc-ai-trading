@@ -111,7 +111,7 @@ export async function GET(request: NextRequest) {
       ORDER BY c.id ASC
     ` as TestEvaluation[];
 
-    const tested = rows.filter((row) => row.total_trades !== null);
+    const tested = rows.filter((row) => row.test_evaluation_id !== null);
     const qualified = tested.filter(qualifies).sort((a, b) => {
       const pfDifference = (toNullableNumber(b.profit_factor) ?? -1) -
         (toNullableNumber(a.profit_factor) ?? -1);
