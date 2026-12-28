@@ -1,9 +1,9 @@
 import { getDatabase } from './db';
 
 // Per-cycle request budget. Failed attempts and fallbacks count because each is a real provider request.
-export const DEFAULT_GEMINI_REQUEST_LIMIT = 50;
+export const DEFAULT_GEMINI_REQUEST_LIMIT = Number.MAX_SAFE_INTEGER;
 export const MIN_GEMINI_REQUEST_LIMIT = 1;
-export const MAX_GEMINI_REQUEST_LIMIT = 500;
+export const MAX_GEMINI_REQUEST_LIMIT = Number.MAX_SAFE_INTEGER;
 
 let limitsTableReady: Promise<void> | null = null;
 async function ensureGeminiLimitTable() {
@@ -14,14 +14,10 @@ async function ensureGeminiLimitTable() {
   await limitsTableReady;
 }
 
-export async function getGeminiRequestLimit(cycleId: string): Promise<number> {
-  await ensureGeminiLimitTable();
-  const sql = getDatabase();
-  const rows = await sql`
-    SELECT max_requests FROM ai_research_gemini_limits WHERE cycle_id = ${cycleId} LIMIT 1
-  `;
-  return Math.min(MAX_GEMINI_REQUEST_LIMIT, Math.max(MIN_GEMINI_REQUEST_LIMIT,
-    Number(rows[0]?.max_requests ?? DEFAULT_GEMINI_REQUEST_LIMIT)));
+export async function getGeminiRequestLimit(_cycleId: string): Promise<number> {
+  // The former per-cycle internal cap is intentionally disabled. Provider-side
+  // Google AI Studio quotas still apply and are tracked separately.
+  return Number.MAX_SAFE_INTEGER;
 }
 
 export async function setGeminiRequestLimit(cycleId: string, requested: number): Promise<number> {
@@ -42,7 +38,6 @@ export async function setGeminiRequestLimit(cycleId: string, requested: number):
 
 export async function recordGeminiResearchRequest(cycleId: string, model = 'unknown'): Promise<number> {
   const sql = getDatabase();
-  const limit = await getGeminiRequestLimit(cycleId);
   await sql`
     CREATE TABLE IF NOT EXISTS ai_research_gemini_usage (
       cycle_id TEXT PRIMARY KEY,
@@ -51,6 +46,7 @@ export async function recordGeminiResearchRequest(cycleId: string, model = 'unkn
     )
   `;
 
+  // Count every actual provider attempt, but never block it with an internal cap.
   const rows = await sql`
     INSERT INTO ai_research_gemini_usage (cycle_id, request_count, updated_at)
     VALUES (${cycleId}, 1, NOW())
@@ -58,15 +54,8 @@ export async function recordGeminiResearchRequest(cycleId: string, model = 'unkn
     DO UPDATE SET
       request_count = ai_research_gemini_usage.request_count + 1,
       updated_at = NOW()
-    WHERE ai_research_gemini_usage.request_count < ${limit}
     RETURNING request_count
   `;
-
-  if (rows.length === 0) {
-    throw new Error(
-      `이번 연구의 Gemini 호출 상한(${limit}회)에 도달했습니다. 관리자 설정에서 상한을 높인 뒤 재개할 수 있습니다.`,
-    );
-  }
 
   await sql`
     CREATE TABLE IF NOT EXISTS ai_research_gemini_model_usage (
