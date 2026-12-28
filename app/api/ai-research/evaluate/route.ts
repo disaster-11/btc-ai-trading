@@ -281,10 +281,12 @@ async function loadCandles(
   sql: ReturnType<typeof getDatabase>,
   instrument: string,
   timeframe: string,
+  latestCandleTime?: number,
 ): Promise<{
   candles: StrategyCandleSnapshot[];
   totalRecords: number;
 }> {
+  const cutoff = latestCandleTime ?? Number.MAX_SAFE_INTEGER;
   const countResult = await sql`
     SELECT COUNT(*) AS total
     FROM market_candles c
@@ -295,6 +297,7 @@ async function loadCandles(
     WHERE c.instrument = ${instrument}
       AND c.timeframe = ${timeframe}
       AND c.confirmed = TRUE
+      AND c.candle_time <= ${cutoff}
   `;
 
   const totalRecords = Number(countResult[0]?.total ?? 0);
@@ -348,6 +351,7 @@ async function loadCandles(
       WHERE c.instrument = ${instrument}
         AND c.timeframe = ${timeframe}
         AND c.confirmed = TRUE
+        AND c.candle_time <= ${cutoff}
       ORDER BY c.candle_time ASC
       LIMIT ${BATCH_SIZE}
       OFFSET ${offset}
@@ -541,7 +545,7 @@ export async function POST(request: NextRequest) {
     const sql = getDatabase();
 
     const cycles = await sql`
-      SELECT id, instrument, timeframe, status
+      SELECT id, instrument, timeframe, status, research_config
       FROM ai_research_cycles
       WHERE id = ${cycleId}
       LIMIT 1
@@ -555,6 +559,13 @@ export async function POST(request: NextRequest) {
     }
 
     const cycle = cycles[0];
+    const researchConfig = isRecord(cycle.research_config) ? cycle.research_config : {};
+    const dataSnapshot = isRecord(researchConfig.dataSnapshot) ? researchConfig.dataSnapshot : {};
+    const snapshotLatestCandleTime = Number(dataSnapshot.latestCandleTime);
+    const requiresSnapshot = Number(researchConfig.researchArchitectureVersion ?? 1) >= 2;
+    if (requiresSnapshot && (!Number.isSafeInteger(snapshotLatestCandleTime) || snapshotLatestCandleTime <= 0)) {
+      return jsonResponse({ success: false, error: '연구 데이터 스냅샷이 없어 평가를 시작할 수 없습니다.' }, 422);
+    }
 
     if (
       cycle.instrument !== 'BTC-USDT' ||
@@ -645,6 +656,7 @@ export async function POST(request: NextRequest) {
       sql,
       'BTC-USDT',
       timeframe,
+      requiresSnapshot ? snapshotLatestCandleTime : undefined,
     );
 
     const totalCandles = dataset.candles.length;
