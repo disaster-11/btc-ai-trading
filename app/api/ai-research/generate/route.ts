@@ -626,6 +626,7 @@ export async function POST(request: NextRequest) {
         entry: row.entry_rules,
         exit: row.exit_rules,
         risk: parameters.risk,
+        targetRegime: parameters.targetRegime ?? null,
       }));
     }
 
