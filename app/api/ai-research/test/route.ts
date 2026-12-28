@@ -538,7 +538,7 @@ export async function POST(request: NextRequest) {
     const sql = getDatabase();
 
     const cycles = await sql`
-      SELECT id, instrument, timeframe, status
+      SELECT id, instrument, timeframe, status, research_config
       FROM ai_research_cycles
       WHERE id = ${cycleId}
       LIMIT 1
@@ -555,6 +555,8 @@ export async function POST(request: NextRequest) {
     }
 
     const cycle = cycles[0];
+    const researchConfig = isRecord(cycle.research_config) ? cycle.research_config : {};
+    const requiresWalkForward = Number(researchConfig.researchArchitectureVersion ?? 1) >= 2;
 
     if (
       cycle.instrument !== 'BTC-USDT' ||
@@ -605,6 +607,17 @@ export async function POST(request: NextRequest) {
             AND e.evaluation_stage = 'VALIDATION'
             AND e.passed = TRUE
         )
+        AND (
+          ${!requiresWalkForward}
+          OR EXISTS (
+            SELECT 1
+            FROM ai_strategy_evaluations w
+            WHERE w.candidate_id = c.id
+              AND w.dataset_role = 'VALIDATION'
+              AND w.evaluation_stage = 'WALK_FORWARD'
+              AND w.passed = TRUE
+          )
+        )
         AND NOT EXISTS (
           SELECT 1
           FROM ai_strategy_evaluations t
@@ -629,10 +642,20 @@ export async function POST(request: NextRequest) {
               AND e.evaluation_stage = 'VALIDATION'
               AND e.passed = TRUE
           )
+          AND (
+            ${!requiresWalkForward}
+            OR EXISTS (
+              SELECT 1 FROM ai_strategy_evaluations w
+              WHERE w.candidate_id = c.id
+                AND w.dataset_role = 'VALIDATION'
+                AND w.evaluation_stage = 'WALK_FORWARD'
+                AND w.passed = TRUE
+            )
+          )
       `;
       const eligibleTotal = Number(eligibleRows[0]?.total ?? 0);
       if (eligibleTotal === 0) {
-        return jsonResponse({ success: false, error: '최종 TEST를 실행할 후보가 없습니다. TRAIN 및 VALIDATION을 통과한 전략이 필요합니다.' }, 422);
+        return jsonResponse({ success: false, error: '최종 TEST를 실행할 후보가 없습니다. TRAIN, VALIDATION 및 필요한 WALK-FORWARD 검증을 통과한 전략이 필요합니다.' }, 422);
       }
       return jsonResponse({ success: true, message: '모든 적격 후보의 독립 TEST 평가가 이미 완료되었습니다.', cycleId, hasMore: false, summary: { evaluated: 0, passed: 0, rejected: 0, newlySaved: 0, reusedExisting: 0 } });
     }
