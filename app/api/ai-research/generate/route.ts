@@ -302,7 +302,11 @@ ${JSON.stringify(parents.map((parent, index) => ({
     strategyName: parent.strategy_name,
     strategyType: parent.strategy_type,
     hypothesis: parent.hypothesis?.slice(0, 500) ?? null,
-    parameters: { direction: parent.parameters.direction, risk: parent.parameters.risk },
+    parameters: {
+      direction: parent.parameters.direction,
+      risk: parent.parameters.risk,
+      targetRegime: parent.parameters.targetRegime,
+    },
     entry: parent.entry_rules,
     exit: parent.exit_rules,
     trainMetrics: compactMetrics(parent.train_metrics),
