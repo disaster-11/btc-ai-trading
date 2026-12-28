@@ -566,7 +566,6 @@ export async function POST(request: NextRequest) {
     if (requiresSnapshot && (!Number.isSafeInteger(snapshotLatestCandleTime) || snapshotLatestCandleTime <= 0)) {
       return jsonResponse({ success: false, error: '연구 데이터 스냅샷이 없어 평가를 시작할 수 없습니다.' }, 422);
     }
-    const researchConfig = isRecord(cycle.research_config) ? cycle.research_config : {};
     const requiresWalkForward = Number(researchConfig.researchArchitectureVersion ?? 1) >= 2;
 
     if (
