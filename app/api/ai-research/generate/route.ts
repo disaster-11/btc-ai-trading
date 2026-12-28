@@ -108,6 +108,7 @@ function strategyFingerprint(strategy: StrategySpec): string {
   return stableStringify({
     direction: strategy.direction,
     strategyType: strategy.strategyType,
+    targetRegime: strategy.targetRegime ?? null,
     entry: strategy.entry,
     exit: strategy.exit,
     risk: strategy.risk,
@@ -175,6 +176,10 @@ function buildSystemInstruction(
 20. 과거 수익이나 승률을 검증한 것처럼 주장하지 않는다.
 21. 전략은 연구 후보이며 실제 주문을 실행하지 않는다.
 22. 기존 전략과 사실상 동일한 규칙을 이름만 바꿔 만들지 않는다.
+23. 모든 후보는 targetRegime을 반드시 명시한다.
+24. trend는 UPTREND, DOWNTREND, SIDEWAYS 중 하나를 선택한다.
+25. volatility는 HIGH, NORMAL 중 하나를 선택한다.
+26. 목표 레짐이 아닌 구간에서는 신규 진입하지 않으며, 보유 중인 포지션은 정상적으로 청산한다.
 
 각 전략은 다음 구조를 정확히 따른다.
 
@@ -187,6 +192,7 @@ function buildSystemInstruction(
   "direction": "LONG_ONLY",
   "strategyType": "TREND_FOLLOWING",
   "hypothesis": "전략 가설",
+  "targetRegime": {"trend": "UPTREND", "volatility": "NORMAL"},
   "entry": {
     "long": {
       "logic": "ALL",
@@ -774,6 +780,14 @@ ${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
 
       const strategy = validation.strategy;
 
+      if (!strategy.targetRegime) {
+        rejectedCandidates.push({
+          index: index + 1,
+          errors: ['목표 시장 레짐(targetRegime)이 명시되지 않았습니다.'],
+        });
+        continue;
+      }
+
       if (
         strategy.instrument !== cycle.instrument ||
         strategy.timeframe !== cycle.timeframe
@@ -814,6 +828,7 @@ ${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
         direction: strategy.direction,
         timeframe: strategy.timeframe,
         risk: strategy.risk,
+        targetRegime: strategy.targetRegime,
       };
 
       const inserted = await sql`
