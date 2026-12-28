@@ -307,12 +307,18 @@ async function loadCandles(
         i.return_1,
         i.return_3,
         i.return_6,
-        i.return_24
+        i.return_24,
+        r.trend_regime,
+        r.volatility_regime
       FROM market_candles c
       INNER JOIN candle_indicators i
         ON c.instrument = i.instrument
         AND c.timeframe = i.timeframe
         AND c.candle_time = i.candle_time
+      LEFT JOIN market_regimes r
+        ON r.instrument = c.instrument
+        AND r.timeframe = c.timeframe
+        AND r.candle_time = c.candle_time
       WHERE c.instrument = ${instrument}
         AND c.timeframe = ${timeframe}
         AND c.confirmed = TRUE
