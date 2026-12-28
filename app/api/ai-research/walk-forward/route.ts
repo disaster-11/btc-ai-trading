@@ -44,13 +44,14 @@ function reconstructStrategy(candidate: Record<string, unknown>, timeframe: stri
   };
 }
 
-async function loadCandles(sql: ReturnType<typeof getDatabase>, timeframe: string): Promise<StrategyCandleSnapshot[]> {
+async function loadCandles(sql: ReturnType<typeof getDatabase>, timeframe: string, latestCandleTime?: number): Promise<StrategyCandleSnapshot[]> {
   const countRows = await sql`
     SELECT COUNT(*)::int AS total
     FROM market_candles c
     INNER JOIN candle_indicators i
       ON i.instrument = c.instrument AND i.timeframe = c.timeframe AND i.candle_time = c.candle_time
     WHERE c.instrument = 'BTC-USDT' AND c.timeframe = ${timeframe} AND c.confirmed = TRUE
+      AND (${latestCandleTime ?? null}::bigint IS NULL OR c.candle_time <= ${latestCandleTime ?? null})
   `;
   const total = Number(countRows[0]?.total ?? 0);
   if (!Number.isSafeInteger(total) || total < 400 || total > MAX_CANDLES) {
@@ -70,6 +71,7 @@ async function loadCandles(sql: ReturnType<typeof getDatabase>, timeframe: strin
       LEFT JOIN market_regimes r
         ON r.instrument = c.instrument AND r.timeframe = c.timeframe AND r.candle_time = c.candle_time
       WHERE c.instrument = 'BTC-USDT' AND c.timeframe = ${timeframe} AND c.confirmed = TRUE
+        AND (${latestCandleTime ?? null}::bigint IS NULL OR c.candle_time <= ${latestCandleTime ?? null})
       ORDER BY c.candle_time ASC
       LIMIT ${BATCH_SIZE} OFFSET ${offset}
     ` as Array<Record<string, unknown>>;
@@ -94,9 +96,16 @@ export async function POST(request: NextRequest) {
     if (!cycleId) return NextResponse.json({ success: false, error: '올바른 cycleId가 필요합니다.' }, { status: 400 });
 
     const sql = getDatabase();
-    const cycles = await sql`SELECT id, instrument, timeframe, status FROM ai_research_cycles WHERE id = ${cycleId} LIMIT 1`;
+    const cycles = await sql`SELECT id, instrument, timeframe, status, research_config FROM ai_research_cycles WHERE id = ${cycleId} LIMIT 1`;
     if (cycles.length === 0) return NextResponse.json({ success: false, error: '연구 사이클을 찾을 수 없습니다.' }, { status: 404 });
     const cycle = cycles[0];
+    const researchConfig = isRecord(cycle.research_config) ? cycle.research_config : {};
+    const dataSnapshot = isRecord(researchConfig.dataSnapshot) ? researchConfig.dataSnapshot : {};
+    const snapshotLatestCandleTime = Number(dataSnapshot.latestCandleTime);
+    const requiresSnapshot = Number(researchConfig.researchArchitectureVersion ?? 1) >= 2;
+    if (requiresSnapshot && (!Number.isSafeInteger(snapshotLatestCandleTime) || snapshotLatestCandleTime <= 0)) {
+      return NextResponse.json({ success: false, error: '연구 데이터 스냅샷이 없어 WALK-FORWARD를 실행할 수 없습니다.' }, { status: 422 });
+    }
     if (cycle.instrument !== 'BTC-USDT' || !['1H', '4H', '1D'].includes(String(cycle.timeframe))) {
       return NextResponse.json({ success: false, error: '지원하지 않는 연구 대상입니다.' }, { status: 400 });
     }
@@ -124,7 +133,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true, message: 'WALK-FORWARD 대상 후보가 없거나 모든 적격 후보의 평가가 완료되었습니다.', cycleId, hasMore: false, results: [] });
     }
 
-    const candles = await loadCandles(sql, String(cycle.timeframe));
+    const candles = await loadCandles(sql, String(cycle.timeframe), requiresSnapshot ? snapshotLatestCandleTime : undefined);
     const developmentEnd = Math.floor(candles.length * 0.8);
     const foldSize = Math.floor(developmentEnd / FOLD_COUNT);
     if (foldSize < 50) return NextResponse.json({ success: false, error: '각 WALK-FORWARD 구간에 사용할 데이터가 부족합니다.' }, { status: 422 });
