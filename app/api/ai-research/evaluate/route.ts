@@ -438,6 +438,7 @@ async function saveEvaluation(
   stage: 'TRAINING' | 'VALIDATION',
   datasetRole: 'TRAIN' | 'VALIDATION',
   candles: StrategyCandleSnapshot[],
+  strategy: StrategySpec,
   outcome: EvaluationOutcome,
 ) {
   await sql`
@@ -476,7 +477,12 @@ async function saveEvaluation(
       ${outcome.passed},
       ${outcome.rejectionReason},
       ${JSON.stringify(outcome.metrics)}::jsonb,
-      ${JSON.stringify(BACKTEST_CONFIG)}::jsonb,
+      ${JSON.stringify({
+        ...BACKTEST_CONFIG,
+        targetRegime: strategy.targetRegime ?? null,
+        regimeFilterApplied: Boolean(strategy.targetRegime),
+        regimeClassifierVersion: 'ema-rsi-atr-v1',
+      })}::jsonb,
       NOW()
     )
   `;
@@ -748,6 +754,7 @@ export async function POST(request: NextRequest) {
           'TRAINING',
           'TRAIN',
           trainCandles,
+          strategy,
           trainEvaluation,
         );
       }
@@ -817,6 +824,7 @@ export async function POST(request: NextRequest) {
           'VALIDATION',
           'VALIDATION',
           validationCandles,
+          strategy,
           validationEvaluation,
         );
       }
