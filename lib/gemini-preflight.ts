@@ -50,7 +50,7 @@ export async function getGeminiResearchPreflight(
   }
 
   const requestLimit = await getGeminiRequestLimit(String(cycleId));
-  const remainingCalls = Math.max(0, requestLimit - requestCount);
+  const remainingCalls = Number.MAX_SAFE_INTEGER;
   const cooldowns = await getGeminiModelCooldowns(String(cycleId));
 
   let savedPreferred = '';
@@ -99,7 +99,7 @@ export async function getGeminiResearchPreflight(
   if (lockedUntil && Date.parse(lockedUntil) > Date.now()) {
     blockers.push(`예약된 대기 시간이 남아 있습니다: ${new Date(lockedUntil).toLocaleString('ko-KR')}`);
   }
-  if (remainingCalls <= 0) blockers.push(`Gemini 호출 상한에 도달했습니다(${requestCount}/${requestLimit}회).`);
+
   if (!apiKeyConfigured) blockers.push('서버에 GEMINI_API_KEY 환경변수가 설정되어 있지 않습니다.');
   if (orderedModels.length === 0) blockers.push('사용하도록 설정된 Gemini 모델이 없습니다.');
   if (models.length > 0 && models.every((item) => item.state === 'COOLDOWN')) {
