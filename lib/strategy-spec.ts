@@ -410,6 +410,19 @@ export function validateStrategySpec(
     );
   }
 
+  let targetRegimeValid = true;
+  if (input.targetRegime !== undefined) {
+    if (
+      !isRecord(input.targetRegime) ||
+      !hasOnlyKeys(input.targetRegime, ['trend', 'volatility']) ||
+      !isOneOf(input.targetRegime.trend, ['UPTREND', 'DOWNTREND', 'SIDEWAYS', 'ANY'] as const) ||
+      !isOneOf(input.targetRegime.volatility, ['HIGH', 'NORMAL', 'ANY'] as const)
+    ) {
+      errors.push('목표 시장 레짐은 trend와 volatility의 유효한 조합이어야 합니다.');
+      targetRegimeValid = false;
+    }
+  }
+
   // 진입 조건
   let entryValid = true;
 
