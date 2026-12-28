@@ -379,11 +379,24 @@ export default function AIResearchPage() {
         ? `\n\nTEST 현황: 전체 ${summary.candidateCount}개 · 평가 완료 ${summary.testedCount}개 · 통과 ${summary.passedCount}개 · 탈락 ${summary.rejectedCount}개 · 미평가 ${summary.pendingCount}개`
         : '';
       const resultLines = Array.isArray(result.testResults)
-        ? result.testResults.map((item: { candidateId: number; strategyName: string; testStatus: string; totalReturnPct: number | null; profitFactor: number | null; maxDrawdownPct: number | null; totalTrades: number | null; rejectionReason: string | null }) => {
+        ? result.testResults.map((item: {
+            candidateId: number;
+            strategyName: string;
+            testStatus: string;
+            totalReturnPct: number | null;
+            profitFactor: number | null;
+            maxDrawdownPct: number | null;
+            totalTrades: number | null;
+            rejectionReason: string | null;
+            targetRegime?: { trend?: string; volatility?: string } | null;
+            allMarketMetrics?: { totalReturnPct?: number; profitFactor?: number | null; totalTrades?: number } | null;
+          }) => {
             const status = item.testStatus === 'PASSED' ? 'TEST 통과' : item.testStatus === 'REJECTED' ? 'TEST 탈락' : 'TEST 미평가';
-            const value = (number: number | null) => number === null ? '미측정' : number.toFixed(2);
+            const value = (number: number | null | undefined) => number === null || number === undefined ? '미측정' : number.toFixed(2);
             const reason = item.rejectionReason ? `\n탈락 사유: ${item.rejectionReason}` : '';
-            return `후보 ${item.candidateId} · ${item.strategyName} · ${status}\n수익률 ${value(item.totalReturnPct)}% · PF ${value(item.profitFactor)} · MDD ${value(item.maxDrawdownPct)}% · 거래 ${item.totalTrades ?? '미측정'}회${reason}`;
+            const regime = item.targetRegime ? `\n목표 레짐: ${item.targetRegime.trend ?? '-'} / ${item.targetRegime.volatility ?? '-'}` : '';
+            const baseline = item.allMarketMetrics ? `\n전체 시장 기준: 수익률 ${value(item.allMarketMetrics.totalReturnPct)}% · PF ${value(item.allMarketMetrics.profitFactor)} · 거래 ${item.allMarketMetrics.totalTrades ?? '미측정'}회` : '';
+            return `후보 ${item.candidateId} · ${item.strategyName} · ${status}${regime}\n목표 레짐 적용 성과: 수익률 ${value(item.totalReturnPct)}% · PF ${value(item.profitFactor)} · MDD ${value(item.maxDrawdownPct)}% · 거래 ${item.totalTrades ?? '미측정'}회${baseline}${reason}`;
           })
         : [];
       const selectedText = result.status === 'SELECTED' && result.selectedStrategy
