@@ -438,6 +438,7 @@ async function saveTestEvaluation(
   sql: ReturnType<typeof getDatabase>,
   candidateId: string,
   candles: StrategyCandleSnapshot[],
+  strategy: StrategySpec,
   evaluation: Evaluation,
 ) {
   await sql`
@@ -478,6 +479,9 @@ async function saveTestEvaluation(
       ${JSON.stringify(evaluation.metrics)}::jsonb,
       ${JSON.stringify({
         ...BACKTEST_CONFIG,
+        targetRegime: strategy.targetRegime ?? null,
+        regimeFilterApplied: Boolean(strategy.targetRegime),
+        regimeClassifierVersion: 'ema-rsi-atr-v1',
         purpose: 'FINAL_HOLDOUT_TEST',
         minimumTrades: 30,
         maximumDrawdownPct: 25,
@@ -741,6 +745,7 @@ export async function POST(request: NextRequest) {
         sql,
         candidateId,
         testCandles,
+        strategy,
         evaluation,
       );
 
