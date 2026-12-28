@@ -100,7 +100,7 @@ export async function POST(request: NextRequest) {
     if (cycle.instrument !== 'BTC-USDT' || !['1H', '4H', '1D'].includes(String(cycle.timeframe))) {
       return NextResponse.json({ success: false, error: '지원하지 않는 연구 대상입니다.' }, { status: 400 });
     }
-    if (!['RUNNING', 'COMPLETED'].includes(String(cycle.status))) {
+    if (String(cycle.status) !== 'COMPLETED') {
       return NextResponse.json({ success: false, error: `현재 상태에서는 WALK-FORWARD를 실행할 수 없습니다: ${cycle.status}` }, { status: 409 });
     }
 
