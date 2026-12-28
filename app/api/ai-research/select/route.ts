@@ -59,7 +59,7 @@ export async function GET(request: NextRequest) {
         ON e.candidate_id = c.id
       WHERE c.cycle_id = ${cycleId}
         AND c.status = 'PASSED'
-        AND e.evaluation_stage = 'FINAL_TEST'
+        AND e.evaluation_stage = 'OUT_OF_SAMPLE'
         AND e.dataset_role = 'TEST'
         AND e.passed = TRUE
       ORDER BY
