@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
+import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
 import { isResearchAuthorized } from '../../../../lib/research-auth';
 
 export const runtime = 'nodejs';
@@ -143,33 +144,32 @@ function classifyRegimes(
       (Math.max(upScore, downScore) / 4) * 100;
 
     // 6. 변동성 국면 판별
-    // 현재 봉을 제외한 직전 100개 ATR 비율 평균 사용
+    // 현재 봉은 제외하고 직전 100개 ATR 비율의 75백분위수를 계산한다.
+    // 평균 대비 1.5배 기준은 HIGH 라벨을 지나치게 희소하게 만들 수 있어
+    // rolling percentile 기준으로 바꾸되 미래 데이터는 절대 참조하지 않는다.
     let volatilityRegime: RegimeRecord['volatility_regime'] =
       'NORMAL';
 
     if (atrPct !== null && i >= 100) {
-      let sum = 0;
-      let count = 0;
+      const previousAtrValues = atrPercentages
+        .slice(i - 100, i)
+        .filter((value): value is number => value !== null)
+        .sort((a, b) => a - b);
 
-      for (let j = i - 100; j < i; j++) {
-        const previousAtrPct = atrPercentages[j];
+      if (previousAtrValues.length >= 80) {
+        const percentileIndex = Math.min(
+          previousAtrValues.length - 1,
+          Math.ceil(previousAtrValues.length * 0.75) - 1,
+        );
+        const highVolatilityThreshold = previousAtrValues[percentileIndex];
 
-        if (previousAtrPct !== null) {
-          sum += previousAtrPct;
-          count++;
-        }
-      }
-
-      if (count >= 80) {
-        const averageAtrPct = sum / count;
-
-        if (atrPct > averageAtrPct * 1.5) {
+        if (atrPct >= highVolatilityThreshold) {
           volatilityRegime = 'HIGH';
           reasons.push(
-            'ATR 비율이 직전 100개 봉 평균보다 50% 이상 높음'
+            'ATR 비율이 직전 100개 봉의 75백분위수 이상'
           );
         } else {
-          reasons.push('ATR 비율이 과거 평균 범위');
+          reasons.push('ATR 비율이 직전 100개 봉의 75백분위수 미만');
         }
       } else {
         reasons.push('변동성 비교 데이터 부족');
