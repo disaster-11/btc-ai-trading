@@ -126,7 +126,7 @@ export interface StrategySpec {
   direction: StrategyDirection;
   strategyType: StrategyType;
   hypothesis: string;
-  targetRegime?: StrategyRegimeTarget;
+  targetRegime: StrategyRegimeTarget;
   entry: StrategyEntryRules;
   exit: StrategyExitRules;
   risk: StrategyRiskRules;
@@ -421,16 +421,14 @@ export function validateStrategySpec(
   }
 
   let targetRegimeValid = true;
-  if (input.targetRegime !== undefined) {
-    if (
-      !isRecord(input.targetRegime) ||
-      !hasOnlyKeys(input.targetRegime, ['trend', 'volatility']) ||
-      !isOneOf(input.targetRegime.trend, ['UPTREND', 'DOWNTREND', 'SIDEWAYS', 'ANY'] as const) ||
-      !isOneOf(input.targetRegime.volatility, ['HIGH', 'NORMAL', 'ANY'] as const)
-    ) {
-      errors.push('목표 시장 레짐은 trend와 volatility의 유효한 조합이어야 합니다.');
-      targetRegimeValid = false;
-    }
+  if (
+    !isRecord(input.targetRegime) ||
+    !hasOnlyKeys(input.targetRegime, ['trend', 'volatility']) ||
+    !isOneOf(input.targetRegime.trend, ['UPTREND', 'DOWNTREND', 'SIDEWAYS'] as const) ||
+    !isOneOf(input.targetRegime.volatility, ['HIGH', 'NORMAL'] as const)
+  ) {
+    errors.push('목표 시장 레짐은 UPTREND/DOWNTREND/SIDEWAYS 중 하나와 HIGH/NORMAL 변동성을 반드시 지정해야 합니다.');
+    targetRegimeValid = false;
   }
 
   // 진입 조건
