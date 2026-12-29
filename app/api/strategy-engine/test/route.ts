@@ -33,6 +33,10 @@ function createStrategy(
     direction,
     strategyType: 'PRICE_ACTION',
     hypothesis: '테스트용 진입 조건 검증',
+    targetRegime: {
+      trend: 'SIDEWAYS',
+      volatility: 'NORMAL',
+    },
     entry: {
       long: direction === 'LONG_ONLY'
         ? {
@@ -130,6 +134,10 @@ function createCandles(
 
   return rawCandles.map((candle, index) => ({
     candleTime: 1_700_000_000_000 + index * 3_600_000,
+    regime: {
+      trend: 'SIDEWAYS' as const,
+      volatility: 'NORMAL' as const,
+    },
     marketData: {
       ...candle,
       volume: 1000,
