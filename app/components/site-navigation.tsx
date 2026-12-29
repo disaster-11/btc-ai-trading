@@ -11,9 +11,9 @@ type NavGroup = { id: string; label: string; items: NavItem[] };
 const groups: NavGroup[] = [
   {
     id: 'chart',
-    label: 'TradingView 차트',
+    label: 'WeDom 차트',
     items: [
-      { href: 'https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT', label: 'BTC 차트 열기', description: 'TradingView 계정에 작도와 차트 레이아웃 저장', external: true },
+      { href: 'https://chart-desk-blue.vercel.app', label: '차트 작업실 열기', description: 'BTC · ETH · SOL · XRP · DOGE 시세와 작도', external: true },
     ],
   },
   {
