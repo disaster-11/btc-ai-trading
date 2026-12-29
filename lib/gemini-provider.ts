@@ -110,7 +110,8 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
   const models = [...(configured?.length ? configured : [...DEFAULT_GEMINI_RESEARCH_MODELS]), 'gemini-3.8-flash']
     .filter((model) => allowed.has(model));
   const uniqueModels = [...new Set(models)];
-  let orderedModels = uniqueModels;
+  // One provider request per research step: never fan out failed calls.
+  let orderedModels = uniqueModels.slice(0, 1);
   try {
     const sql = getDatabase();
     const rows = await sql`
@@ -121,19 +122,17 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
     `;
     const preferred = String(rows[0]?.preferred_model ?? '');
     if (uniqueModels.includes(preferred)) {
-      orderedModels = [preferred, ...uniqueModels.filter((model) => model !== preferred)];
+      orderedModels = [preferred];
     }
   } catch (error) {
     console.warn('[gemini-provider] Could not load cycle model preference; using default order.', error);
   }
 
-  // Persisted cooldowns are model-specific; skip blocked models but retain healthy fallbacks.
+  // Respect cooldowns for every model. Never silently switch models.
   try {
     const cooldowns = await getGeminiModelCooldowns(cycleId);
     const blocked = new Set(cooldowns.map((item) => item.model));
-    // Keep Flash manually testable even if an older local cooldown was recorded;
-    // Google remains authoritative and can still return its real quota response.
-    orderedModels = orderedModels.filter((model) => !blocked.has(model) || model === 'gemini-3.8-flash');
+    orderedModels = orderedModels.filter((model) => !blocked.has(model));
     if (!orderedModels.length && cooldowns.length) {
       const next = cooldowns.find((item) => item.cooldownUntil);
       const when = next?.cooldownUntil ? new Date(next.cooldownUntil).toLocaleString('ko-KR') : 'Google 측 한도 복구 확인 후';
@@ -158,7 +157,7 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
       rows[0]?.updated_at,
     );
     if (blockedModel) {
-      orderedModels = orderedModels.filter((model) => model !== blockedModel || model === 'gemini-3.8-flash');
+      orderedModels = orderedModels.filter((model) => model !== blockedModel);
       if (!orderedModels.length) {
         throw new Error(`Gemini 모델 ${blockedModel}의 무료 일일 한도가 복구될 때까지 사용할 수 있는 대체 모델이 없습니다.`);
       }
@@ -311,7 +310,7 @@ export async function requestGeminiWithFallback(
         }, 0);
         await setGeminiModelCooldown(cycleId, model, daily ? 'Google 무료 일일 한도 초과' : 'Google 요청 속도 제한', daily ? null : (retryMs || Number(response.headers.get('retry-after') ?? 60) * 1_000), daily);
       } else if (response.status === 503 || response.status === 502) {
-        await setGeminiModelCooldown(cycleId, model, 'Gemini 서버 혼잡', 120_000);
+        await setGeminiModelCooldown(cycleId, model, 'Gemini 서버 혼잡', 10 * 60_000);
       }
       await finishGeminiRequestLog(requestLogId, 'FAILED', requestStartedAt, {
         httpStatus: response.status,

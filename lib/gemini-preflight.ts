@@ -71,15 +71,13 @@ export async function getGeminiResearchPreflight(
     .map((model) => model.trim())
     .filter((model) => (RESEARCH_GEMINI_MODELS as readonly string[]).includes(model));
   const configuredModels = [...new Set([...(configured?.length ? configured : [...RESEARCH_GEMINI_MODELS]), 'gemini-3.8-flash'])];
-  const orderedModels = [
-    ...(configuredModels.includes(preferredModel) ? [preferredModel] : []),
-    ...configuredModels.filter((model) => model !== preferredModel),
-  ];
+  // Only the explicitly selected model may be called. Never present other
+  // providers as fallbacks when the provider adapter is configured for one model.
+  const selectedModelConfigured = configuredModels.includes(preferredModel);
+  const orderedModels = selectedModelConfigured ? [preferredModel] : [];
   const cooldownByModel = new Map(cooldowns.map((item) => [item.model, item]));
   const models = orderedModels.map((model) => {
-    // Flash remains selectable for a manual provider-side quota check even if
-    // an older cooldown was recorded locally. Google still decides the real limit.
-    const cooldown = model === 'gemini-3.8-flash' ? undefined : cooldownByModel.get(model);
+    const cooldown = cooldownByModel.get(model);
     return {
       model,
       state: cooldown ? 'COOLDOWN' as const : 'AVAILABLE_TO_TRY' as const,
@@ -103,7 +101,8 @@ export async function getGeminiResearchPreflight(
   }
 
   if (!apiKeyConfigured) blockers.push('서버에 GEMINI_API_KEY 환경변수가 설정되어 있지 않습니다.');
-  if (orderedModels.length === 0) blockers.push('사용하도록 설정된 Gemini 모델이 없습니다.');
+  if (!selectedModelConfigured) blockers.push(`선택한 Gemini 모델(${preferredModel})이 서버의 GEMINI_RESEARCH_MODELS 설정에 포함되어 있지 않습니다. 다른 모델을 직접 선택해 주세요.`);
+  if (orderedModels.length === 0 && selectedModelConfigured) blockers.push('사용하도록 설정된 Gemini 모델이 없습니다.');
   if (models.length > 0 && models.every((item) => item.state === 'COOLDOWN')) {
     blockers.push('현재 대기 중이 아닌 Gemini 모델이 없습니다. 모델별 대기 종료 또는 Google 한도 복구를 확인해야 합니다.');
   }
