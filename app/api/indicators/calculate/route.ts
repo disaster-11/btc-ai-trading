@@ -1,6 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
+import { isResearchAuthorized } from '../../../../lib/research-auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -263,11 +264,11 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
 
-    if (
+    if (!isResearchAuthorized(request) && (
       typeof body.secret !== 'string' ||
       body.secret.length === 0 ||
       body.secret !== secret
-    ) {
+    )) {
       return NextResponse.json(
         { success: false, message: 'Unauthorized.' },
         { status: 401 }
