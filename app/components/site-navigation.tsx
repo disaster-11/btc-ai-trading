@@ -11,9 +11,9 @@ type NavGroup = { id: string; label: string; items: NavItem[] };
 const groups: NavGroup[] = [
   {
     id: 'chart',
-    label: 'WeDom 차트',
+    label: '차트',
     items: [
-      { href: 'https://chart-desk-blue.vercel.app', label: '차트 작업실 열기', description: 'BTC · ETH · SOL · XRP · DOGE 시세와 작도', external: true },
+      { href: '/chart', label: '차트', description: 'BTC · ETH · SOL · XRP · DOGE 시세와 작도' },
     ],
   },
   {
@@ -105,8 +105,6 @@ export default function SiteNavigation() {
                     key={item.href}
                     href={item.href}
                     className={`site-nav-link${active ? ' active' : ''}`}
-                    target={item.external ? '_blank' : undefined}
-                    rel={item.external ? 'noopener noreferrer' : undefined}
                     onClick={() => setMobileOpen(false)}
                   >
                     <span className="site-nav-indicator" />
