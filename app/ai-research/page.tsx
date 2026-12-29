@@ -753,10 +753,10 @@ export default function AIResearchPage() {
                   <h2 className="font-semibold">연구소에서 추적한 Gemini 호출</h2>
                   <p className="mt-1 text-xs text-gray-500">서버 상태를 3~10초 간격으로 자동 갱신 · 조회 자체는 Gemini 요청을 소비하지 않음</p>
                 </div>
-                <span className="font-semibold tabular-nums">{data.geminiUsage.requestCount}회 · 제한 없음</span>
+                <span className="font-semibold tabular-nums">{data.geminiUsage.requestCount}회 · 자동 재시도 OFF</span>
               </div>
               <p className="mt-2 text-xs text-gray-500">
-                성공·실패와 모델 전환을 포함해 실제 Gemini 요청 시도 횟수를 계속 기록합니다. 연구소 내부 호출 상한은 제거했습니다. Google AI Studio의 무료 제공자별 일일·분당 한도는 별도로 적용되며, 한도 초과 시 해당 모델은 오류를 반환할 수 있습니다.
+                성공·실패를 포함한 실제 요청 시도 횟수입니다. 선택 모델 하나만 호출하며, 실패 시 자동 모델 전환과 자동 재호출을 하지 않습니다. Google AI Studio의 무료 일일·분당 한도는 별도로 적용됩니다.
               </p>
               <div className="mt-3 rounded-lg bg-gray-50 p-3">
                 <p className="mb-1 text-sm font-medium">Gemini 모델별 누적 호출 내역</p>
