@@ -70,6 +70,10 @@ export default function StrategyBacktestTestPage() {
       direction: 'LONG_ONLY',
       strategyType: 'TREND_FOLLOWING',
       hypothesis: '종가가 EMA20 위에 있을 때 상승 추세가 이어질 수 있다.',
+      targetRegime: {
+        trend: 'UPTREND',
+        volatility: 'NORMAL'
+      },
       entry: {
         long: {
           logic: 'ALL',

@@ -25,6 +25,22 @@ type PreflightResult = {
   checkedAt: string;
 };
 
+
+type DataReadinessResult = {
+  ready: boolean;
+  instrument: string;
+  timeframe: string;
+  candleCount: number;
+  oldestCandleTime: number | null;
+  latestCandleTime: number | null;
+  ageHours: number | null;
+  gapCount: number;
+  indicatorCoveragePct: number;
+  regimeCoveragePct: number;
+  checks: Record<string, boolean>;
+  blockers: string[];
+};
+
 type ResearchStatus = {
   success: boolean;
   cycle: {
@@ -91,6 +107,9 @@ export default function AIResearchPage() {
   const [preferredGeminiModel, setPreferredGeminiModel] = useState('gemini-helium');
   const [data, setData] = useState<ResearchStatus | null>(null);
   const [preflight, setPreflight] = useState<PreflightResult | null>(null);
+  const [dataReadiness, setDataReadiness] = useState<DataReadinessResult | null>(null);
+  const [readinessLoading, setReadinessLoading] = useState(false);
+  const [syncingData, setSyncingData] = useState(false);
   const [loading, setLoading] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
   const [monitoring, setMonitoring] = useState(false);
@@ -204,6 +223,52 @@ export default function AIResearchPage() {
 
 
 
+
+  async function checkDataReadiness() {
+    setReadinessLoading(true);
+    setError('');
+    try {
+      const response = await fetch('/api/ai-research/data-readiness?timeframe=1H', { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.message || '데이터 준비 상태 조회에 실패했습니다.');
+      }
+      setDataReadiness(result.readiness as DataReadinessResult);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '데이터 준비 상태 조회에 실패했습니다.');
+    } finally {
+      setReadinessLoading(false);
+    }
+  }
+
+
+  async function syncResearchData() {
+    if (syncingData || loading || autoRunning) return;
+    setSyncingData(true);
+    setError('');
+    setMessage('1/4 최신 확정 BTC 1시간봉을 OKX에서 동기화하고 있습니다.');
+    try {
+      const refreshResponse = await fetch('/api/market-data/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ timeframe: '1H', limit: 300 }) });
+      const refresh = await refreshResponse.json();
+      if (!refreshResponse.ok || refresh.success !== true) throw new Error(refresh.message || '최신 캔들 동기화에 실패했습니다.');
+      const startIndex = Math.max(0, Number(refresh.databaseTotal ?? 0) - 300);
+      setMessage('2/4 전체 과거 데이터를 기준으로 최신 구간 지표를 재계산하고 있습니다.');
+      const indicatorResponse = await fetch('/api/indicators/calculate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ timeframe: '1H', startIndex, batchSize: 5000 }) });
+      const indicators = await indicatorResponse.json();
+      if (!indicatorResponse.ok || indicators.success !== true) throw new Error(indicators.message || '지표 재계산에 실패했습니다.');
+      setMessage('3/4 최신 구간의 시장 레짐을 재계산하고 있습니다.');
+      const regimeResponse = await fetch('/api/regimes/calculate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ timeframe: '1H', recentCount: 300, batchSize: 5000 }) });
+      const regimes = await regimeResponse.json();
+      if (!regimeResponse.ok || regimes.success !== true) throw new Error(regimes.message || '시장 레짐 재계산에 실패했습니다.');
+      setMessage('4/4 데이터 준비 상태를 최종 확인하고 있습니다.');
+      await checkDataReadiness();
+      setMessage('최신 데이터 동기화 완료\n확정 캔들 ' + refresh.confirmed + '개 수신 · DB 전체 ' + refresh.databaseTotal + '개\n지표 ' + indicators.savedRecords + '개 갱신 · 레짐 ' + regimes.inserted + '개 갱신\nGemini 호출 및 연구 시작은 수행하지 않았습니다.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '데이터 동기화 중 오류가 발생했습니다.');
+    } finally {
+      setSyncingData(false);
+    }
+  }
   async function checkPreflight(id = Number(cycleId)) {
     if (!Number.isSafeInteger(id) || id <= 0) throw new Error('올바른 연구 번호를 입력해 주세요.');
     const response = await fetch(
@@ -291,6 +356,35 @@ export default function AIResearchPage() {
     }
   }
 
+  async function runWalkForward() {
+    const id = Number(cycleId);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      setError('올바른 연구 번호를 입력해 주세요.');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    setMessage('WALK-FORWARD 시간순 구간 검증을 진행하고 있습니다. Gemini는 호출하지 않습니다.');
+    try {
+      const response = await fetch('/api/ai-research/walk-forward', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cycleId: id }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || 'WALK-FORWARD 검증에 실패했습니다.');
+      }
+      const summary = result.summary;
+      setMessage(`${result.message}\n평가 ${summary?.evaluated ?? 0}개 · 통과 ${summary?.passed ?? 0}개 · 탈락 ${summary?.rejected ?? 0}개\n${result.warning ?? ''}`);
+      await loadStatus(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'WALK-FORWARD 검증 중 오류가 발생했습니다.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function runFinalTest() {
     const id = Number(cycleId);
     if (!Number.isInteger(id) || id <= 0) { setError('올바른 연구 번호를 입력해 주세요.'); return; }
@@ -337,15 +431,35 @@ export default function AIResearchPage() {
         throw new Error(result.error || '전략 선정에 실패했습니다.');
       }
 
-      if (result.status === 'WAIT') {
-        setMessage(result.message);
-      } else {
-        const selected = result.selectedStrategy;
-
-        setMessage(
-          `${result.message}\n선정 전략: ${selected.strategyName}\n수익률: ${selected.totalReturnPct}%\n수익 팩터: ${selected.profitFactor}\n최대 낙폭: ${selected.maxDrawdownPct}%`
-        );
-      }
+      const summary = result.summary;
+      const summaryText = summary
+        ? `\n\nTEST 현황: 전체 ${summary.candidateCount}개 · 평가 완료 ${summary.testedCount}개 · 통과 ${summary.passedCount}개 · 탈락 ${summary.rejectedCount}개 · 미평가 ${summary.pendingCount}개`
+        : '';
+      const resultLines = Array.isArray(result.testResults)
+        ? result.testResults.map((item: {
+            candidateId: number;
+            strategyName: string;
+            testStatus: string;
+            totalReturnPct: number | null;
+            profitFactor: number | null;
+            maxDrawdownPct: number | null;
+            totalTrades: number | null;
+            rejectionReason: string | null;
+            targetRegime?: { trend?: string; volatility?: string } | null;
+            allMarketMetrics?: { totalReturnPct?: number; profitFactor?: number | null; totalTrades?: number } | null;
+          }) => {
+            const status = item.testStatus === 'PASSED' ? 'TEST 통과' : item.testStatus === 'REJECTED' ? 'TEST 탈락' : 'TEST 미평가';
+            const value = (number: number | null | undefined) => number === null || number === undefined ? '미측정' : number.toFixed(2);
+            const reason = item.rejectionReason ? `\n탈락 사유: ${item.rejectionReason}` : '';
+            const regime = item.targetRegime ? `\n목표 레짐: ${item.targetRegime.trend ?? '-'} / ${item.targetRegime.volatility ?? '-'}` : '';
+            const baseline = item.allMarketMetrics ? `\n전체 시장 기준: 수익률 ${value(item.allMarketMetrics.totalReturnPct)}% · PF ${value(item.allMarketMetrics.profitFactor)} · 거래 ${item.allMarketMetrics.totalTrades ?? '미측정'}회` : '';
+            return `후보 ${item.candidateId} · ${item.strategyName} · ${status}${regime}\n목표 레짐 적용 성과: 수익률 ${value(item.totalReturnPct)}% · PF ${value(item.profitFactor)} · MDD ${value(item.maxDrawdownPct)}% · 거래 ${item.totalTrades ?? '미측정'}회${baseline}${reason}`;
+          })
+        : [];
+      const selectedText = result.status === 'SELECTED' && result.selectedStrategy
+        ? `\n\n선정 후보: ${result.selectedStrategy.strategyName}`
+        : '';
+      setMessage(`${result.message}${summaryText}${selectedText}${resultLines.length ? '\n\n후보별 독립 TEST 결과\n' + resultLines.join('\n\n') : ''}`);
     } catch (err) {
       setError(
         err instanceof Error
@@ -434,6 +548,14 @@ export default function AIResearchPage() {
           선택한 모델을 먼저 호출하고, 실패하면 나머지 모델을 순서대로 시도합니다. 선택 변경은 다음 연구 시작/재개 요청부터 적용됩니다.
         </p>
 
+        <div className="mb-4 flex flex-wrap gap-3">
+          <button onClick={syncResearchData} disabled={syncingData || loading || autoRunning} className="rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white disabled:opacity-50">
+            {syncingData ? '최신 데이터 동기화 중...' : '최신 데이터 동기화 · 지표 · 레짐 일괄 갱신'}
+          </button>
+          <button onClick={checkDataReadiness} disabled={readinessLoading || syncingData} className="rounded-lg border px-4 py-2 disabled:opacity-50">
+            {readinessLoading ? '확인 중...' : '데이터 준비 상태 확인'}
+          </button>
+        </div>
         <div className="flex flex-wrap gap-3">
           <button
             onClick={() => {
@@ -491,6 +613,14 @@ export default function AIResearchPage() {
           )}
 
           <button
+            onClick={runWalkForward}
+            disabled={loading || autoRunning}
+            className="rounded-lg border border-indigo-600 px-4 py-2 text-indigo-700 disabled:opacity-50"
+          >
+            WALK-FORWARD 검증
+          </button>
+
+          <button
             onClick={runFinalTest}
             disabled={loading || autoRunning}
             className="rounded-lg border border-purple-600 px-4 py-2 text-purple-700 disabled:opacity-50"
@@ -506,6 +636,31 @@ export default function AIResearchPage() {
             최종 전략 선정
           </button>
         </div>
+
+
+        {dataReadiness && (
+          <div className={`mt-4 rounded-lg border p-4 ${dataReadiness.ready ? 'border-green-300 bg-green-50' : 'border-amber-300 bg-amber-50'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold">{dataReadiness.ready ? '연구 데이터 준비 완료' : '연구 데이터 준비 미완료 · 새 연구 차단'}</p>
+              <span className="text-xs text-gray-600">{dataReadiness.instrument} · {dataReadiness.timeframe}</span>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+              <p>확정 캔들 <strong>{dataReadiness.candleCount.toLocaleString('ko-KR')}개</strong></p>
+              <p>최신 캔들 경과 <strong>{dataReadiness.ageHours === null ? '없음' : dataReadiness.ageHours.toFixed(1) + '시간'}</strong></p>
+              <p>시간 누락 <strong>{dataReadiness.gapCount}건</strong></p>
+              <p>지표 커버리지 <strong>{dataReadiness.indicatorCoveragePct.toFixed(2)}%</strong></p>
+              <p>레짐 커버리지 <strong>{dataReadiness.regimeCoveragePct.toFixed(2)}%</strong></p>
+            </div>
+            {dataReadiness.blockers.length > 0 && (
+              <div className="mt-3 space-y-1 text-sm text-amber-900">
+                <p className="font-semibold">먼저 해결할 항목</p>
+                {dataReadiness.blockers.map((item, index) => <p key={index}>• {item}</p>)}
+              </div>
+            )}
+            <p className="mt-3 text-xs text-gray-600">이 조회는 데이터베이스만 확인하며 Gemini를 호출하거나 연구를 시작하지 않습니다.</p>
+          </div>
+        )}
+
 
         {message && (
           <p className="mt-4 whitespace-pre-wrap rounded-lg bg-gray-100 p-3 text-sm">

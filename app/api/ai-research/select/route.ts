@@ -1,7 +1,5 @@
-
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '@/lib/db';
-
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
 export const dynamic = 'force-dynamic';
@@ -15,17 +13,55 @@ type TestEvaluation = {
   candidate_id: number;
   strategy_name: string;
   strategy_type: string;
+  candidate_status: string;
+  parameters: Record<string, unknown> | null;
+  test_evaluation_id: number | string | null;
   total_return_pct: number | string | null;
   max_drawdown_pct: number | string | null;
   profit_factor: number | string | null;
   total_trades: number | string | null;
-  passed: boolean;
+  passed: boolean | null;
+  rejection_reason: string | null;
   metrics: Record<string, unknown> | null;
 };
 
-function toNumber(value: unknown): number {
+function toNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
   const result = Number(value);
-  return Number.isFinite(result) ? result : 0;
+  return Number.isFinite(result) ? result : null;
+}
+
+function qualifies(row: TestEvaluation): boolean {
+  const trades = toNullableNumber(row.total_trades);
+  const profitFactor = toNullableNumber(row.profit_factor);
+  const drawdown = toNullableNumber(row.max_drawdown_pct);
+  const totalReturn = toNullableNumber(row.total_return_pct);
+
+  return row.candidate_status === 'PASSED' && row.passed === true &&
+    trades !== null && trades >= MIN_TRADES &&
+    profitFactor !== null && profitFactor >= MIN_PROFIT_FACTOR &&
+    drawdown !== null && drawdown <= MAX_DRAWDOWN_PCT &&
+    totalReturn !== null && totalReturn > MIN_RETURN_PCT;
+}
+
+function presentResult(row: TestEvaluation) {
+  const hasTest = row.test_evaluation_id !== null;
+  return {
+    candidateId: row.candidate_id,
+    strategyName: row.strategy_name,
+    strategyType: row.strategy_type,
+    candidateStatus: row.candidate_status,
+    targetRegime: row.parameters && typeof row.parameters.targetRegime === 'object' ? row.parameters.targetRegime : null,
+    allMarketMetrics: row.metrics && typeof row.metrics.allMarketMetrics === 'object' ? row.metrics.allMarketMetrics : null,
+    testStatus: !hasTest ? 'NOT_TESTED' : qualifies(row) ? 'PASSED' : 'REJECTED',
+    totalReturnPct: toNullableNumber(row.total_return_pct),
+    maxDrawdownPct: toNullableNumber(row.max_drawdown_pct),
+    profitFactor: toNullableNumber(row.profit_factor),
+    totalTrades: toNullableNumber(row.total_trades),
+    passed: row.passed,
+    rejectionReason: row.rejection_reason,
+    metrics: row.metrics,
+  };
 }
 
 export async function GET(request: NextRequest) {
@@ -42,97 +78,96 @@ export async function GET(request: NextRequest) {
     }
 
     const sql = getDatabase();
-
     const rows = await sql`
       SELECT
         c.id AS candidate_id,
         c.strategy_name,
         c.strategy_type,
+        c.status AS candidate_status,
+        c.parameters,
+        e.id AS test_evaluation_id,
         e.total_return_pct,
         e.max_drawdown_pct,
         e.profit_factor,
         e.total_trades,
         e.passed,
+        e.rejection_reason,
         e.metrics
       FROM ai_strategy_candidates c
-      INNER JOIN ai_strategy_evaluations e
-        ON e.candidate_id = c.id
+      LEFT JOIN LATERAL (
+        SELECT
+          id,
+          total_return_pct,
+          max_drawdown_pct,
+          profit_factor,
+          total_trades,
+          passed,
+          rejection_reason,
+          metrics
+        FROM ai_strategy_evaluations
+        WHERE candidate_id = c.id
+          AND evaluation_stage = 'OUT_OF_SAMPLE'
+          AND dataset_role = 'TEST'
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+      ) e ON TRUE
       WHERE c.cycle_id = ${cycleId}
-        AND c.status = 'PASSED'
-        AND e.evaluation_stage = 'OUT_OF_SAMPLE'
-        AND e.dataset_role = 'TEST'
-        AND e.passed = TRUE
-      ORDER BY
-        e.profit_factor DESC NULLS LAST,
-        e.total_return_pct DESC NULLS LAST,
-        e.max_drawdown_pct ASC NULLS LAST,
-        e.total_trades DESC NULLS LAST
+      ORDER BY c.id ASC
     ` as TestEvaluation[];
 
-    const qualified = rows.filter((row) => {
-      const trades = toNumber(row.total_trades);
-      const profitFactor = toNumber(row.profit_factor);
-      const drawdown = toNumber(row.max_drawdown_pct);
-      const totalReturn = toNumber(row.total_return_pct);
-
-      return (
-        row.passed === true &&
-        trades >= MIN_TRADES &&
-        profitFactor >= MIN_PROFIT_FACTOR &&
-        drawdown <= MAX_DRAWDOWN_PCT &&
-        totalReturn > MIN_RETURN_PCT
-      );
+    const tested = rows.filter((row) => row.test_evaluation_id !== null);
+    const qualified = tested.filter(qualifies).sort((a, b) => {
+      const pfDifference = (toNullableNumber(b.profit_factor) ?? -1) -
+        (toNullableNumber(a.profit_factor) ?? -1);
+      if (pfDifference !== 0) return pfDifference;
+      const returnDifference = (toNullableNumber(b.total_return_pct) ?? -Infinity) -
+        (toNullableNumber(a.total_return_pct) ?? -Infinity);
+      if (returnDifference !== 0) return returnDifference;
+      return (toNullableNumber(a.max_drawdown_pct) ?? Infinity) -
+        (toNullableNumber(b.max_drawdown_pct) ?? Infinity);
     });
+
+    const summary = {
+      candidateCount: rows.length,
+      testedCount: tested.length,
+      passedCount: qualified.length,
+      rejectedCount: tested.length - qualified.length,
+      pendingCount: rows.length - tested.length,
+    };
+    const criteria = {
+      minimumTrades: MIN_TRADES,
+      minimumProfitFactor: MIN_PROFIT_FACTOR,
+      maximumDrawdownPct: MAX_DRAWDOWN_PCT,
+      minimumReturnPctExclusive: MIN_RETURN_PCT,
+    };
+    const testResults = rows.map(presentResult);
 
     if (qualified.length === 0) {
       return NextResponse.json({
         status: 'WAIT',
-        message:
-          '독립 TEST 데이터에서 선정 기준을 통과한 전략이 없습니다. 현재는 거래하지 않는 것이 적절합니다.',
+        message: tested.length === 0
+          ? '아직 독립 TEST 결과가 없습니다. TEST 평가를 먼저 완료해 주세요.'
+          : '독립 TEST 기준을 통과한 전략이 없습니다. 현재는 최종 전략을 선정하지 않고 거래하지 않는 것이 적절합니다.',
         selectedStrategy: null,
-        qualifiedCount: 0,
-        evaluatedCount: rows.length,
-        criteria: {
-          minimumTrades: MIN_TRADES,
-          minimumProfitFactor: MIN_PROFIT_FACTOR,
-          maximumDrawdownPct: MAX_DRAWDOWN_PCT,
-          minimumReturnPct: MIN_RETURN_PCT,
-        },
+        summary,
+        criteria,
+        testResults,
       });
     }
 
     const best = qualified[0];
-
     return NextResponse.json({
       status: 'SELECTED',
-      message:
-        '독립 TEST 기준을 통과한 전략 중 평가 순위가 가장 높은 전략입니다. 실거래 적합성이 검증되었다는 뜻은 아닙니다.',
-      selectedStrategy: {
-        candidateId: best.candidate_id,
-        strategyName: best.strategy_name,
-        strategyType: best.strategy_type,
-        totalReturnPct: toNumber(best.total_return_pct),
-        maxDrawdownPct: toNumber(best.max_drawdown_pct),
-        profitFactor: toNumber(best.profit_factor),
-        totalTrades: toNumber(best.total_trades),
-        metrics: best.metrics,
-      },
-      qualifiedCount: qualified.length,
-      evaluatedCount: rows.length,
-      criteria: {
-        minimumTrades: MIN_TRADES,
-        minimumProfitFactor: MIN_PROFIT_FACTOR,
-        maximumDrawdownPct: MAX_DRAWDOWN_PCT,
-        minimumReturnPct: MIN_RETURN_PCT,
-      },
+      message: '독립 TEST 기준을 통과한 전략 중 평가 순위가 가장 높은 후보입니다. 이는 실거래 적합성이 검증되었다는 뜻은 아닙니다.',
+      selectedStrategy: presentResult(best),
+      summary,
+      criteria,
+      testResults,
     });
   } catch (error) {
     console.error('AI research strategy selection error:', error);
-
     return NextResponse.json(
-      {
-        error: '최종 전략 선정 중 오류가 발생했습니다.',
-      },
+      { error: '최종 전략 선정 중 오류가 발생했습니다.' },
       { status: 500 }
     );
   }

@@ -11,9 +11,9 @@ type NavGroup = { id: string; label: string; items: NavItem[] };
 const groups: NavGroup[] = [
   {
     id: 'chart',
-    label: '차트 작업실',
+    label: 'TradingView 차트',
     items: [
-      { href: 'https://chart-desk-disaster17.vercel.app', label: '웨돔 스타일 차트', description: '독립형 멀티자산 차트 · 작도 도구' },
+      { href: 'https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT', label: 'BTC 차트 열기', description: 'TradingView 계정에 작도와 차트 레이아웃 저장', external: true },
     ],
   },
   {
@@ -72,7 +72,7 @@ export default function SiteNavigation() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [expanded, setExpanded] = useState<string[]>(() => {
     const active = groups.find((group) => group.items.some((item) => isActive(pathname, item.href)));
-    return active ? [active.id] : ['dashboard', 'analysis', 'backtest', 'data', 'alerts'];
+    return active ? [active.id] : ['chart', 'dashboard', 'analysis', 'backtest', 'data', 'alerts'];
   });
 
   function toggleGroup(id: string) {
@@ -105,6 +105,8 @@ export default function SiteNavigation() {
                     key={item.href}
                     href={item.href}
                     className={`site-nav-link${active ? ' active' : ''}`}
+                    target={item.external ? '_blank' : undefined}
+                    rel={item.external ? 'noopener noreferrer' : undefined}
                     onClick={() => setMobileOpen(false)}
                   >
                     <span className="site-nav-indicator" />

@@ -5,6 +5,10 @@ import type { StrategyMarketData } from './strategy-evaluator';
 export interface StrategyCandleSnapshot {
   candleTime: number;
   marketData: StrategyMarketData;
+  regime?: {
+    trend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+    volatility: 'HIGH' | 'NORMAL';
+  } | null;
 }
 
 type RawStrategyCandleRow = Record<string, unknown>;
@@ -113,9 +117,18 @@ export function parseStrategyCandleRow(
     return null;
   }
 
+  const trend = row.trend_regime;
+  const volatility = row.volatility_regime;
+  const regime: StrategyCandleSnapshot['regime'] =
+    (trend === 'UPTREND' || trend === 'DOWNTREND' || trend === 'SIDEWAYS') &&
+    (volatility === 'HIGH' || volatility === 'NORMAL')
+      ? { trend, volatility }
+      : null;
+
   return {
     candleTime,
     marketData,
+    regime,
   };
 }
 

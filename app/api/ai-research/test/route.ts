@@ -46,6 +46,13 @@ type Metrics = {
   totalFees: number | null;
   slippageCost: number | null;
   rawResult?: Record<string, unknown>;
+  allMarketMetrics?: {
+    totalReturnPct: number;
+    maxDrawdownPct: number;
+    totalTrades: number;
+    profitFactor: number | null;
+    entryRegimeBreakdown: Array<Record<string, unknown>>;
+  };
 };
 
 type Evaluation = {
@@ -117,6 +124,7 @@ function reconstructStrategy(
     direction: candidate.parameters.direction,
     strategyType: candidate.strategy_type,
     hypothesis: candidate.hypothesis,
+    targetRegime: candidate.parameters.targetRegime,
     entry: candidate.entry_rules,
     exit: candidate.exit_rules,
     risk: candidate.parameters.risk,
@@ -252,14 +260,35 @@ function evaluateMetrics(
   };
 }
 
+function attachAllMarketMetrics(
+  outcome: Evaluation,
+  strategy: StrategySpec,
+  candles: StrategyCandleSnapshot[],
+): void {
+  const baseline = runStrategyBacktest(strategy, candles, {
+    ...BACKTEST_CONFIG,
+    applyTargetRegimeFilter: false,
+  });
+  if (!baseline.success) return;
+  outcome.metrics.allMarketMetrics = {
+    totalReturnPct: baseline.totalReturnPct,
+    maxDrawdownPct: baseline.maxDrawdownPct,
+    totalTrades: baseline.totalTrades,
+    profitFactor: baseline.profitFactor,
+    entryRegimeBreakdown: baseline.entryRegimeBreakdown,
+  };
+}
+
 async function loadCandles(
   sql: ReturnType<typeof getDatabase>,
   instrument: string,
   timeframe: string,
+  latestCandleTime?: number,
 ): Promise<{
   candles: StrategyCandleSnapshot[];
   totalRecords: number;
 }> {
+  const cutoff = latestCandleTime ?? Number.MAX_SAFE_INTEGER;
   const countResult = await sql`
     SELECT COUNT(*) AS total
     FROM market_candles c
@@ -270,6 +299,7 @@ async function loadCandles(
     WHERE c.instrument = ${instrument}
       AND c.timeframe = ${timeframe}
       AND c.confirmed = TRUE
+      AND c.candle_time <= ${cutoff}
   `;
 
   const totalRecords = Number(countResult[0]?.total ?? 0);
@@ -308,15 +338,22 @@ async function loadCandles(
         i.return_1,
         i.return_3,
         i.return_6,
-        i.return_24
+        i.return_24,
+        r.trend_regime,
+        r.volatility_regime
       FROM market_candles c
       INNER JOIN candle_indicators i
         ON c.instrument = i.instrument
         AND c.timeframe = i.timeframe
         AND c.candle_time = i.candle_time
+      LEFT JOIN market_regimes r
+        ON r.instrument = c.instrument
+        AND r.timeframe = c.timeframe
+        AND r.candle_time = c.candle_time
       WHERE c.instrument = ${instrument}
         AND c.timeframe = ${timeframe}
         AND c.confirmed = TRUE
+        AND c.candle_time <= ${cutoff}
       ORDER BY c.candle_time ASC
       LIMIT ${BATCH_SIZE}
       OFFSET ${offset}
@@ -405,6 +442,7 @@ async function saveTestEvaluation(
   sql: ReturnType<typeof getDatabase>,
   candidateId: string,
   candles: StrategyCandleSnapshot[],
+  strategy: StrategySpec,
   evaluation: Evaluation,
 ) {
   await sql`
@@ -445,6 +483,9 @@ async function saveTestEvaluation(
       ${JSON.stringify(evaluation.metrics)}::jsonb,
       ${JSON.stringify({
         ...BACKTEST_CONFIG,
+        targetRegime: strategy.targetRegime ?? null,
+        regimeFilterApplied: Boolean(strategy.targetRegime),
+        regimeClassifierVersion: 'ema-rsi-atr-v1',
         purpose: 'FINAL_HOLDOUT_TEST',
         minimumTrades: 30,
         maximumDrawdownPct: 25,
@@ -501,7 +542,7 @@ export async function POST(request: NextRequest) {
     const sql = getDatabase();
 
     const cycles = await sql`
-      SELECT id, instrument, timeframe, status
+      SELECT id, instrument, timeframe, status, research_config
       FROM ai_research_cycles
       WHERE id = ${cycleId}
       LIMIT 1
@@ -518,6 +559,14 @@ export async function POST(request: NextRequest) {
     }
 
     const cycle = cycles[0];
+    const researchConfig = isRecord(cycle.research_config) ? cycle.research_config : {};
+    const dataSnapshot = isRecord(researchConfig.dataSnapshot) ? researchConfig.dataSnapshot : {};
+    const snapshotLatestCandleTime = Number(dataSnapshot.latestCandleTime);
+    const requiresSnapshot = Number(researchConfig.researchArchitectureVersion ?? 1) >= 2;
+    if (requiresSnapshot && (!Number.isSafeInteger(snapshotLatestCandleTime) || snapshotLatestCandleTime <= 0)) {
+      return jsonResponse({ success: false, error: '연구 데이터 스냅샷이 없어 평가를 시작할 수 없습니다.' }, 422);
+    }
+    const requiresWalkForward = Number(researchConfig.researchArchitectureVersion ?? 1) >= 2;
 
     if (
       cycle.instrument !== 'BTC-USDT' ||
@@ -568,6 +617,17 @@ export async function POST(request: NextRequest) {
             AND e.evaluation_stage = 'VALIDATION'
             AND e.passed = TRUE
         )
+        AND (
+          ${!requiresWalkForward}
+          OR EXISTS (
+            SELECT 1
+            FROM ai_strategy_evaluations w
+            WHERE w.candidate_id = c.id
+              AND w.dataset_role = 'VALIDATION'
+              AND w.evaluation_stage = 'WALK_FORWARD'
+              AND w.passed = TRUE
+          )
+        )
         AND NOT EXISTS (
           SELECT 1
           FROM ai_strategy_evaluations t
@@ -592,10 +652,20 @@ export async function POST(request: NextRequest) {
               AND e.evaluation_stage = 'VALIDATION'
               AND e.passed = TRUE
           )
+          AND (
+            ${!requiresWalkForward}
+            OR EXISTS (
+              SELECT 1 FROM ai_strategy_evaluations w
+              WHERE w.candidate_id = c.id
+                AND w.dataset_role = 'VALIDATION'
+                AND w.evaluation_stage = 'WALK_FORWARD'
+                AND w.passed = TRUE
+            )
+          )
       `;
       const eligibleTotal = Number(eligibleRows[0]?.total ?? 0);
       if (eligibleTotal === 0) {
-        return jsonResponse({ success: false, error: '최종 TEST를 실행할 후보가 없습니다. TRAIN 및 VALIDATION을 통과한 전략이 필요합니다.' }, 422);
+        return jsonResponse({ success: false, error: '최종 TEST를 실행할 후보가 없습니다. TRAIN, VALIDATION 및 필요한 WALK-FORWARD 검증을 통과한 전략이 필요합니다.' }, 422);
       }
       return jsonResponse({ success: true, message: '모든 적격 후보의 독립 TEST 평가가 이미 완료되었습니다.', cycleId, hasMore: false, summary: { evaluated: 0, passed: 0, rejected: 0, newlySaved: 0, reusedExisting: 0 } });
     }
@@ -606,6 +676,7 @@ export async function POST(request: NextRequest) {
       sql,
       'BTC-USDT',
       timeframe,
+      requiresSnapshot ? snapshotLatestCandleTime : undefined,
     );
 
     const totalCandles = dataset.candles.length;
@@ -702,11 +773,13 @@ export async function POST(request: NextRequest) {
       const evaluation = evaluateMetrics(
         testResult as unknown as Record<string, unknown>,
       );
+      attachAllMarketMetrics(evaluation, strategy, testCandles);
 
       await saveTestEvaluation(
         sql,
         candidateId,
         testCandles,
+        strategy,
         evaluation,
       );
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
+import { isResearchAuthorized } from '../../../../lib/research-auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -201,12 +202,13 @@ export async function POST(request: NextRequest) {
     const secret = String(body.secret ?? '');
     const timeframe = body.timeframe as Timeframe;
 
-    const startIndex = Number(body.startIndex ?? 0);
+    const requestedStartIndex = Number(body.startIndex ?? 0);
+    const recentCount = body.recentCount === undefined ? null : Number(body.recentCount);
     const batchSize = Number(body.batchSize ?? 1000);
 
     const expectedSecret = process.env.HISTORY_IMPORT_SECRET;
 
-    if (!expectedSecret || secret !== expectedSecret) {
+    if (!isResearchAuthorized(request) && (!expectedSecret || secret !== expectedSecret)) {
       return NextResponse.json(
         {
           success: false,
@@ -227,8 +229,9 @@ export async function POST(request: NextRequest) {
     }
 
     if (
-      !Number.isInteger(startIndex) ||
-      startIndex < 0 ||
+      !Number.isInteger(requestedStartIndex) ||
+      requestedStartIndex < 0 ||
+      (recentCount !== null && (!Number.isInteger(recentCount) || recentCount < 1 || recentCount > 5000)) ||
       !Number.isInteger(batchSize) ||
       batchSize < 1 ||
       batchSize > 5000
@@ -276,6 +279,9 @@ export async function POST(request: NextRequest) {
 
     // 전체 데이터 기준으로 시장 국면 계산
     const allRecords = classifyRegimes(rows, timeframe);
+    const startIndex = recentCount === null
+      ? requestedStartIndex
+      : Math.max(0, allRecords.length - recentCount);
 
     const selectedRecords = allRecords.slice(
       startIndex,

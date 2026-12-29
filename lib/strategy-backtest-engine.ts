@@ -16,11 +16,13 @@ export interface StrategyBacktestConfig {
   initialCapital: number;
   feeRatePct: number;
   slippagePct: number;
+  applyTargetRegimeFilter?: boolean;
 }
 
 export interface StrategyBacktestTrade {
   tradeNumber: number;
   side: 'LONG' | 'SHORT';
+  entryRegime: { trend: string; volatility: string } | null;
 
   entryTime: number;
   exitTime: number;
@@ -67,6 +69,14 @@ export interface StrategyBacktestResult {
 
   totalFees: number;
   totalSlippageCost: number;
+  entryRegimeBreakdown: Array<{
+    trend: string;
+    volatility: string;
+    trades: number;
+    wins: number;
+    losses: number;
+    netPnl: number;
+  }>;
 
   trades: StrategyBacktestTrade[];
 }
@@ -75,6 +85,7 @@ interface OpenPosition {
   side: 'LONG' | 'SHORT';
 
   entryTime: number;
+  entryRegime: { trend: string; volatility: string } | null;
   rawEntryPrice: number;
   entryPrice: number;
 
@@ -93,6 +104,7 @@ const DEFAULT_CONFIG: StrategyBacktestConfig = {
   initialCapital: 10000,
   feeRatePct: 0.05,
   slippagePct: 0.02,
+  applyTargetRegimeFilter: true,
 };
 
 function getNumber(
@@ -179,6 +191,7 @@ function createEmptyResult(
     profitFactor: null,
     totalFees: 0,
     totalSlippageCost: 0,
+    entryRegimeBreakdown: [],
     trades: [],
   };
 }
@@ -462,6 +475,7 @@ export function runStrategyBacktest(
     trades.push({
       tradeNumber: trades.length + 1,
       side: currentPosition.side,
+      entryRegime: currentPosition.entryRegime,
       entryTime: currentPosition.entryTime,
       exitTime,
       entryPrice: currentPosition.entryPrice,
@@ -546,6 +560,7 @@ export function runStrategyBacktest(
         position = {
           side,
           entryTime: candle.candleTime,
+          entryRegime: previousCandle.regime ?? null,
           rawEntryPrice,
           entryPrice,
           quantity,
@@ -664,13 +679,21 @@ export function runStrategyBacktest(
       !position &&
       i < candles.length - 1
     ) {
+      const target = strategy.targetRegime;
+      const regime = candle.regime;
+      const matchesTrend = target.trend === regime?.trend;
+      const matchesVolatility = target.volatility === regime?.volatility;
+      const regimeAllowsEntry =
+        settings.applyTargetRegimeFilter === false ||
+        Boolean(regime && matchesTrend && matchesVolatility);
+
       const signalResult = evaluateStrategySignal(
         strategy,
         market,
         previousCandle.marketData,
       );
 
-      pendingSignal = signalResult.signal;
+      pendingSignal = regimeAllowsEntry ? signalResult.signal : null;
     }
 
     // 5. 미실현 손익까지 반영해 MDD 계산
@@ -717,6 +740,32 @@ export function runStrategyBacktest(
   const totalReturnPct =
     ((equity - initialCapital) / initialCapital) * 100;
 
+  const regimeBuckets = new Map<string, {
+    trend: string;
+    volatility: string;
+    trades: number;
+    wins: number;
+    losses: number;
+    netPnl: number;
+  }>();
+  for (const trade of trades) {
+    if (!trade.entryRegime) continue;
+    const key = `${trade.entryRegime.trend}|${trade.entryRegime.volatility}`;
+    const bucket = regimeBuckets.get(key) ?? {
+      trend: trade.entryRegime.trend,
+      volatility: trade.entryRegime.volatility,
+      trades: 0,
+      wins: 0,
+      losses: 0,
+      netPnl: 0,
+    };
+    bucket.trades += 1;
+    if (trade.netPnl > 0) bucket.wins += 1;
+    if (trade.netPnl < 0) bucket.losses += 1;
+    bucket.netPnl += trade.netPnl;
+    regimeBuckets.set(key, bucket);
+  }
+
   return {
     success: true,
     errors: [],
@@ -731,6 +780,7 @@ export function runStrategyBacktest(
     profitFactor,
     totalFees,
     totalSlippageCost,
+    entryRegimeBreakdown: Array.from(regimeBuckets.values()),
     trades,
   };
 }

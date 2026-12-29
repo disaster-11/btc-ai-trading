@@ -109,6 +109,14 @@ export interface StrategyRiskRules {
   positionSizePct: number;
 }
 
+export type StrategyTrendRegime = 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS' | 'ANY';
+export type StrategyVolatilityRegime = 'HIGH' | 'NORMAL' | 'ANY';
+
+export interface StrategyRegimeTarget {
+  trend: StrategyTrendRegime;
+  volatility: StrategyVolatilityRegime;
+}
+
 export interface StrategySpec {
   specVersion: typeof STRATEGY_SPEC_VERSION;
   name: string;
@@ -118,6 +126,7 @@ export interface StrategySpec {
   direction: StrategyDirection;
   strategyType: StrategyType;
   hypothesis: string;
+  targetRegime: StrategyRegimeTarget;
   entry: StrategyEntryRules;
   exit: StrategyExitRules;
   risk: StrategyRiskRules;
@@ -348,6 +357,7 @@ export function validateStrategySpec(
     'direction',
     'strategyType',
     'hypothesis',
+    'targetRegime',
     'entry',
     'exit',
     'risk',
@@ -408,6 +418,17 @@ export function validateStrategySpec(
     errors.push(
       `전략 가설은 1~${MAX_HYPOTHESIS_LENGTH}자여야 합니다.`,
     );
+  }
+
+  let targetRegimeValid = true;
+  if (
+    !isRecord(input.targetRegime) ||
+    !hasOnlyKeys(input.targetRegime, ['trend', 'volatility']) ||
+    !isOneOf(input.targetRegime.trend, ['UPTREND', 'DOWNTREND', 'SIDEWAYS'] as const) ||
+    !isOneOf(input.targetRegime.volatility, ['HIGH', 'NORMAL'] as const)
+  ) {
+    errors.push('목표 시장 레짐은 UPTREND/DOWNTREND/SIDEWAYS 중 하나와 HIGH/NORMAL 변동성을 반드시 지정해야 합니다.');
+    targetRegimeValid = false;
   }
 
   // 진입 조건
@@ -564,6 +585,7 @@ export function validateStrategySpec(
 
   if (
     errors.length > 0 ||
+    !targetRegimeValid ||
     !entryValid ||
     !exitValid ||
     !riskValid
