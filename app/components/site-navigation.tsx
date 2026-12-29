@@ -72,7 +72,7 @@ export default function SiteNavigation() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [expanded, setExpanded] = useState<string[]>(() => {
     const active = groups.find((group) => group.items.some((item) => isActive(pathname, item.href)));
-    return active ? [active.id] : ['dashboard', 'analysis', 'backtest', 'data', 'alerts'];
+    return active ? [active.id] : ['chart', 'dashboard', 'analysis', 'backtest', 'data', 'alerts'];
   });
 
   function toggleGroup(id: string) {
