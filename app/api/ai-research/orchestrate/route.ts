@@ -44,33 +44,10 @@ function isGeminiDailyQuotaError(message: string): boolean {
   return /free.?tier|per.?day|daily|generate_content_free_tier_requests|requests?\s*per\s*day|day.{0,40}limit|limit.{0,40}day/i.test(message);
 }
 
-function getProviderRetryDelayMs(errorMessage: string): number | null {
-  const statusMatch = errorMessage.match(/HTTP\s+(408|429|500|502|503|504)/i);
-  const isTimeout = /응답 시간이 초과|timed?\s*out|AbortError|ETIMEDOUT|ECONNRESET/i.test(errorMessage);
-  if (!statusMatch && isTimeout) return 60_000;
-  if (!statusMatch) return null;
-  const status = Number(statusMatch[1]);
-
-  // Daily free-tier exhaustion requires an explicit user resume.
-  // Never schedule a durable automatic retry for tomorrow.
-  if (status === 429 && isGeminiDailyQuotaError(errorMessage)) return null;
-
-  // Gemini may report short cooldowns as "30s" or "2m 10s".
-  const duration = errorMessage.match(/Please retry in\s+((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
-  if (duration?.[1]) {
-    const parts = duration[1].match(/([\d.]+)\s*([hms])/gi) ?? [];
-    const milliseconds = parts.reduce((sum, part) => {
-      const match = part.match(/([\d.]+)\s*([hms])/i);
-      if (!match) return sum;
-      const amount = Number(match[1]);
-      const unit = match[2].toLowerCase();
-      return sum + amount * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : 1_000);
-    }, 0);
-    if (milliseconds > 0) return Math.min(48 * 60 * 60_000, Math.max(10_000, Math.ceil(milliseconds) + 5_000));
-  }
-  if (status === 429) return 5 * 60_000;
-  if (status === 503) return 90_000;
-  return 30_000;
+function getProviderRetryDelayMs(_errorMessage: string): number | null {
+  // Do not retry provider failures in the background. Require an explicit
+  // user resume so temporary outages cannot consume free-tier requests.
+  return null;
 }
 
 async function callInternalApi(
