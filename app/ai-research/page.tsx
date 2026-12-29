@@ -256,7 +256,6 @@ export default function AIResearchPage() {
       const indicatorResponse = await fetch('/api/indicators/calculate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ timeframe: '1H', startIndex, batchSize: 5000 }) });
       const indicators = await indicatorResponse.json();
       if (!indicatorResponse.ok || indicators.success !== true) throw new Error(indicators.message || '지표 재계산에 실패했습니다.');
-      const regimeStartIndex = Math.max(0, Number(indicators.totalCandles ?? refresh.databaseTotal ?? 0) - 300);
       setMessage('3/4 최신 구간의 시장 레짐을 재계산하고 있습니다.');
       const regimeResponse = await fetch('/api/regimes/calculate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ timeframe: '1H', recentCount: 300, batchSize: 5000 }) });
       const regimes = await regimeResponse.json();
