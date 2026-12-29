@@ -220,7 +220,7 @@ export async function requestGeminiWithFallback(
   apiKey: string,
   payload: Record<string, unknown>,
   cycleId: string,
-  timeoutMs = 70_000,
+  timeoutMs = 120_000,
 ): Promise<GeminiRequestResult> {
   const models = await getModelOrder(cycleId);
   if (!models.length) throw new Error('사용 가능한 Gemini 연구 모델이 설정되지 않았습니다.');
