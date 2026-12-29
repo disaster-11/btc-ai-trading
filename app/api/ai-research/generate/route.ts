@@ -763,6 +763,10 @@ ${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
       throw new Error('전략 후보 배열이 존재하지 않습니다.');
     }
 
+    if (generated.candidates.length !== candidateCount) {
+      throw new Error(`Gemini 후보 수가 연구 계획과 다릅니다. 기대 ${candidateCount}개, 실제 ${generated.candidates.length}개`);
+    }
+
     const savedCandidates: Array<{
       id: string;
       name: string;
