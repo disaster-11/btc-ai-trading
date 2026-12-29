@@ -136,10 +136,27 @@ function compactMetrics(metrics: Record<string, unknown>): Record<string, unknow
   return compact;
 }
 
+const REGIME_TARGET_SCHEDULE = [
+  { trend: 'UPTREND', volatility: 'HIGH' },
+  { trend: 'DOWNTREND', volatility: 'NORMAL' },
+  { trend: 'SIDEWAYS', volatility: 'HIGH' },
+  { trend: 'UPTREND', volatility: 'NORMAL' },
+  { trend: 'DOWNTREND', volatility: 'HIGH' },
+  { trend: 'SIDEWAYS', volatility: 'NORMAL' },
+] as const;
+
+function getGenerationRegimeTargets(generation: number, candidateCount: number) {
+  const offset = (generation - 1) * candidateCount;
+  return Array.from({ length: candidateCount }, (_, index) =>
+    REGIME_TARGET_SCHEDULE[(offset + index) % REGIME_TARGET_SCHEDULE.length],
+  );
+}
+
 function buildSystemInstruction(
   timeframe: string,
   candidateCount: number,
   generation: number,
+  expectedRegimeTargets: Array<{ trend: string; volatility: string }>,
   parents: ParentCandidate[],
   existingRows: Array<Record<string, unknown>>,
 ): string {
