@@ -78,6 +78,10 @@ function createStrategy(
 function createCandles(
   signal: 'LONG' | 'SHORT',
   outcome: 'TAKE_PROFIT' | 'STOP_LOSS',
+  regimes?: Array<{
+    trend: 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+    volatility: 'HIGH' | 'NORMAL';
+  } | null>,
 ): StrategyCandleSnapshot[] {
   const signalClose = signal === 'LONG' ? 101 : 99;
 
@@ -134,10 +138,12 @@ function createCandles(
 
   return rawCandles.map((candle, index) => ({
     candleTime: 1_700_000_000_000 + index * 3_600_000,
-    regime: {
-      trend: 'SIDEWAYS' as const,
-      volatility: 'NORMAL' as const,
-    },
+    regime: regimes?.[index] === undefined
+      ? {
+          trend: 'SIDEWAYS' as const,
+          volatility: 'NORMAL' as const,
+        }
+      : regimes[index],
     marketData: {
       ...candle,
       volume: 1000,
@@ -348,6 +354,68 @@ export async function GET() {
       false,
       error instanceof Error ? error.message : '알 수 없는 오류',
     );
+  }
+
+  // 목표 trend 레짐과 다른 신호에서는 신규 진입을 차단한다.
+  try {
+    const regimes = [
+      { trend: 'SIDEWAYS' as const, volatility: 'NORMAL' as const },
+      { trend: 'UPTREND' as const, volatility: 'NORMAL' as const },
+      { trend: 'SIDEWAYS' as const, volatility: 'NORMAL' as const },
+      { trend: 'SIDEWAYS' as const, volatility: 'NORMAL' as const },
+    ];
+    const result = runStrategyBacktest(
+      createStrategy('LONG_ONLY'),
+      createCandles('LONG', 'TAKE_PROFIT', regimes),
+      { initialCapital: 10000, feeRatePct: 0, slippagePct: 0 },
+    );
+    const passed = result.success && result.totalTrades === 0 && result.finalCapital === 10000;
+    addTest(results, '목표 trend 불일치 진입 차단', passed,
+      passed ? 'UPTREND 신호에서 SIDEWAYS 전략의 신규 진입이 차단되었습니다.' : JSON.stringify({ errors: result.errors, trades: result.totalTrades, finalCapital: result.finalCapital }));
+  } catch (error) {
+    addTest(results, '목표 trend 불일치 진입 차단', false, error instanceof Error ? error.message : '알 수 없는 오류');
+  }
+
+  // 목표 volatility 레짐과 다른 신호에서도 신규 진입을 차단한다.
+  try {
+    const strategy = createStrategy('LONG_ONLY');
+    strategy.targetRegime = { trend: 'SIDEWAYS', volatility: 'HIGH' };
+    const regimes = [
+      { trend: 'SIDEWAYS' as const, volatility: 'NORMAL' as const },
+      { trend: 'SIDEWAYS' as const, volatility: 'NORMAL' as const },
+      { trend: 'SIDEWAYS' as const, volatility: 'HIGH' as const },
+      { trend: 'SIDEWAYS' as const, volatility: 'HIGH' as const },
+    ];
+    const result = runStrategyBacktest(
+      strategy,
+      createCandles('LONG', 'TAKE_PROFIT', regimes),
+      { initialCapital: 10000, feeRatePct: 0, slippagePct: 0 },
+    );
+    const passed = result.success && result.totalTrades === 0 && result.finalCapital === 10000;
+    addTest(results, '목표 volatility 불일치 진입 차단', passed,
+      passed ? 'NORMAL 변동성 신호에서 HIGH 전략의 신규 진입이 차단되었습니다.' : JSON.stringify({ errors: result.errors, trades: result.totalTrades, finalCapital: result.finalCapital }));
+  } catch (error) {
+    addTest(results, '목표 volatility 불일치 진입 차단', false, error instanceof Error ? error.message : '알 수 없는 오류');
+  }
+
+  // 신호 봉은 목표 레짐이지만 다음 봉에서 레짐이 바뀌어도 예약된 진입과 청산은 정상 처리한다.
+  try {
+    const regimes = [
+      { trend: 'SIDEWAYS' as const, volatility: 'NORMAL' as const },
+      { trend: 'SIDEWAYS' as const, volatility: 'NORMAL' as const },
+      { trend: 'UPTREND' as const, volatility: 'HIGH' as const },
+      { trend: 'UPTREND' as const, volatility: 'HIGH' as const },
+    ];
+    const result = runStrategyBacktest(
+      createStrategy('LONG_ONLY'),
+      createCandles('LONG', 'TAKE_PROFIT', regimes),
+      { initialCapital: 10000, feeRatePct: 0, slippagePct: 0 },
+    );
+    const passed = result.success && result.totalTrades === 1 && result.trades[0]?.entryRegime?.trend === 'SIDEWAYS' && result.trades[0]?.exitReason === 'TAKE_PROFIT';
+    addTest(results, '레짐 변경 후 보유 포지션 청산', passed,
+      passed ? '목표 레짐에서 발생한 신호로 진입한 포지션이 레짐 변경 후에도 정상 청산되었습니다.' : JSON.stringify({ errors: result.errors, trades: result.trades }));
+  } catch (error) {
+    addTest(results, '레짐 변경 후 보유 포지션 청산', false, error instanceof Error ? error.message : '알 수 없는 오류');
   }
 
   const passedCount = results.filter(
