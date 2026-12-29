@@ -7,6 +7,14 @@ export const DEFAULT_GEMINI_RESEARCH_MODELS = [
   'gemini-3.8-flash',
 ] as const;
 
+// The previous 70s reasoning / 25s Flash caps were shorter than observed healthy
+// responses (Helium completed in ~47s). Allow headroom while staying below the
+// 180s API route budget. Flash is faster but can still exceed 25s on busy runs.
+const GEMINI_REASONING_TIMEOUT_MS = 110_000;
+const GEMINI_FLASH_TIMEOUT_MS = 45_000;
+const GEMINI_TRANSIENT_COOLDOWN_MS = 2 * 60_000;
+const GEMINI_TIMEOUT_COOLDOWN_MS = 3 * 60_000;
+
 export type GeminiRequestResult = {
   responseText: string;
   model: string;
@@ -230,7 +238,10 @@ export async function requestGeminiWithFallback(
       requestLogId = await createGeminiRequestLog(cycleId, model);
       // Start the timeout immediately before the provider network call, not during DB bookkeeping.
       // Give reasoning models a little more time while keeping the full fallback chain under the route's 180-second limit.
-      const effectiveTimeoutMs = Math.min(timeoutMs, model === 'gemini-3.8-flash' ? 25_000 : 70_000);
+      const modelTimeoutMs = model === 'gemini-3.8-flash'
+        ? GEMINI_FLASH_TIMEOUT_MS
+        : GEMINI_REASONING_TIMEOUT_MS;
+      const effectiveTimeoutMs = Math.min(timeoutMs, modelTimeoutMs);
       timeout = setTimeout(() => controller.abort(), effectiveTimeoutMs);
       console.info('[gemini-provider] Request started', { cycleId, model, requestLogId, timeoutMs: effectiveTimeoutMs });
       const response = await fetch(
@@ -310,7 +321,7 @@ export async function requestGeminiWithFallback(
         }, 0);
         await setGeminiModelCooldown(cycleId, model, daily ? 'Google 무료 일일 한도 초과' : 'Google 요청 속도 제한', daily ? null : (retryMs || Number(response.headers.get('retry-after') ?? 60) * 1_000), daily);
       } else if (response.status === 503 || response.status === 502) {
-        await setGeminiModelCooldown(cycleId, model, 'Gemini 서버 혼잡', 10 * 60_000);
+        await setGeminiModelCooldown(cycleId, model, 'Gemini 서버 혼잡(일시적 503/502)', GEMINI_TRANSIENT_COOLDOWN_MS);
       }
       await finishGeminiRequestLog(requestLogId, 'FAILED', requestStartedAt, {
         httpStatus: response.status,
@@ -325,7 +336,16 @@ export async function requestGeminiWithFallback(
         : 'Gemini 요청 실패 (' + model + ')';
       if (!requestLogFinished) {
         if (error instanceof Error && (error.name === 'AbortError' || /timed? out|fetch failed|ECONNRESET/i.test(error.message))) {
-          await setGeminiModelCooldown(cycleId, model, 'Gemini 응답 시간 초과 또는 네트워크 오류', 10 * 60_000);
+          await setGeminiModelCooldown(
+            cycleId,
+            model,
+            error instanceof Error && error.name === 'AbortError'
+              ? `앱 응답 대기시간 초과(${Math.round((model === 'gemini-3.8-flash' ? GEMINI_FLASH_TIMEOUT_MS : GEMINI_REASONING_TIMEOUT_MS) / 1000)}초)`
+              : 'Gemini 네트워크 오류',
+            error instanceof Error && error.name === 'AbortError'
+              ? GEMINI_TIMEOUT_COOLDOWN_MS
+              : GEMINI_TRANSIENT_COOLDOWN_MS,
+          );
         }
         const status = error instanceof Error
           ? Number(error.message.match(/HTTP (\d+)/)?.[1] ?? 0) || null
