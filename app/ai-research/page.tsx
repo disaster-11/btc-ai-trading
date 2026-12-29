@@ -112,6 +112,7 @@ export default function AIResearchPage() {
   const [syncingData, setSyncingData] = useState(false);
   const [loading, setLoading] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
+  const [waitingForRetry, setWaitingForRetry] = useState(false);
   const [monitoring, setMonitoring] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -165,7 +166,10 @@ export default function AIResearchPage() {
             runStatus === 'CREATED' ||
             waitingForRetry;
 
-          if (active) setAutoRunning(Boolean(isActive));
+          if (active) {
+            setAutoRunning(Boolean(isActive));
+            setWaitingForRetry(Boolean(waitingForRetry));
+          }
 
           // Keep quota/error telemetry fresh even while research is paused.
           // This reads our own counters and provider's last response; it does not call Gemini.
@@ -545,7 +549,7 @@ export default function AIResearchPage() {
           <option value="gemini-3.8-flash">Gemini 3.8 Flash 우선</option>
         </select>
         <p className="mb-4 text-xs text-gray-500">
-          선택한 모델을 먼저 호출하고, 실패하면 나머지 모델을 순서대로 시도합니다. 선택 변경은 다음 연구 시작/재개 요청부터 적용됩니다.
+          선택한 모델 하나만 호출합니다. 실패·시간 초과·서버 혼잡 시 다른 모델로 자동 전환하거나 자동 재호출하지 않고 연구를 멈춥니다. 다른 모델을 쓰려면 직접 선택한 뒤 재개하세요.
         </p>
 
         <div className="mb-4 flex flex-wrap gap-3">
@@ -600,7 +604,7 @@ export default function AIResearchPage() {
             disabled={loading || autoRunning}
             className="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white disabled:opacity-50"
           >
-            {autoRunning ? '연구 진행 중...' : '자동 연구 시작 / 이어서 실행'}
+            {waitingForRetry ? '재시도 대기 중...' : autoRunning ? '연구 진행 중...' : '자동 연구 시작 / 이어서 실행'}
           </button>
 
           {autoRunning && (
@@ -608,7 +612,7 @@ export default function AIResearchPage() {
               onClick={stopResearch}
               className="rounded-lg border border-red-600 px-4 py-2 text-red-700"
             >
-              백그라운드 연구 중지
+              {waitingForRetry ? '예약된 재시도 취소' : '백그라운드 연구 중지'}
             </button>
           )}
 
@@ -755,14 +759,14 @@ export default function AIResearchPage() {
                 성공·실패와 모델 전환을 포함해 실제 Gemini 요청 시도 횟수를 계속 기록합니다. 연구소 내부 호출 상한은 제거했습니다. Google AI Studio의 무료 제공자별 일일·분당 한도는 별도로 적용되며, 한도 초과 시 해당 모델은 오류를 반환할 수 있습니다.
               </p>
               <div className="mt-3 rounded-lg bg-gray-50 p-3">
-                <p className="mb-1 text-sm font-medium">Gemini 모델 전환 순서 및 호출 내역</p>
-                <p className="mb-3 text-xs text-gray-500">선택한 우선 모델부터 시도하고, 사용 불가·일시 오류 등이 발생하면 나머지 모델을 순서대로 시도합니다. 실제 사용 가능 여부는 호출 전까지 확인되지 않습니다.</p>
+                <p className="mb-1 text-sm font-medium">Gemini 모델별 누적 호출 내역</p>
+                <p className="mb-3 text-xs text-gray-500">한 번의 연구 단계에서는 선택한 모델 하나만 호출합니다. 실패해도 다른 모델로 자동 전환하지 않으며, 다음 호출은 사용자가 재개를 선택한 뒤에만 발생합니다.</p>
                 <div className="space-y-2">
                   {GEMINI_FALLBACK_MODELS.map((model, index) => {
                     const usage = data.geminiUsage?.models?.find((item) => item.model === model);
                     return (
                       <div key={model} className="flex flex-wrap items-center justify-between gap-3 text-sm">
-                        <span className="break-all"><span className="mr-2 text-gray-500">{index + 1}순위</span>{model}</span>
+                        <span className="break-all"><span className="mr-2 text-gray-500">모델</span>{model}</span>
                         <span className="shrink-0 font-medium tabular-nums">{usage?.requestCount ?? 0}회 시도</span>
                       </div>
                     );
