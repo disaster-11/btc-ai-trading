@@ -109,6 +109,7 @@ export default function AIResearchPage() {
   const [preflight, setPreflight] = useState<PreflightResult | null>(null);
   const [dataReadiness, setDataReadiness] = useState<DataReadinessResult | null>(null);
   const [readinessLoading, setReadinessLoading] = useState(false);
+  const [syncingData, setSyncingData] = useState(false);
   const [loading, setLoading] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
   const [monitoring, setMonitoring] = useState(false);
@@ -241,6 +242,34 @@ export default function AIResearchPage() {
   }
 
 
+  async function syncResearchData() {
+    if (syncingData || loading || autoRunning) return;
+    setSyncingData(true);
+    setError('');
+    setMessage('1/4 최신 확정 BTC 1시간봉을 OKX에서 동기화하고 있습니다.');
+    try {
+      const refreshResponse = await fetch('/api/market-data/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ timeframe: '1H', limit: 300 }) });
+      const refresh = await refreshResponse.json();
+      if (!refreshResponse.ok || refresh.success !== true) throw new Error(refresh.message || '최신 캔들 동기화에 실패했습니다.');
+      const startIndex = Math.max(0, Number(refresh.databaseTotal ?? 0) - 300);
+      setMessage('2/4 전체 과거 데이터를 기준으로 최신 구간 지표를 재계산하고 있습니다.');
+      const indicatorResponse = await fetch('/api/indicators/calculate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ timeframe: '1H', startIndex, batchSize: 5000 }) });
+      const indicators = await indicatorResponse.json();
+      if (!indicatorResponse.ok || indicators.success !== true) throw new Error(indicators.message || '지표 재계산에 실패했습니다.');
+      const regimeStartIndex = Math.max(0, Number(indicators.totalCandles ?? refresh.databaseTotal ?? 0) - 300);
+      setMessage('3/4 최신 구간의 시장 레짐을 재계산하고 있습니다.');
+      const regimeResponse = await fetch('/api/regimes/calculate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ timeframe: '1H', startIndex: regimeStartIndex, batchSize: 5000 }) });
+      const regimes = await regimeResponse.json();
+      if (!regimeResponse.ok || regimes.success !== true) throw new Error(regimes.message || '시장 레짐 재계산에 실패했습니다.');
+      setMessage('4/4 데이터 준비 상태를 최종 확인하고 있습니다.');
+      await checkDataReadiness();
+      setMessage('최신 데이터 동기화 완료\n확정 캔들 ' + refresh.confirmed + '개 수신 · DB 전체 ' + refresh.databaseTotal + '개\n지표 ' + indicators.savedRecords + '개 갱신 · 레짐 ' + regimes.inserted + '개 갱신\nGemini 호출 및 연구 시작은 수행하지 않았습니다.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '데이터 동기화 중 오류가 발생했습니다.');
+    } finally {
+      setSyncingData(false);
+    }
+  }
   async function checkPreflight(id = Number(cycleId)) {
     if (!Number.isSafeInteger(id) || id <= 0) throw new Error('올바른 연구 번호를 입력해 주세요.');
     const response = await fetch(
@@ -520,6 +549,14 @@ export default function AIResearchPage() {
           선택한 모델을 먼저 호출하고, 실패하면 나머지 모델을 순서대로 시도합니다. 선택 변경은 다음 연구 시작/재개 요청부터 적용됩니다.
         </p>
 
+        <div className="mb-4 flex flex-wrap gap-3">
+          <button onClick={syncResearchData} disabled={syncingData || loading || autoRunning} className="rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white disabled:opacity-50">
+            {syncingData ? '최신 데이터 동기화 중...' : '최신 데이터 동기화 · 지표 · 레짐 일괄 갱신'}
+          </button>
+          <button onClick={checkDataReadiness} disabled={readinessLoading || syncingData} className="rounded-lg border px-4 py-2 disabled:opacity-50">
+            {readinessLoading ? '확인 중...' : '데이터 준비 상태 확인'}
+          </button>
+        </div>
         <div className="flex flex-wrap gap-3">
           <button
             onClick={() => {
