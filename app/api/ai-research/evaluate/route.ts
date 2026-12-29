@@ -1,6 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
+import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
 import {
   validateStrategySpec,
   type StrategySpec,
@@ -485,7 +486,7 @@ async function saveEvaluation(
         ...BACKTEST_CONFIG,
         targetRegime: strategy.targetRegime ?? null,
         regimeFilterApplied: Boolean(strategy.targetRegime),
-        regimeClassifierVersion: 'ema-rsi-atr-v1',
+        regimeClassifierVersion: REGIME_CLASSIFIER_VERSION,
       })}::jsonb,
       NOW()
     )
