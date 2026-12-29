@@ -681,13 +681,11 @@ export function runStrategyBacktest(
     ) {
       const target = strategy.targetRegime;
       const regime = candle.regime;
-      const matchesTrend = !target || target.trend === 'ANY' || target.trend === regime?.trend;
-      const matchesVolatility = !target || target.volatility === 'ANY' || target.volatility === regime?.volatility;
+      const matchesTrend = target.trend === regime?.trend;
+      const matchesVolatility = target.volatility === regime?.volatility;
       const regimeAllowsEntry =
-        settings.applyTargetRegimeFilter !== false &&
-        target !== undefined
-          ? Boolean(regime && matchesTrend && matchesVolatility)
-          : true;
+        settings.applyTargetRegimeFilter === false ||
+        Boolean(regime && matchesTrend && matchesVolatility);
 
       const signalResult = evaluateStrategySignal(
         strategy,
