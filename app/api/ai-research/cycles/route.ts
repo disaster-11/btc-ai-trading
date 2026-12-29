@@ -86,6 +86,13 @@ export async function POST(request: NextRequest) {
       ...suppliedResearchConfig,
       researchArchitectureVersion: 2,
       regimeClassifierVersion: 'ema-rsi-atr-v1',
+      regimeResearch: {
+        requiredTargetTrends: ['UPTREND', 'DOWNTREND', 'SIDEWAYS'],
+        requiredVolatilityRegimes: ['HIGH', 'NORMAL'],
+        targetRegimeRequired: true,
+        entryFilter: 'TARGET_REGIME_ONLY',
+        existingPositionsMayExitOutsideTargetRegime: true,
+      },
       dataSnapshot: {
         candleCount: readiness.candleCount,
         oldestCandleTime: readiness.oldestCandleTime,
