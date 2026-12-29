@@ -128,13 +128,11 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
     console.warn('[gemini-provider] Could not load cycle model preference; using default order.', error);
   }
 
-  // Persisted cooldowns are model-specific; skip blocked models but retain healthy fallbacks.
+  // Respect cooldowns for every model. Never silently switch models.
   try {
     const cooldowns = await getGeminiModelCooldowns(cycleId);
     const blocked = new Set(cooldowns.map((item) => item.model));
-    // Keep Flash manually testable even if an older local cooldown was recorded;
-    // Google remains authoritative and can still return its real quota response.
-    orderedModels = orderedModels.filter((model) => !blocked.has(model) || model === 'gemini-3.8-flash');
+    orderedModels = orderedModels.filter((model) => !blocked.has(model));
     if (!orderedModels.length && cooldowns.length) {
       const next = cooldowns.find((item) => item.cooldownUntil);
       const when = next?.cooldownUntil ? new Date(next.cooldownUntil).toLocaleString('ko-KR') : 'Google 측 한도 복구 확인 후';
