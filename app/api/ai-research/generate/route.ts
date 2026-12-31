@@ -760,14 +760,26 @@ export async function POST(request: NextRequest) {
       }));
     }
 
-    const existingTargetKeys = new Set(existingGenerationRows.map((row) => {
+    // Each generation targets five candidates in each of the six regimes.
+    // Preserve already-saved slots, but allow multiple candidates per regime.
+    const regimeQuota = MAX_CANDIDATES / REGIME_TARGET_SCHEDULE.length;
+    const existingRegimeCounts = new Map<string, number>();
+    for (const row of existingGenerationRows) {
       const target = isRecord(row.target_regime) ? row.target_regime : {};
-      return `${String(target.trend ?? '')}|${String(target.volatility ?? '')}`;
-    }));
-    const expectedRegimeTargets = getGenerationRegimeTargets(generation, MAX_CANDIDATES)
-      .filter((target) => !existingTargetKeys.has(`${target.trend}|${target.volatility}`))
-      .slice(0, candidateCount);
-
+      const key = `${String(target.trend ?? '')}|${String(target.volatility ?? '')}`;
+      existingRegimeCounts.set(key, (existingRegimeCounts.get(key) ?? 0) + 1);
+    }
+    const expectedRegimeTargets: Array<{ trend: string; volatility: string }> = [];
+    const scheduledTargets = getGenerationRegimeTargets(generation, MAX_CANDIDATES);
+    const scheduledSeen = new Map<string, number>();
+    for (const target of scheduledTargets) {
+      const key = `${target.trend}|${target.volatility}`;
+      const slot = scheduledSeen.get(key) ?? 0;
+      scheduledSeen.set(key, slot + 1);
+      if (slot >= (existingRegimeCounts.get(key) ?? 0) && slot < regimeQuota) {
+        expectedRegimeTargets.push(target);
+      }
+    }
     // Preserve evidence from every prior candidate, not only TRAIN-passing parents.
     // This prevents a successful candidate in one regime from hiding failure data
     // for other regimes when Gemini proposes the next generation.
@@ -952,7 +964,6 @@ export async function POST(request: NextRequest) {
       index: number;
       errors: string[];
     }> = [];
-    const savedTargetKeys = new Set<string>(existingTargetKeys);
     let attemptedCount = 0;
 
     for (
@@ -961,11 +972,7 @@ export async function POST(request: NextRequest) {
       index++
     ) {
       attemptedCount += 1;
-      const targetSlot = index % candidateCount;
-      const expectedTargetRegime = expectedRegimeTargets[targetSlot];
-      const targetKey = `${expectedTargetRegime.trend}|${expectedTargetRegime.volatility}`;
-      if (savedTargetKeys.has(targetKey)) continue;
-
+      const expectedTargetRegime = expectedRegimeTargets[index];
       const rawItem = generatedCandidates[index];
 
       let rawStrategy: unknown = rawItem;
@@ -1081,7 +1088,7 @@ export async function POST(request: NextRequest) {
         specVersion: strategy.specVersion,
         generationSource: 'GEMINI',
         generationModel: geminiResponse.model,
-        generationPromptVersion: 8,
+        generationPromptVersion: 9,
         description: strategy.description,
         direction: strategy.direction,
         timeframe: strategy.timeframe,
@@ -1132,7 +1139,6 @@ export async function POST(request: NextRequest) {
         generation,
         parentCandidateId,
       });
-      savedTargetKeys.add(targetKey);
     }
 
     if (savedCandidates.length > 0) {
