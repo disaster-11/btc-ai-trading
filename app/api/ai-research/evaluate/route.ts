@@ -26,8 +26,9 @@ const BACKTEST_CONFIG = {
   initialCapital: 10000,
   feeRatePct: 0.05,
   slippagePct: 0.02,
-  // Prevent immediate repeated entries after a stop, target, or signal exit.
-  entryCooldownBars: 2,
+  // Four-bar cooldown reduces repeated entries and fee drag on 1H strategies.
+  entryCooldownBars: 4,
+  applyTargetRegimeFilter: true,
 };
 
 type CandidateRow = {
@@ -929,6 +930,8 @@ export async function POST(request: NextRequest) {
         minimumTrades: 30,
         maximumDrawdownPct: 25,
         minimumProfitFactor: 1.2,
+        entryCooldownBars: BACKTEST_CONFIG.entryCooldownBars,
+        applyTargetRegimeFilter: true,
       },
       summary: {
         evaluated: summaries.length,
@@ -942,6 +945,7 @@ export async function POST(request: NextRequest) {
         'TRAIN 평가 통과 후보만 VALIDATION 평가를 진행합니다.',
         '최종 테스트 구간은 이번 평가 및 전략 선별에 사용하지 않았습니다.',
         '기존 평가 결과가 있으면 중복 백테스트를 수행하지 않습니다.',
+        '목표 레짐과 일치하는 구간에서만 신규 진입하며, 청산 후 4개 봉 재진입 대기를 적용합니다.',
         '현재 백테스트 엔진에는 펀딩비, 강제청산, 최소 주문 수량 및 상세 유동성 모델이 반영되지 않았습니다.',
         '백테스트 통과는 미래 수익을 보장하지 않습니다.',
         '현재 단계는 연구용 평가이며 실거래를 실행하지 않습니다.',
