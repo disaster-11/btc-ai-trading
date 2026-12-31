@@ -17,6 +17,7 @@ type LocalCandidateInput = {
   targets: ConcreteRegimeTarget[];
   parents: ParentFeedback[];
   reviewGuidance?: string[];
+  variantOffset?: number;
 };
 
 type Condition = StrategyCondition;
@@ -92,36 +93,36 @@ function buildDirectionalConditions(
         ? [
             compare(field('low'), 'LTE', field('ema_20')),
             compare(field('close'), 'GT', field('ema_20')),
-            compare(field('rsi_14'), 'GTE', number(42 + variant * 3)),
+            compare(field('rsi_14'), 'GTE', number(42 + variant * 1.5)),
           ]
         : [
             compare(field('high'), 'GTE', field('ema_20')),
             compare(field('close'), 'LT', field('ema_20')),
-            compare(field('rsi_14'), 'LTE', number(58 - variant * 3)),
+            compare(field('rsi_14'), 'LTE', number(58 - variant * 1.5)),
           ];
     case 'BREAKOUT':
       return bullish
         ? [
             condition(field('close'), 'CROSS_ABOVE', field('ema_20')),
             compare(field('close'), 'GT', field('ema_50')),
-            compare(field('return_3'), 'GT', number(0.002 + variant * 0.001)),
+            compare(field('return_3'), 'GT', number(0.002 + variant * 0.00075)),
           ]
         : [
             condition(field('close'), 'CROSS_BELOW', field('ema_20')),
             compare(field('close'), 'LT', field('ema_50')),
-            compare(field('return_3'), 'LT', number(-0.002 - variant * 0.001)),
+            compare(field('return_3'), 'LT', number(-0.002 - variant * 0.00075)),
           ];
     case 'MOMENTUM':
       return bullish
         ? [
             compare(field('macd_histogram'), 'GT', number(0)),
-            compare(field('return_6'), 'GT', number(0.003 + variant * 0.002)),
-            compare(field('rsi_14'), 'GTE', number(48)),
+            compare(field('return_6'), 'GT', number(0.003 + variant * 0.00125)),
+            compare(field('rsi_14'), 'GTE', number(46 + variant)),
           ]
         : [
             compare(field('macd_histogram'), 'LT', number(0)),
-            compare(field('return_6'), 'LT', number(-0.003 - variant * 0.002)),
-            compare(field('rsi_14'), 'LTE', number(52)),
+            compare(field('return_6'), 'LT', number(-0.003 - variant * 0.00125)),
+            compare(field('rsi_14'), 'LTE', number(54 - variant)),
           ];
     case 'VOLUME_CONFIRMATION':
       return bullish
@@ -140,12 +141,12 @@ function buildDirectionalConditions(
         ? [
             compare(field('ema_50'), 'GT', field('ema_200')),
             compare(field('close'), 'GT', field('ema_20')),
-            compare(field('rsi_14'), 'GTE', number(45 + variant * 2)),
+            compare(field('rsi_14'), 'GTE', number(43 + variant * 1.2)),
           ]
         : [
             compare(field('ema_50'), 'LT', field('ema_200')),
             compare(field('close'), 'LT', field('ema_20')),
-            compare(field('rsi_14'), 'LTE', number(55 - variant * 2)),
+            compare(field('rsi_14'), 'LTE', number(57 - variant * 1.2)),
           ];
     default:
       return [];
@@ -153,26 +154,40 @@ function buildDirectionalConditions(
 }
 
 function buildSidewaysEntry(variant: number): StrategyEntryRules {
-  const longThreshold = [28, 32, 36, 30, 34, 38][variant % 6];
-  const shortThreshold = [72, 68, 64, 70, 66, 62][variant % 6];
+  const longThresholds = [26, 30, 34, 38, 42, 46, 28, 32, 36, 40, 44, 48];
+  const shortThresholds = [74, 70, 66, 62, 58, 54, 72, 68, 64, 60, 56, 52];
+  const longThreshold = longThresholds[variant % longThresholds.length];
+  const shortThreshold = shortThresholds[variant % shortThresholds.length];
   const longConditions: StrategyCondition[][] = [
     [condition(field('rsi_14'), 'LTE', number(longThreshold)), condition(field('close'), 'LT', field('ema_20'))],
-    [condition(field('rsi_14'), 'LTE', number(longThreshold)), condition(field('return_3'), 'LT', number(-0.006))],
+    [condition(field('rsi_14'), 'LTE', number(longThreshold)), condition(field('return_3'), 'LT', number(-0.004))],
     [condition(field('close'), 'LT', field('ema_50')), condition(field('macd_histogram'), 'CROSS_ABOVE', number(0))],
     [condition(field('rsi_14'), 'LTE', number(longThreshold)), condition(field('macd_histogram'), 'CROSS_ABOVE', number(0))],
-    [condition(field('return_6'), 'LT', number(-0.012)), condition(field('rsi_14'), 'LTE', number(longThreshold + 3))],
+    [condition(field('return_6'), 'LT', number(-0.010)), condition(field('rsi_14'), 'LTE', number(longThreshold + 2))],
     [condition(field('close'), 'LT', field('ema_20')), condition(field('macd'), 'GT', field('macd_signal')), condition(field('rsi_14'), 'LTE', number(42))],
+    [condition(field('rsi_14'), 'LTE', number(longThreshold)), condition(field('close'), 'LT', field('ema_50'))],
+    [condition(field('rsi_14'), 'LTE', number(longThreshold)), condition(field('return_1'), 'LT', number(-0.003))],
+    [condition(field('close'), 'LT', field('ema_20')), condition(field('macd_histogram'), 'GT', number(0)), condition(field('rsi_14'), 'LTE', number(38))],
+    [condition(field('return_3'), 'LT', number(-0.008)), condition(field('rsi_14'), 'LTE', number(40))],
+    [condition(field('rsi_14'), 'LTE', number(44)), condition(field('close'), 'LT', field('ema_20')), condition(field('close'), 'GT', field('ema_50'))],
+    [condition(field('rsi_14'), 'LTE', number(46)), condition(field('macd_histogram'), 'CROSS_ABOVE', number(0))],
   ];
   const shortConditions: StrategyCondition[][] = [
     [condition(field('rsi_14'), 'GTE', number(shortThreshold)), condition(field('close'), 'GT', field('ema_20'))],
-    [condition(field('rsi_14'), 'GTE', number(shortThreshold)), condition(field('return_3'), 'GT', number(0.006))],
+    [condition(field('rsi_14'), 'GTE', number(shortThreshold)), condition(field('return_3'), 'GT', number(0.004))],
     [condition(field('close'), 'GT', field('ema_50')), condition(field('macd_histogram'), 'CROSS_BELOW', number(0))],
     [condition(field('rsi_14'), 'GTE', number(shortThreshold)), condition(field('macd_histogram'), 'CROSS_BELOW', number(0))],
-    [condition(field('return_6'), 'GT', number(0.012)), condition(field('rsi_14'), 'GTE', number(shortThreshold - 3))],
+    [condition(field('return_6'), 'GT', number(0.010)), condition(field('rsi_14'), 'GTE', number(shortThreshold - 2))],
     [condition(field('close'), 'GT', field('ema_20')), condition(field('macd'), 'LT', field('macd_signal')), condition(field('rsi_14'), 'GTE', number(58))],
+    [condition(field('rsi_14'), 'GTE', number(shortThreshold)), condition(field('close'), 'GT', field('ema_50'))],
+    [condition(field('rsi_14'), 'GTE', number(shortThreshold)), condition(field('return_1'), 'GT', number(0.003))],
+    [condition(field('close'), 'GT', field('ema_20')), condition(field('macd_histogram'), 'LT', number(0)), condition(field('rsi_14'), 'GTE', number(62))],
+    [condition(field('return_3'), 'GT', number(0.008)), condition(field('rsi_14'), 'GTE', number(60))],
+    [condition(field('rsi_14'), 'GTE', number(56)), condition(field('close'), 'GT', field('ema_20')), condition(field('close'), 'LT', field('ema_50'))],
+    [condition(field('rsi_14'), 'GTE', number(54)), condition(field('macd_histogram'), 'CROSS_BELOW', number(0))],
   ];
 
-  const sideIndex = variant % 6;
+  const sideIndex = variant % longConditions.length;
   return {
     long: { logic: 'ALL', conditions: longConditions[sideIndex] },
     short: { logic: 'ALL', conditions: shortConditions[sideIndex] },
@@ -229,7 +244,7 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
   parentIndex?: number;
   strategy: StrategySpec;
 }> {
-  const { timeframe, generation, targets, parents, reviewGuidance = [] } = input;
+  const { timeframe, generation, targets, parents, reviewGuidance = [], variantOffset = 0 } = input;
   const reviewText = reviewGuidance.join(' ').toLowerCase();
   const reviewShift =
     (/(과다 거래|거래 빈도|수수료|거래 비용|overtrading|fees)/i.test(reviewText) ? 2 : 0) +
@@ -247,17 +262,17 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
       (feedback.excessiveTrading ? 3 : 0) +
       (feedback.excessiveDrawdown ? 1 : 0);
 
-    const familyIndex = (generation - 1 + index + feedbackShift + reviewShift) % 6;
+    const familyIndex = (generation - 1 + index + feedbackShift + reviewShift + variantOffset) % 6;
     const family = getEntryFamily(target.trend, familyIndex);
-    const parameterVariant = (generation * 2 + index + feedbackShift) % 6;
+    const parameterVariant = (generation * 2 + index + feedbackShift + variantOffset * 5) % 12;
 
+    // Keep risk exploration diverse: weak PF alone must not collapse every
+    // later generation onto the same stop/target profile.
     const riskVariant = feedback.excessiveDrawdown
       ? 0
-      : feedback.excessiveTrading || feedback.weakProfitability
-        ? 1
-        : feedback.insufficientSample
-          ? 3
-          : (generation + index) % 5;
+      : feedback.excessiveTrading
+        ? 4 + ((generation + index + variantOffset) % 2)
+        : (generation * 2 + index + feedbackShift + reviewShift + variantOffset * 3) % 6;
 
     const direction: StrategySpec['direction'] =
       target.trend === 'UPTREND'
@@ -277,13 +292,13 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
               ? 'PRICE_ACTION'
               : 'TREND_FOLLOWING';
 
-    const maxHoldingBars = [24, 30, 36, 48, 60][riskVariant];
+    const maxHoldingBars = [18, 24, 30, 36, 48, 72][riskVariant];
     const highVolatility = target.volatility === 'HIGH';
     const volatilityRiskMultiplier = highVolatility ? 0.7 : 1;
-    const volatilityRangeMultiplier = highVolatility ? 1.25 : 1;
-    const positionSizePct = Math.max(1, [5, 8, 10, 12, 15][riskVariant] * volatilityRiskMultiplier);
-    const stopLossPct = Math.min(0.2, [0.01, 0.012, 0.015, 0.018, 0.02][riskVariant] * volatilityRangeMultiplier);
-    const takeProfitPct = Math.min(0.2, [0.02, 0.024, 0.03, 0.036, 0.04][riskVariant] * volatilityRangeMultiplier);
+    const volatilityRangeMultiplier = highVolatility ? 1.2 : 1;
+    const positionSizePct = Math.max(1, [4, 6, 8, 10, 12, 15][riskVariant] * volatilityRiskMultiplier);
+    const stopLossPct = Math.min(0.2, [0.008, 0.01, 0.012, 0.015, 0.018, 0.02][riskVariant] * volatilityRangeMultiplier);
+    const takeProfitPct = Math.min(0.2, [0.016, 0.02, 0.024, 0.03, 0.036, 0.045][riskVariant] * volatilityRangeMultiplier);
 
     const feedbackSummary = parent
       ? `이전 후보 ${parent.id}의 TRAIN 지표(PF ${feedback.profitFactor?.toFixed(2) ?? 'N/A'}, 거래 ${feedback.totalTrades ?? 'N/A'}, 수익률 ${feedback.totalReturnPct?.toFixed(2) ?? 'N/A'}%, MDD ${feedback.maxDrawdownPct?.toFixed(2) ?? 'N/A'}%)를 반영했다. 과다 거래·수익성·낙폭 문제와 이전 세대 리뷰를 다음 탐색 가족 및 위험 설정에 반영했다.`
@@ -313,7 +328,7 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
 
     const strategy: StrategySpec = {
       specVersion: 1,
-      name: `REGIME-G${generation}-${target.trend}-${target.volatility}-${family}-R${riskVariant + 1}`,
+      name: `REGIME-G${generation}-${target.trend}-${target.volatility}-${family}-R${riskVariant + 1}-V${parameterVariant + 1}-X${variantOffset + 1}`,
       description: `${trendDescription}/${target.volatility} 변동성 레짐에서 ${familyDescription} 가설을 검증하는 독립 후보.`,
       instrument: 'BTC-USDT',
       timeframe,
