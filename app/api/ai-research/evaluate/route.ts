@@ -26,6 +26,8 @@ const BACKTEST_CONFIG = {
   initialCapital: 10000,
   feeRatePct: 0.05,
   slippagePct: 0.02,
+  // Prevent immediate repeated entries after a stop, target, or signal exit.
+  entryCooldownBars: 2,
 };
 
 type CandidateRow = {

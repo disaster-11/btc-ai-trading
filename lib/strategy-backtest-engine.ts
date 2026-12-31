@@ -17,6 +17,8 @@ export interface StrategyBacktestConfig {
   feeRatePct: number;
   slippagePct: number;
   applyTargetRegimeFilter?: boolean;
+  /** Minimum full candles to wait after an exit before scheduling another entry. */
+  entryCooldownBars?: number;
 }
 
 export interface StrategyBacktestTrade {
@@ -105,6 +107,7 @@ const DEFAULT_CONFIG: StrategyBacktestConfig = {
   feeRatePct: 0.05,
   slippagePct: 0.02,
   applyTargetRegimeFilter: true,
+  entryCooldownBars: 2,
 };
 
 function getNumber(
@@ -254,6 +257,7 @@ export function runStrategyBacktest(
     ...DEFAULT_CONFIG,
     ...config,
   };
+  const entryCooldownBars = settings.entryCooldownBars ?? 2;
 
   const initialCapital = settings.initialCapital;
 
@@ -286,6 +290,17 @@ export function runStrategyBacktest(
     return createEmptyResult(
       initialCapital,
       ['슬리피지는 0~1% 범위여야 합니다.'],
+    );
+  }
+
+  if (
+    !Number.isInteger(entryCooldownBars) ||
+    entryCooldownBars < 0 ||
+    entryCooldownBars > 100
+  ) {
+    return createEmptyResult(
+      initialCapital,
+      ['재진입 대기 봉 수는 0~100 사이의 정수여야 합니다.'],
     );
   }
 
@@ -326,6 +341,8 @@ export function runStrategyBacktest(
 
   // 실제 확정 자본
   let equity = initialCapital;
+  let currentBarIndex = 0;
+  let cooldownUntilIndex = 0;
 
   // 미실현 손익을 포함한 최고 자산
   let peakEquity = initialCapital;
@@ -491,9 +508,11 @@ export function runStrategyBacktest(
     });
 
     position = null;
+    cooldownUntilIndex = currentBarIndex + entryCooldownBars;
   }
 
   for (let i = 1; i < candles.length; i++) {
+    currentBarIndex = i;
     const candle = candles[i];
     const previousCandle = candles[i - 1];
 
@@ -677,7 +696,8 @@ export function runStrategyBacktest(
     // 다음 봉 시가에 진입하도록 예약한다.
     if (
       !position &&
-      i < candles.length - 1
+      i < candles.length - 1 &&
+      i >= cooldownUntilIndex
     ) {
       const target = strategy.targetRegime;
       const regime = candle.regime;
