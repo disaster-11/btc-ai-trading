@@ -39,6 +39,9 @@ type ParentCandidate = {
   exit_rules: Record<string, unknown>;
   train_metrics: Record<string, unknown>;
   train_passed: boolean;
+  validation_metrics: Record<string, unknown>;
+  validation_passed: boolean;
+  validation_rejection_reason: string | null;
   rejection_reason: string | null;
 };
 
@@ -340,13 +343,13 @@ ${baseRules}
 `;
   }
 
-  const hasPassingParents = parents.some((parent) => parent.train_passed);
+  const hasPassingParents = parents.some((parent) => parent.train_passed && parent.validation_passed);
 
   if (!hasPassingParents) {
     return `
 ${baseRules}
 
-현재는 ${generation}세대다. 이전 세대에는 TRAIN 평가 통과 전략이 없다.
+현재는 ${generation}세대다. 이전 세대에는 TRAIN과 VALIDATION을 모두 통과한 전략이 없다.
 아래 전략들은 개선의 직접적인 부모가 아니라 실패 원인을 분석하기 위한 참고 사례다.
 
 새로운 탐색 원칙:
@@ -355,10 +358,11 @@ ${baseRules}
 3. 실패한 접근과 다른 시장 원리, 지표 조합 또는 진입 구조를 사용해 새로운 전략을 설계한다.
 4. 후보끼리 서로 다른 전략 유형이나 진입 논리를 사용해 탐색 범위를 넓힌다.
 5. 과도한 조건 추가와 지나친 파라미터 최적화를 피한다.
-6. 이전 세대의 후보는 실패 원인 분석용 참고 자료다. TRAIN 통과 부모가 없으므로 parentIndex는 생략하고 독립적인 신규 가설을 만든다.
-7. TRAIN 결과는 과거 데이터의 참고 정보일 뿐 미래 성과를 보장하지 않는다.
-8. VALIDATION 및 TEST 결과는 제공되지 않으며 추측해서는 안 된다.
-9. 모든 후보는 현재 연구의 동일한 instrument와 timeframe을 사용한다.
+6. 이전 세대의 후보는 실패 원인 분석용 참고 자료다. TRAIN과 VALIDATION을 모두 통과한 부모가 없으므로 parentIndex는 생략하고 독립적인 신규 가설을 만든다.
+7. TRAIN만 통과하고 VALIDATION에서 탈락한 후보는 성공 부모로 취급하지 않는다. 해당 진입 구조를 숫자만 바꿔 반복하지 말고 다른 시장 가설을 탐색한다.
+8. TRAIN 결과는 과거 데이터의 참고 정보일 뿐 미래 성과를 보장하지 않는다.
+9. 독립 TEST 결과는 제공되지 않으며 추측하거나 후보 생성에 사용해서는 안 된다. VALIDATION 결과는 일반화 여부 판단과 실패 원인 분류에만 사용하고, 해당 구간에 맞춘 임계값 최적화는 하지 않는다.
+10. 모든 후보는 현재 연구의 동일한 instrument와 timeframe을 사용한다.
 
 이전 세대 실패 사례:
 ${JSON.stringify(parents.map((parent, index) => ({
@@ -369,6 +373,9 @@ ${JSON.stringify(parents.map((parent, index) => ({
     entry: parent.entry_rules,
     exit: parent.exit_rules,
     trainMetrics: compactMetrics(parent.train_metrics),
+    validationMetrics: compactMetrics(parent.validation_metrics),
+    validationPassed: parent.validation_passed,
+    validationRejectionReason: parent.validation_rejection_reason?.slice(0, 500) ?? null,
     rejectionReason: parent.rejection_reason?.slice(0, 500) ?? null,
   })))}
 
@@ -390,14 +397,14 @@ ${baseRules}
 
 개선 원칙:
 1. 부모 전략은 후보의 targetRegime과 trend 및 volatility가 모두 일치할 때만 개선의 기반으로 사용할 수 있다.
-2. 출력의 parentIndex는 아래 부모 목록 중 같은 targetRegime의 TRAIN 통과 부모를 실제로 사용한 경우에만 포함한다. 번호는 아래 목록의 1부터 시작한다.
-3. 해당 레짐에 TRAIN 통과 부모가 없으면 parentIndex를 생략하고, 해당 레짐의 실패 사례와 전체 평가 이력을 참고해 독립적인 신규 가설을 만든다.
+2. 출력의 parentIndex는 아래 부모 목록 중 같은 targetRegime에서 TRAIN과 VALIDATION을 모두 통과한 부모를 실제로 사용한 경우에만 포함한다. 번호는 아래 목록의 1부터 시작한다.
+3. 해당 레짐에 TRAIN과 VALIDATION을 모두 통과한 부모가 없으면 parentIndex를 생략하고, 해당 레짐의 실패 사례와 전체 평가 이력을 참고해 독립적인 신규 가설을 만든다.
 4. UPTREND/HIGH 부모의 진입·청산 논리를 DOWNTREND 또는 SIDEWAYS 후보에 복사하거나 숫자만 바꿔 적용하지 않는다.
 5. 같은 레짐의 부모를 개선할 때는 진입 논리, 청산 조건, 위험 설정 중 최소 하나를 실질적으로 개선한다.
 6. 실패한 레짐은 기존 접근의 실패 원인을 분석하고 다른 시장 원리·진입 구조를 우선 탐색한다.
 7. 후보마다 목표 레짐에 적합한 전략 유형과 진입 논리를 선택하고, 서로 다른 가설을 제시한다.
 8. TRAIN 결과는 과거 데이터의 참고 정보일 뿐 미래 성과를 보장하지 않는다.
-9. VALIDATION 및 TEST 결과는 제공되지 않으며 추측해서는 안 된다.
+9. 독립 TEST 결과는 제공되지 않으며 추측하거나 후보 생성에 사용해서는 안 된다. VALIDATION 결과는 일반화 여부 판단과 실패 원인 분류에만 사용하고, 해당 구간에 맞춘 임계값 최적화는 하지 않는다.
 10. 부모 전략의 규칙을 그대로 유지하는 단순 복제는 금지한다.
 
 부모 전략 데이터:
@@ -415,6 +422,9 @@ ${JSON.stringify(parents.map((parent, index) => ({
     entry: parent.entry_rules,
     exit: parent.exit_rules,
     trainMetrics: compactMetrics(parent.train_metrics),
+    validationMetrics: compactMetrics(parent.validation_metrics),
+    validationPassed: parent.validation_passed,
+    validationRejectionReason: parent.validation_rejection_reason?.slice(0, 500) ?? null,
   })))}
 
 출력 형식:
@@ -594,15 +604,34 @@ export async function POST(request: NextRequest) {
           c.parameters,
           c.entry_rules,
           c.exit_rules,
-          e.metrics AS train_metrics
+          e.metrics AS train_metrics,
+          COALESCE(v.metrics, '{}'::jsonb) AS validation_metrics
         FROM ai_strategy_candidates c
         INNER JOIN ai_strategy_evaluations e
           ON e.candidate_id = c.id
           AND e.dataset_role = 'TRAIN'
           AND e.evaluation_stage = 'TRAINING'
           AND e.passed = TRUE
+        LEFT JOIN LATERAL (
+          SELECT metrics
+          FROM ai_strategy_evaluations
+          WHERE candidate_id = c.id
+            AND dataset_role = 'VALIDATION'
+            AND evaluation_stage = 'VALIDATION'
+            AND passed = TRUE
+          ORDER BY created_at DESC
+          LIMIT 1
+        ) v ON TRUE
         WHERE c.cycle_id = ${cycleId}
           AND c.generation = ${previousGeneration}
+          AND EXISTS (
+            SELECT 1
+            FROM ai_strategy_evaluations v2
+            WHERE v2.candidate_id = c.id
+              AND v2.dataset_role = 'VALIDATION'
+              AND v2.evaluation_stage = 'VALIDATION'
+              AND v2.passed = TRUE
+          )
         ORDER BY
           e.profit_factor DESC NULLS LAST,
           e.total_return_pct DESC NULLS LAST
@@ -619,6 +648,9 @@ export async function POST(request: NextRequest) {
         exit_rules: isRecord(row.exit_rules) ? row.exit_rules : {},
         train_metrics: isRecord(row.train_metrics) ? row.train_metrics : {},
         train_passed: true,
+        validation_metrics: isRecord(row.validation_metrics) ? row.validation_metrics : {},
+        validation_passed: true,
+        validation_rejection_reason: null,
         rejection_reason: null,
       }));
 
@@ -634,6 +666,9 @@ export async function POST(request: NextRequest) {
             c.exit_rules,
             COALESCE(e.metrics, '{}'::jsonb) AS train_metrics,
             COALESCE(e.passed, FALSE) AS train_passed,
+            COALESCE(v.metrics, '{}'::jsonb) AS validation_metrics,
+            COALESCE(v.passed, FALSE) AS validation_passed,
+            v.rejection_reason AS validation_rejection_reason,
             COALESCE(e.rejection_reason, c.rejection_reason) AS rejection_reason
           FROM ai_strategy_candidates c
           LEFT JOIN LATERAL (
@@ -650,6 +685,15 @@ export async function POST(request: NextRequest) {
             ORDER BY created_at DESC
             LIMIT 1
           ) e ON TRUE
+          LEFT JOIN LATERAL (
+            SELECT metrics, passed, rejection_reason
+            FROM ai_strategy_evaluations
+            WHERE candidate_id = c.id
+              AND dataset_role = 'VALIDATION'
+              AND evaluation_stage = 'VALIDATION'
+            ORDER BY created_at DESC
+            LIMIT 1
+          ) v ON TRUE
           WHERE c.cycle_id = ${cycleId}
             AND c.generation = ${previousGeneration}
             AND c.status = 'REJECTED'
@@ -671,6 +715,11 @@ export async function POST(request: NextRequest) {
           exit_rules: isRecord(row.exit_rules) ? row.exit_rules : {},
           train_metrics: isRecord(row.train_metrics) ? row.train_metrics : {},
           train_passed: row.train_passed === true,
+          validation_metrics: isRecord(row.validation_metrics) ? row.validation_metrics : {},
+          validation_passed: row.validation_passed === true,
+          validation_rejection_reason: row.validation_rejection_reason
+            ? String(row.validation_rejection_reason)
+            : null,
           rejection_reason: row.rejection_reason
             ? String(row.rejection_reason)
             : 'TRAIN 평가 통과 기준 미달',
@@ -978,13 +1027,14 @@ export async function POST(request: NextRequest) {
       if (
         item.parentIndex !== undefined &&
         (!parents[Number(item.parentIndex) - 1]?.train_passed ||
+          !parents[Number(item.parentIndex) - 1]?.validation_passed ||
           !isRecord(parentTargetRegime) ||
           parentTargetRegime.trend !== strategy.targetRegime.trend ||
           parentTargetRegime.volatility !== strategy.targetRegime.volatility)
       ) {
         rejectedCandidates.push({
           index: index + 1,
-          errors: ['부모 전략은 TRAIN 통과 여부와 목표 레짐이 후보와 일치해야 합니다.'],
+          errors: ['부모 전략은 TRAIN·VALIDATION 통과 여부와 목표 레짐이 후보와 일치해야 합니다.'],
         });
         continue;
       }
@@ -1029,7 +1079,7 @@ export async function POST(request: NextRequest) {
         specVersion: strategy.specVersion,
         generationSource: 'GEMINI',
         generationModel: geminiResponse.model,
-        generationPromptVersion: 7,
+        generationPromptVersion: 8,
         description: strategy.description,
         direction: strategy.direction,
         timeframe: strategy.timeframe,
