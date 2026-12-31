@@ -44,9 +44,32 @@ function isGeminiDailyQuotaError(message: string): boolean {
   return /free.?tier|per.?day|daily|generate_content_free_tier_requests|requests?\s*per\s*day|day.{0,40}limit|limit.{0,40}day/i.test(message);
 }
 
-function getProviderRetryDelayMs(_errorMessage: string): number | null {
-  // Do not retry provider failures in the background. Require an explicit
-  // user resume so temporary outages cannot consume free-tier requests.
+function getProviderRetryDelayMs(errorMessage: string): number | null {
+  // Unattended retries are limited to the manually selected Flash Lite model.
+  if (!/gemini-3\.5-flash-lite/i.test(errorMessage)) return null;
+
+  // Daily free quota exhaustion must wait for Google's reset, not be polled.
+  if (/generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}(quota|limit)|quota.{0,30}resets?|limit.{0,30}per.?day/i.test(errorMessage)) {
+    return null;
+  }
+
+  // Honor an explicit provider retry interval for HTTP 429; otherwise back off.
+  if (/HTTP\s*429/i.test(errorMessage)) {
+    const retry = errorMessage.match(/Please retry in\s*((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
+    const parts = retry?.[1]?.match(/([\d.]+)\s*([hms])/gi) ?? [];
+    const parsed = parts.reduce((total, part) => {
+      const match = part.match(/([\d.]+)\s*([hms])/i);
+      if (!match) return total;
+      const unit = match[2].toLowerCase();
+      return total + Number(match[1]) * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : 1_000);
+    }, 0);
+    return parsed > 0 ? parsed : 60_000;
+  }
+
+  if (/timed?\s*out|AbortError/i.test(errorMessage)) return 60_000;
+  if (/HTTP\s*500|HTTP\s*502|HTTP\s*503|HTTP\s*504|ECONNRESET|fetch failed|overloaded|high demand/i.test(errorMessage)) {
+    return 30_000;
+  }
   return null;
 }
 
