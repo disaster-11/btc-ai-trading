@@ -690,18 +690,24 @@ export async function POST(request: NextRequest) {
       let rawStrategy: unknown = rawItem;
       let parentCandidateId: string | null = null;
 
-      if (generation > 1) {
-        if (!isRecord(rawItem)) {
-          rejectedCandidates.push({
-            index: index + 1,
-            errors: ['개선 후보 형식이 올바르지 않습니다.'],
-          });
-          continue;
-        }
+      // The local generator always wraps the StrategySpec in { strategy }.
+      // Unwrap it for every generation; parent lineage is optional when no
+      // TRAIN-passing parent exists (for example, after a fully rejected run).
+      if (!isRecord(rawItem)) {
+        rejectedCandidates.push({
+          index: index + 1,
+          errors: ['전략 후보 형식이 올바르지 않습니다.'],
+        });
+        continue;
+      }
 
-        const item = rawItem as GeneratedItem;
+      const item = rawItem as GeneratedItem;
+      if (item.strategy !== undefined) {
+        rawStrategy = item.strategy;
+      }
+
+      if (item.parentIndex !== undefined) {
         const parentIndex = item.parentIndex;
-
         if (
           typeof parentIndex !== 'number' ||
           !Number.isInteger(parentIndex) ||
@@ -714,9 +720,13 @@ export async function POST(request: NextRequest) {
           });
           continue;
         }
-
-        rawStrategy = item.strategy;
         parentCandidateId = parents[parentIndex - 1].id;
+      } else if (parents.length > 0) {
+        rejectedCandidates.push({
+          index: index + 1,
+          errors: ['부모 전략 계보 정보가 누락되었습니다.'],
+        });
+        continue;
       }
 
       const validation = validateStrategySpec(rawStrategy);
