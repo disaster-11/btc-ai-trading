@@ -360,9 +360,9 @@ ${baseRules}
 5. 과도한 조건 추가와 지나친 파라미터 최적화를 피한다.
 6. 이전 세대의 후보는 실패 원인 분석용 참고 자료다. TRAIN과 VALIDATION을 모두 통과한 부모가 없으므로 parentIndex는 생략하고 독립적인 신규 가설을 만든다.
 7. TRAIN만 통과하고 VALIDATION에서 탈락한 후보는 성공 부모로 취급하지 않는다. 해당 진입 구조를 숫자만 바꿔 반복하지 말고 다른 시장 가설을 탐색한다.
-7. TRAIN 결과는 과거 데이터의 참고 정보일 뿐 미래 성과를 보장하지 않는다.
-8. VALIDATION 및 TEST 결과는 제공되지 않으며 추측해서는 안 된다.
-9. 모든 후보는 현재 연구의 동일한 instrument와 timeframe을 사용한다.
+8. TRAIN 결과는 과거 데이터의 참고 정보일 뿐 미래 성과를 보장하지 않는다.
+9. VALIDATION 및 TEST 결과는 제공되지 않으며 추측해서는 안 된다.
+10. 모든 후보는 현재 연구의 동일한 instrument와 timeframe을 사용한다.
 
 이전 세대 실패 사례:
 ${JSON.stringify(parents.map((parent, index) => ({
@@ -397,7 +397,7 @@ ${baseRules}
 
 개선 원칙:
 1. 부모 전략은 후보의 targetRegime과 trend 및 volatility가 모두 일치할 때만 개선의 기반으로 사용할 수 있다.
-2. 출력의 parentIndex는 아래 부모 목록 중 같은 targetRegime의 TRAIN 통과 부모를 실제로 사용한 경우에만 포함한다. 번호는 아래 목록의 1부터 시작한다.
+2. 출력의 parentIndex는 아래 부모 목록 중 같은 targetRegime에서 TRAIN과 VALIDATION을 모두 통과한 부모를 실제로 사용한 경우에만 포함한다. 번호는 아래 목록의 1부터 시작한다.
 3. 해당 레짐에 TRAIN 통과 부모가 없으면 parentIndex를 생략하고, 해당 레짐의 실패 사례와 전체 평가 이력을 참고해 독립적인 신규 가설을 만든다.
 4. UPTREND/HIGH 부모의 진입·청산 논리를 DOWNTREND 또는 SIDEWAYS 후보에 복사하거나 숫자만 바꿔 적용하지 않는다.
 5. 같은 레짐의 부모를 개선할 때는 진입 논리, 청산 조건, 위험 설정 중 최소 하나를 실질적으로 개선한다.
@@ -1027,13 +1027,14 @@ export async function POST(request: NextRequest) {
       if (
         item.parentIndex !== undefined &&
         (!parents[Number(item.parentIndex) - 1]?.train_passed ||
+          !parents[Number(item.parentIndex) - 1]?.validation_passed ||
           !isRecord(parentTargetRegime) ||
           parentTargetRegime.trend !== strategy.targetRegime.trend ||
           parentTargetRegime.volatility !== strategy.targetRegime.volatility)
       ) {
         rejectedCandidates.push({
           index: index + 1,
-          errors: ['부모 전략은 TRAIN 통과 여부와 목표 레짐이 후보와 일치해야 합니다.'],
+          errors: ['부모 전략은 TRAIN·VALIDATION 통과 여부와 목표 레짐이 후보와 일치해야 합니다.'],
         });
         continue;
       }
