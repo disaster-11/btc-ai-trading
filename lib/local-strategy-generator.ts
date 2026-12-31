@@ -4,6 +4,7 @@ import type {
   StrategyOperand,
   StrategySpec,
   StrategyRegimeTarget,
+  StrategyEntryRules,
 } from './strategy-spec';
 
 type ParentFeedback = {
@@ -19,6 +20,15 @@ type LocalCandidateInput = {
 };
 
 type Condition = StrategyCondition;
+type Trend = Exclude<StrategyRegimeTarget['trend'], 'ANY'>;
+type EntryFamily =
+  | 'TREND_CONTINUATION'
+  | 'PULLBACK_REVERSAL'
+  | 'BREAKOUT'
+  | 'MOMENTUM'
+  | 'VOLUME_CONFIRMATION'
+  | 'LONG_TREND_FILTER'
+  | 'RANGE_MEAN_REVERSION';
 
 function field(value: StrategyField): StrategyOperand {
   return { type: 'FIELD', value };
@@ -47,88 +57,184 @@ function metric(metrics: Record<string, unknown>, ...keys: string[]): number | n
   return null;
 }
 
-function buildEntry(
-  trend: StrategyRegimeTarget['trend'],
+function getEntryFamily(trend: Trend, familyIndex: number): EntryFamily {
+  if (trend === 'SIDEWAYS') return 'RANGE_MEAN_REVERSION';
+  const families: EntryFamily[] = [
+    'TREND_CONTINUATION',
+    'PULLBACK_REVERSAL',
+    'BREAKOUT',
+    'MOMENTUM',
+    'VOLUME_CONFIRMATION',
+    'LONG_TREND_FILTER',
+  ];
+  return families[familyIndex % families.length];
+}
+
+function buildDirectionalConditions(
+  trend: 'UPTREND' | 'DOWNTREND',
+  family: EntryFamily,
   variant: number,
-): StrategySpec['entry'] {
-  if (trend === 'UPTREND') {
-    const conditions = [
-      [
-        condition(field('close'), 'GT', field('ema_20')),
-        condition(field('ema_20'), 'GT', field('ema_50')),
-      ],
-      [
-        condition(field('close'), 'GT', field('ema_50')),
-        condition(field('rsi_14'), 'GTE', number(48 + variant * 3)),
-      ],
-      [
-        condition(field('ema_20'), 'GT', field('ema_50')),
-        condition(field('macd_histogram'), 'GT', number(0)),
-      ],
-    ][variant];
+): StrategyCondition[] {
+  const bullish = trend === 'UPTREND';
+  const compare = (left: StrategyOperand, operator: 'GT' | 'LT' | 'GTE' | 'LTE', right: StrategyOperand) =>
+    condition(left, operator, right);
+  const directional = (positive: StrategyField, negative: StrategyField, positiveOp: 'GT' | 'LT' = 'GT') =>
+    compare(field(positive), positiveOp, field(negative));
 
-    return { long: { logic: 'ALL' as const, conditions } };
+  switch (family) {
+    case 'TREND_CONTINUATION':
+      return bullish
+        ? [directional('close', 'ema_20'), directional('ema_20', 'ema_50')]
+        : [directional('close', 'ema_20', 'LT'), directional('ema_20', 'ema_50', 'LT')];
+    case 'PULLBACK_REVERSAL':
+      return bullish
+        ? [
+            compare(field('low'), 'LTE', field('ema_20')),
+            compare(field('close'), 'GT', field('ema_20')),
+            compare(field('rsi_14'), 'GTE', number(42 + variant * 3)),
+          ]
+        : [
+            compare(field('high'), 'GTE', field('ema_20')),
+            compare(field('close'), 'LT', field('ema_20')),
+            compare(field('rsi_14'), 'LTE', number(58 - variant * 3)),
+          ];
+    case 'BREAKOUT':
+      return bullish
+        ? [
+            condition(field('close'), 'CROSS_ABOVE', field('ema_20')),
+            compare(field('close'), 'GT', field('ema_50')),
+            compare(field('return_3'), 'GT', number(0.002 + variant * 0.001)),
+          ]
+        : [
+            condition(field('close'), 'CROSS_BELOW', field('ema_20')),
+            compare(field('close'), 'LT', field('ema_50')),
+            compare(field('return_3'), 'LT', number(-0.002 - variant * 0.001)),
+          ];
+    case 'MOMENTUM':
+      return bullish
+        ? [
+            compare(field('macd_histogram'), 'GT', number(0)),
+            compare(field('return_6'), 'GT', number(0.003 + variant * 0.002)),
+            compare(field('rsi_14'), 'GTE', number(48)),
+          ]
+        : [
+            compare(field('macd_histogram'), 'LT', number(0)),
+            compare(field('return_6'), 'LT', number(-0.003 - variant * 0.002)),
+            compare(field('rsi_14'), 'LTE', number(52)),
+          ];
+    case 'VOLUME_CONFIRMATION':
+      return bullish
+        ? [
+            compare(field('close'), 'GT', field('ema_20')),
+            compare(field('volume'), 'GT', field('volume_sma_20')),
+            compare(field('macd_histogram'), 'GT', number(0)),
+          ]
+        : [
+            compare(field('close'), 'LT', field('ema_20')),
+            compare(field('volume'), 'GT', field('volume_sma_20')),
+            compare(field('macd_histogram'), 'LT', number(0)),
+          ];
+    case 'LONG_TREND_FILTER':
+      return bullish
+        ? [
+            compare(field('ema_50'), 'GT', field('ema_200')),
+            compare(field('close'), 'GT', field('ema_20')),
+            compare(field('rsi_14'), 'GTE', number(45 + variant * 2)),
+          ]
+        : [
+            compare(field('ema_50'), 'LT', field('ema_200')),
+            compare(field('close'), 'LT', field('ema_20')),
+            compare(field('rsi_14'), 'LTE', number(55 - variant * 2)),
+          ];
+    default:
+      return [];
   }
+}
 
-  if (trend === 'DOWNTREND') {
-    const conditions = [
-      [
-        condition(field('close'), 'LT', field('ema_20')),
-        condition(field('ema_20'), 'LT', field('ema_50')),
-      ],
-      [
-        condition(field('close'), 'LT', field('ema_50')),
-        condition(field('rsi_14'), 'LTE', number(52 - variant * 3)),
-      ],
-      [
-        condition(field('ema_20'), 'LT', field('ema_50')),
-        condition(field('macd_histogram'), 'LT', number(0)),
-      ],
-    ][variant];
-
-    return { short: { logic: 'ALL' as const, conditions } };
-  }
-
-  const longConditions = [
+function buildSidewaysEntry(variant: number): StrategyEntryRules {
+  const longThreshold = [28, 32, 36, 30, 34, 38][variant % 6];
+  const shortThreshold = [72, 68, 64, 70, 66, 62][variant % 6];
+  const longConditions: StrategyCondition[][] = [
     [
-      condition(field('rsi_14'), 'LT', number(35)),
+      condition(field('rsi_14'), 'LTE', number(longThreshold)),
       condition(field('close'), 'LT', field('ema_20')),
     ],
     [
-      condition(field('rsi_14'), 'LT', number(30)),
-      condition(field('return_3'), 'LT', number(-0.005)),
+      condition(field('rsi_14'), 'LTE', number(longThreshold)),
+      condition(field('return_3'), 'LT', number(-0.006)),
     ],
     [
-      condition(field('rsi_14'), 'LT', number(40)),
       condition(field('close'), 'LT', field('ema_50')),
+      condition(field('macd_histogram'), 'CROSS_ABOVE', number(0)),
     ],
-  ][variant];
-
-  const shortConditions = [
+  ];
+  const shortConditions: StrategyCondition[][] = [
     [
-      condition(field('rsi_14'), 'GT', number(65)),
+      condition(field('rsi_14'), 'GTE', number(shortThreshold)),
       condition(field('close'), 'GT', field('ema_20')),
     ],
     [
-      condition(field('rsi_14'), 'GT', number(70)),
-      condition(field('return_3'), 'GT', number(0.005)),
+      condition(field('rsi_14'), 'GTE', number(shortThreshold)),
+      condition(field('return_3'), 'GT', number(0.006)),
     ],
     [
-      condition(field('rsi_14'), 'GT', number(60)),
       condition(field('close'), 'GT', field('ema_50')),
+      condition(field('macd_histogram'), 'CROSS_BELOW', number(0)),
     ],
-  ][variant];
+  ];
+
+  const sideIndex = variant % 3;
+  return {
+    long: { logic: 'ALL', conditions: longConditions[sideIndex] },
+    short: { logic: 'ALL', conditions: shortConditions[sideIndex] },
+  };
+}
+
+function buildEntry(
+  trend: Trend,
+  family: EntryFamily,
+  variant: number,
+): StrategyEntryRules {
+  if (trend === 'SIDEWAYS') return buildSidewaysEntry(variant);
+  const conditions = buildDirectionalConditions(trend, family, variant);
+  return trend === 'UPTREND'
+    ? { long: { logic: 'ALL', conditions } }
+    : { short: { logic: 'ALL', conditions } };
+}
+
+function getFeedback(metrics: Record<string, unknown>) {
+  const profitFactor = metric(metrics, 'profitFactor', 'profit_factor');
+  const totalReturnPct = metric(metrics, 'totalReturnPct', 'total_return_pct');
+  const totalTrades = metric(metrics, 'totalTrades', 'total_trades', 'tradeCount');
+  const maxDrawdownPct = metric(metrics, 'maxDrawdownPct', 'max_drawdown_pct');
+
+  const weakProfitability = profitFactor !== null && profitFactor < 1.2;
+  const negativeReturn = totalReturnPct !== null && totalReturnPct <= 0;
+  const insufficientSample = totalTrades !== null && totalTrades < 30;
+  const excessiveTrading = totalTrades !== null && totalTrades > 500;
+  const excessiveDrawdown = maxDrawdownPct !== null && Math.abs(maxDrawdownPct) > 25;
 
   return {
-    long: { logic: 'ALL' as const, conditions: longConditions },
-    short: { logic: 'ALL' as const, conditions: shortConditions },
+    profitFactor,
+    totalReturnPct,
+    totalTrades,
+    maxDrawdownPct,
+    weakProfitability,
+    negativeReturn,
+    insufficientSample,
+    excessiveTrading,
+    excessiveDrawdown,
   };
 }
 
 /**
- * Deterministic, feedback-guided candidate mutations. TRAIN metrics influence
- * the next generation's entry-rule variant and risk profile; they never change
- * acceptance thresholds or promote a candidate without the existing gates.
+ * Deterministic multi-family strategy exploration.
+ *
+ * Each candidate uses a distinct entry hypothesis (trend continuation,
+ * pullback, breakout, momentum, volume confirmation, or long-trend filtering).
+ * Sideways candidates use separate mean-reversion variants. TRAIN feedback
+ * changes the next family's rotation and risk profile; it never changes
+ * evaluation thresholds or bypasses VALIDATION/independent TEST.
  */
 export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<{
   parentIndex?: number;
@@ -139,35 +245,26 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
   return targets.map((target, index) => {
     const parentIndex = parents.length > 0 ? index % parents.length : -1;
     const parent = parentIndex >= 0 ? parents[parentIndex] : null;
-    const metrics = parent?.trainMetrics ?? {};
+    const feedback = getFeedback(parent?.trainMetrics ?? {});
 
-    const profitFactor = metric(metrics, 'profitFactor', 'profit_factor');
-    const totalReturnPct = metric(metrics, 'totalReturnPct', 'total_return_pct');
-    const totalTrades = metric(metrics, 'totalTrades', 'total_trades', 'tradeCount');
-    const maxDrawdownPct = metric(metrics, 'maxDrawdownPct', 'max_drawdown_pct');
-
-    const weakProfitability = profitFactor !== null && profitFactor < 1.2;
-    const negativeReturn = totalReturnPct !== null && totalReturnPct <= 0;
-    const insufficientSample = totalTrades !== null && totalTrades < 30;
-    const excessiveDrawdown = maxDrawdownPct !== null && Math.abs(maxDrawdownPct) > 25;
-
-    // Rotate entry families in response to the actual failure profile instead
-    // of repeating a fixed generation/index sequence.
     const feedbackShift =
-      (weakProfitability ? 1 : 0) +
-      (negativeReturn ? 1 : 0) +
-      (insufficientSample ? 2 : 0);
-    const ruleVariant = (generation + index - 1 + feedbackShift) % 3;
+      (feedback.weakProfitability ? 1 : 0) +
+      (feedback.negativeReturn ? 2 : 0) +
+      (feedback.insufficientSample ? 2 : 0) +
+      (feedback.excessiveTrading ? 3 : 0) +
+      (feedback.excessiveDrawdown ? 1 : 0);
 
-    // High drawdown selects the most conservative risk profile. Sparse trades
-    // get a less restrictive holding/risk configuration; this is still tested.
-    const riskVariant = excessiveDrawdown
+    const familyIndex = (generation - 1 + index + feedbackShift) % 6;
+    const family = getEntryFamily(target.trend, familyIndex);
+    const parameterVariant = (generation + index + feedbackShift) % 3;
+
+    const riskVariant = feedback.excessiveDrawdown
       ? 0
-      : insufficientSample
-        ? 3
-        : weakProfitability || negativeReturn
-          ? 1 + ((generation + index) % 2)
-          : (generation * 2 + index - 1) % 5;
+      : feedback.excessiveTrading || feedback.weakProfitability
+        ? 1
+        : feedback.insufficientSample
+          ? 3
+          : (generation + index) % 5;
 
     const direction: StrategySpec['direction'] =
       target.trend === 'UPTREND'
@@ -179,40 +276,63 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
     const strategyType: StrategySpec['strategyType'] =
       target.trend === 'SIDEWAYS'
         ? 'MEAN_REVERSION'
-        : ruleVariant === 1
+        : family === 'MOMENTUM'
           ? 'MOMENTUM'
-          : 'TREND_FOLLOWING';
+          : family === 'VOLUME_CONFIRMATION'
+            ? 'VOLUME'
+            : family === 'BREAKOUT' || family === 'PULLBACK_REVERSAL'
+              ? 'PRICE_ACTION'
+              : 'TREND_FOLLOWING';
 
     const stopLossPct = [0.01, 0.012, 0.015, 0.018, 0.02][riskVariant];
     const takeProfitPct = [0.02, 0.024, 0.03, 0.036, 0.04][riskVariant];
+    const maxHoldingBars = [24, 30, 36, 48, 60][riskVariant];
+    const positionSizePct = [5, 8, 10, 12, 15][riskVariant];
+
     const feedbackSummary = parent
-      ? `이전 후보 ${parent.id}의 TRAIN 지표(PF ${profitFactor?.toFixed(2) ?? 'N/A'}, 거래 ${totalTrades ?? 'N/A'}, 수익률 ${totalReturnPct?.toFixed(2) ?? 'N/A'}%, MDD ${maxDrawdownPct?.toFixed(2) ?? 'N/A'}%)를 반영해 진입 규칙 ${ruleVariant + 1}형과 위험 설정 ${riskVariant + 1}형으로 변경했다.`
+      ? `이전 후보 ${parent.id}의 TRAIN 지표(PF ${feedback.profitFactor?.toFixed(2) ?? 'N/A'}, 거래 ${feedback.totalTrades ?? 'N/A'}, 수익률 ${feedback.totalReturnPct?.toFixed(2) ?? 'N/A'}%, MDD ${feedback.maxDrawdownPct?.toFixed(2) ?? 'N/A'}%)를 반영했다. 과다 거래·수익성·낙폭 문제를 다음 탐색 가족과 위험 설정에 반영했다.`
       : '초기 레짐 탐색 후보이며 이전 세대 피드백은 없다.';
+
+    const trendDescription =
+      target.trend === 'UPTREND'
+        ? '상승 레짐'
+        : target.trend === 'DOWNTREND'
+          ? '하락 레짐'
+          : '횡보 레짐';
+
+    const familyDescription =
+      family === 'TREND_CONTINUATION'
+        ? '추세 지속'
+        : family === 'PULLBACK_REVERSAL'
+          ? '추세 내 눌림목 반전'
+          : family === 'BREAKOUT'
+            ? '가격 돌파'
+            : family === 'MOMENTUM'
+              ? '모멘텀 확인'
+              : family === 'VOLUME_CONFIRMATION'
+                ? '거래량 확인'
+                : family === 'LONG_TREND_FILTER'
+                  ? '장기 추세 필터'
+                  : '평균 회귀';
 
     const strategy: StrategySpec = {
       specVersion: 1,
-      name: `ADAPT-G${generation}-${target.trend}-${target.volatility}-R${riskVariant + 1}-S${ruleVariant + 1}`,
-      description: `TRAIN 실패 지표를 반영한 ${target.trend}/${target.volatility} 레짐 적응형 후보. 규칙 ${ruleVariant + 1}, 위험 ${riskVariant + 1}.`,
+      name: `REGIME-G${generation}-${target.trend}-${target.volatility}-${family}-R${riskVariant + 1}`,
+      description: `${trendDescription}/${target.volatility} 변동성 레짐에서 ${familyDescription} 가설을 검증하는 독립 후보.`,
       instrument: 'BTC-USDT',
       timeframe,
       direction,
       strategyType,
-      hypothesis: `${target.trend === 'UPTREND'
-        ? '상승 레짐에서 이동평균 구조 또는 모멘텀 회복을 이용해 추세 방향 진입을 탐색한다.'
-        : target.trend === 'DOWNTREND'
-          ? '하락 레짐에서 이동평균 하방 구조 또는 음의 모멘텀을 이용해 하락 방향 진입을 탐색한다.'
-          : '횡보 레짐에서 RSI 과매수·과매도와 평균 이격을 이용한 회귀 진입을 탐색한다.'} ${feedbackSummary}`,
+      hypothesis: `${trendDescription}에서 ${familyDescription} 진입 원리가 수수료와 슬리피지를 차감한 뒤에도 우위를 갖는지 검증한다. ${feedbackSummary}`,
       targetRegime: target,
-      entry: buildEntry(target.trend, ruleVariant),
+      entry: buildEntry(target.trend, family, parameterVariant),
       exit: {
         stopLossPct,
         takeProfitPct,
         exitOnOppositeSignal: true,
-        maxHoldingBars: [24, 30, 36, 48, 60][riskVariant],
+        maxHoldingBars,
       },
-      risk: {
-        positionSizePct: [5, 8, 10, 12, 15][riskVariant],
-      },
+      risk: { positionSizePct },
     };
 
     return {
