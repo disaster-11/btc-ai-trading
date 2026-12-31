@@ -118,8 +118,9 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
   const models = [...(configured?.length ? configured : [...DEFAULT_GEMINI_RESEARCH_MODELS]), 'gemini-3.8-flash']
     .filter((model) => allowed.has(model));
   const uniqueModels = [...new Set(models)];
-  // One provider request per research step: never fan out failed calls.
-  let orderedModels = uniqueModels.slice(0, 1);
+  // Try the preferred model first, then other configured models sequentially.
+  // Never fan out or retry the same provider request in parallel.
+  let orderedModels = [...uniqueModels];
   try {
     const sql = getDatabase();
     const rows = await sql`
@@ -130,13 +131,13 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
     `;
     const preferred = String(rows[0]?.preferred_model ?? '');
     if (uniqueModels.includes(preferred)) {
-      orderedModels = [preferred];
+      orderedModels = [preferred, ...uniqueModels.filter((model) => model !== preferred)];
     }
   } catch (error) {
     console.warn('[gemini-provider] Could not load cycle model preference; using default order.', error);
   }
 
-  // Respect cooldowns for every model. Never silently switch models.
+  // Respect model-specific cooldowns before attempting sequential failover.
   try {
     const cooldowns = await getGeminiModelCooldowns(cycleId);
     const blocked = new Set(cooldowns.map((item) => item.model));
@@ -226,7 +227,15 @@ export async function requestGeminiWithFallback(
   if (!models.length) throw new Error('사용 가능한 Gemini 연구 모델이 설정되지 않았습니다.');
 
   const errors: string[] = [];
+  // Keep the entire sequential failover chain inside the Vercel route budget.
+  // Each model gets the smaller of its normal timeout and the remaining chain budget.
+  const chainDeadline = Date.now() + Math.min(timeoutMs + 45_000, 165_000);
   for (const model of models) {
+    const remainingChainMs = chainDeadline - Date.now();
+    if (remainingChainMs < 5_000) {
+      errors.push('남은 서버 실행 시간이 부족하여 다음 Gemini 모델 호출을 생략했습니다.');
+      break;
+    }
     const controller = new AbortController();
     let timeout: ReturnType<typeof setTimeout> | null = null;
     let requestLogId: number | null = null;
@@ -241,7 +250,7 @@ export async function requestGeminiWithFallback(
       const modelTimeoutMs = model === 'gemini-3.8-flash'
         ? GEMINI_FLASH_TIMEOUT_MS
         : GEMINI_REASONING_TIMEOUT_MS;
-      const effectiveTimeoutMs = Math.min(timeoutMs, modelTimeoutMs);
+      const effectiveTimeoutMs = Math.min(timeoutMs, modelTimeoutMs, remainingChainMs - 2_000);
       timeout = setTimeout(() => controller.abort(), effectiveTimeoutMs);
       console.info('[gemini-provider] Request started', { cycleId, model, requestLogId, timeoutMs: effectiveTimeoutMs });
       const response = await fetch(
