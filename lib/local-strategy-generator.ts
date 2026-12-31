@@ -247,8 +247,9 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
   const { timeframe, generation, targets, parents, reviewGuidance = [], variantOffset = 0 } = input;
   const reviewText = reviewGuidance.join(' ').toLowerCase();
   const reviewShift =
-    (/(과다 거래|거래 빈도|수수료|거래 비용|overtrading|fees)/i.test(reviewText) ? 2 : 0) +
+    (/(과다 거래|거래 횟수|거래 빈도|수수료|거래 비용|overtrading|fees)/i.test(reviewText) ? 2 : 0) +
     (/(추세 확인|추세 필터|trend confirmation)/i.test(reviewText) ? 1 : 0);
+  const reviewRewardRisk = /(손익비|익절|손절|risk.?reward|r:r|take.?profit)/i.test(reviewText);
 
   return targets.map((target, index) => {
     const parentIndex = parents.length > 0 ? index % parents.length : -1;
@@ -272,7 +273,9 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
       ? 0
       : feedback.excessiveTrading
         ? 4 + ((generation + index + variantOffset) % 2)
-        : (generation * 2 + index + feedbackShift + reviewShift + variantOffset * 3) % 6;
+        : reviewRewardRisk
+          ? (generation + index + variantOffset + 3) % 6
+          : (generation * 2 + index + feedbackShift + reviewShift + variantOffset * 3) % 6;
 
     const direction: StrategySpec['direction'] =
       target.trend === 'UPTREND'
@@ -292,13 +295,14 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
               ? 'PRICE_ACTION'
               : 'TREND_FOLLOWING';
 
-    const maxHoldingBars = [18, 24, 30, 36, 48, 72][riskVariant];
+    const maxHoldingBars = [24, 36, 48, 60, 72, 96][riskVariant];
     const highVolatility = target.volatility === 'HIGH';
     const volatilityRiskMultiplier = highVolatility ? 0.7 : 1;
     const volatilityRangeMultiplier = highVolatility ? 1.2 : 1;
     const positionSizePct = Math.max(1, [4, 6, 8, 10, 12, 15][riskVariant] * volatilityRiskMultiplier);
-    const stopLossPct = Math.min(0.2, [0.008, 0.01, 0.012, 0.015, 0.018, 0.02][riskVariant] * volatilityRangeMultiplier);
-    const takeProfitPct = Math.min(0.2, [0.016, 0.02, 0.024, 0.03, 0.036, 0.045][riskVariant] * volatilityRangeMultiplier);
+    // Expand reward targets while retaining varied stop distances; do not alter pass thresholds.
+    const stopLossPct = Math.min(0.2, [0.008, 0.01, 0.012, 0.015, 0.018, 0.024][riskVariant] * volatilityRangeMultiplier);
+    const takeProfitPct = Math.min(0.2, [0.02, 0.026, 0.03, 0.038, 0.048, 0.054][riskVariant] * volatilityRangeMultiplier);
 
     const feedbackSummary = parent
       ? `이전 후보 ${parent.id}의 TRAIN 지표(PF ${feedback.profitFactor?.toFixed(2) ?? 'N/A'}, 거래 ${feedback.totalTrades ?? 'N/A'}, 수익률 ${feedback.totalReturnPct?.toFixed(2) ?? 'N/A'}%, MDD ${feedback.maxDrawdownPct?.toFixed(2) ?? 'N/A'}%)를 반영했다. 과다 거래·수익성·낙폭 문제와 이전 세대 리뷰를 다음 탐색 가족 및 위험 설정에 반영했다.`
