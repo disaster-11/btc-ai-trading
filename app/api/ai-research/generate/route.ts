@@ -681,16 +681,18 @@ export async function POST(request: NextRequest) {
     }
 
     // Candidate generation is deterministic and does not depend on Gemini uptime.
-    // Gemini remains available to review and explain results in separate research stages.
-    const generated = {
-      candidates: buildLocalStrategyCandidates({
+    // Try multiple exploration offsets so prior-cycle fingerprint collisions do not
+    // silently shrink a six-regime batch. Each target regime is saved at most once.
+    const generatedCandidates = Array.from({ length: 12 }, (_, variantOffset) =>
+      buildLocalStrategyCandidates({
         timeframe: cycle.timeframe as StrategySpec['timeframe'],
         generation,
         targets: expectedRegimeTargets,
         parents: parents.map((parent) => ({ id: parent.id, trainMetrics: parent.train_metrics })),
         reviewGuidance,
+        variantOffset,
       }),
-    };
+    ).flat();
 
     const savedCandidates: Array<{
       id: string;
@@ -704,9 +706,21 @@ export async function POST(request: NextRequest) {
       index: number;
       errors: string[];
     }> = [];
+    const savedTargetKeys = new Set<string>();
+    let attemptedCount = 0;
 
-    for (let index = 0; index < generated.candidates.length; index++) {
-      const rawItem = generated.candidates[index];
+    for (
+      let index = 0;
+      index < generatedCandidates.length && savedCandidates.length < candidateCount;
+      index++
+    ) {
+      attemptedCount += 1;
+      const targetSlot = index % candidateCount;
+      const expectedTargetRegime = expectedRegimeTargets[targetSlot];
+      const targetKey = `${expectedTargetRegime.trend}|${expectedTargetRegime.volatility}`;
+      if (savedTargetKeys.has(targetKey)) continue;
+
+      const rawItem = generatedCandidates[index];
 
       let rawStrategy: unknown = rawItem;
       let parentCandidateId: string | null = null;
@@ -770,7 +784,6 @@ export async function POST(request: NextRequest) {
         continue;
       }
 
-      const expectedTargetRegime = expectedRegimeTargets[index];
       if (
         expectedTargetRegime &&
         (strategy.targetRegime.trend !== expectedTargetRegime.trend ||
@@ -798,23 +811,11 @@ export async function POST(request: NextRequest) {
 
       const normalizedName = strategy.name.trim().toLowerCase();
 
-      if (seenNames.has(normalizedName)) {
-        rejectedCandidates.push({
-          index: index + 1,
-          errors: ['연구 사이클 내 중복된 전략 이름입니다.'],
-        });
-        continue;
-      }
+      if (seenNames.has(normalizedName)) continue;
 
       const fingerprint = strategyFingerprint(strategy);
 
-      if (seenFingerprints.has(fingerprint)) {
-        rejectedCandidates.push({
-          index: index + 1,
-          errors: ['연구 사이클 내 기존 후보와 규칙이 동일합니다.'],
-        });
-        continue;
-      }
+      if (seenFingerprints.has(fingerprint)) continue;
 
       seenNames.add(normalizedName);
       seenFingerprints.add(fingerprint);
@@ -871,6 +872,7 @@ export async function POST(request: NextRequest) {
         generation,
         parentCandidateId,
       });
+      savedTargetKeys.add(targetKey);
     }
 
     if (savedCandidates.length > 0) {
@@ -892,7 +894,8 @@ export async function POST(request: NextRequest) {
           error: '검증 및 중복 검사를 통과한 전략 후보가 없습니다.',
           cycleId,
           generation,
-          generatedCount: generated.candidates.length,
+          generatedCount: generatedCandidates.length,
+          attemptedCount,
           savedCount: 0,
           rejectedCandidates,
         },
@@ -906,7 +909,8 @@ export async function POST(request: NextRequest) {
       cycleId,
       generation,
       requestedCount: candidateCount,
-      generatedCount: generated.candidates.length,
+      generatedCount: savedCandidates.length,
+      attemptedCount,
       savedCount: savedCandidates.length,
       rejectedCount: rejectedCandidates.length,
       candidates: savedCandidates,
