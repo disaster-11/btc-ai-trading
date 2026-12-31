@@ -667,7 +667,7 @@ export async function POST(request: NextRequest) {
         timeframe: cycle.timeframe as StrategySpec['timeframe'],
         generation,
         targets: expectedRegimeTargets,
-        parentCount: parents.length,
+        parents: parents.map((parent) => ({ id: parent.id, trainMetrics: parent.train_metrics })),
       }),
     };
 
