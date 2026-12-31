@@ -130,7 +130,48 @@ export async function POST(request: NextRequest) {
       ORDER BY c.id ASC LIMIT 10
     ` as Array<Record<string, unknown>>;
     if (candidates.length === 0) {
-      return NextResponse.json({ success: true, message: 'WALK-FORWARD 대상 후보가 없거나 모든 적격 후보의 평가가 완료되었습니다.', cycleId, hasMore: false, results: [] });
+      const eligibilityRows = await sql`
+        SELECT
+          COUNT(*) FILTER (WHERE c.status = 'PASSED')::int AS trainPassedCandidates,
+          COUNT(*) FILTER (
+            WHERE c.status = 'PASSED'
+              AND EXISTS (
+                SELECT 1 FROM ai_strategy_evaluations v
+                WHERE v.candidate_id = c.id
+                  AND v.evaluation_stage = 'VALIDATION'
+                  AND v.dataset_role = 'VALIDATION'
+                  AND v.passed = TRUE
+              )
+          )::int AS validationPassedCandidates,
+          COUNT(*) FILTER (
+            WHERE EXISTS (
+              SELECT 1 FROM ai_strategy_evaluations w
+              WHERE w.candidate_id = c.id
+                AND w.evaluation_stage = 'WALK_FORWARD'
+                AND w.dataset_role = 'VALIDATION'
+            )
+          )::int AS alreadyWalkForwardEvaluated
+        FROM ai_strategy_candidates c
+        WHERE c.cycle_id = ${cycleId}
+      `;
+      const eligibility = eligibilityRows[0] ?? {};
+      const validationPassed = Number(eligibility.validationPassedCandidates ?? 0);
+      const message = validationPassed === 0
+        ? 'VALIDATION 통과 후보가 없어 WALK-FORWARD를 실행하지 않았습니다. TRAIN 통과 후보를 VALIDATION에서 다시 통과시키는 것이 다음 단계입니다.'
+        : '모든 VALIDATION 통과 후보의 WALK-FORWARD 평가가 이미 완료되었습니다.';
+      return NextResponse.json({
+        success: true,
+        message,
+        cycleId,
+        hasMore: false,
+        summary: { evaluated: 0, passed: 0, rejected: 0 },
+        eligibility: {
+          trainPassedCandidates: Number(eligibility.trainPassedCandidates ?? 0),
+          validationPassedCandidates: validationPassed,
+          alreadyWalkForwardEvaluated: Number(eligibility.alreadyWalkForwardEvaluated ?? 0),
+        },
+        results: [],
+      });
     }
 
     const candles = await loadCandles(sql, String(cycle.timeframe), requiresSnapshot ? snapshotLatestCandleTime : undefined);
