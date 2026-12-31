@@ -116,7 +116,8 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
   const { timeframe, generation, targets, parentCount } = input;
 
   return targets.map((target, index) => {
-    const variant = (generation + index - 1) % 3;
+    const ruleVariant = (generation + index - 1) % 3;
+    const riskVariant = (generation * 2 + index - 1) % 5;
     const direction: StrategySpec['direction'] =
       target.trend === 'UPTREND'
         ? 'LONG_ONLY'
@@ -126,15 +127,15 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
     const strategyType: StrategySpec['strategyType'] =
       target.trend === 'SIDEWAYS'
         ? 'MEAN_REVERSION'
-        : variant === 1
+        : ruleVariant === 1
           ? 'MOMENTUM'
           : 'TREND_FOLLOWING';
-    const stopLossPct = [0.012, 0.015, 0.018][variant];
-    const takeProfitPct = [0.024, 0.03, 0.036][variant];
+    const stopLossPct = [0.012, 0.015, 0.018, 0.014, 0.02][riskVariant];
+    const takeProfitPct = [0.024, 0.03, 0.036, 0.028, 0.04][riskVariant];
     const strategy: StrategySpec = {
       specVersion: 1,
       name: `LOCAL-G${generation}-${target.trend}-${target.volatility}-V${variant + 1}`,
-      description: `로컬 규칙 엔진이 생성한 ${target.trend}/${target.volatility} 레짐 연구 후보 ${variant + 1}형`,
+      description: `로컬 규칙 엔진이 생성한 ${target.trend}/${target.volatility} 레짐 연구 후보 규칙 ${ruleVariant + 1}/위험 ${riskVariant + 1}형`,
       instrument: 'BTC-USDT',
       timeframe,
       direction,
@@ -145,15 +146,15 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
           ? '하락 레짐에서 이동평균 하방 구조 또는 음의 모멘텀을 이용해 하락 방향 진입을 탐색한다.'
           : '횡보 레짐에서 RSI 과매수·과매도와 평균 이격을 이용한 회귀 진입을 탐색한다.',
       targetRegime: target,
-      entry: buildEntry(target.trend, variant) as StrategySpec['entry'],
+      entry: buildEntry(target.trend, ruleVariant) as StrategySpec['entry'],
       exit: {
         stopLossPct,
         takeProfitPct,
         exitOnOppositeSignal: true,
-        maxHoldingBars: [24, 36, 48][variant],
+        maxHoldingBars: [24, 36, 48, 30, 60][riskVariant],
       },
       risk: {
-        positionSizePct: [8, 10, 12][variant],
+        positionSizePct: [8, 10, 12, 9, 11][riskVariant],
       },
     };
 
