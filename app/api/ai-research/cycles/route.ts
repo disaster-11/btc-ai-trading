@@ -85,7 +85,7 @@ export async function POST(request: NextRequest) {
       candidateCount: 3,
       ...suppliedResearchConfig,
       researchArchitectureVersion: 2,
-      regimeClassifierVersion: 'ema-rsi-atr-v1',
+      regimeClassifierVersion: 'ema-rsi-atr-v2-p75',
       regimeResearch: {
         requiredTargetTrends: ['UPTREND', 'DOWNTREND', 'SIDEWAYS'],
         requiredVolatilityRegimes: ['HIGH', 'NORMAL'],
