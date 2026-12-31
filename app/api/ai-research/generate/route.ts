@@ -710,11 +710,8 @@ export async function POST(request: NextRequest) {
 
       seenFingerprints.add(stableStringify({
         direction: parameters.direction,
-        strategyType: row.strategy_type,
-        entry: normalizeEntryStructure(row.entry_rules),
-        exit: row.exit_rules,
-        risk: parameters.risk,
         targetRegime: parameters.targetRegime ?? null,
+        entry: normalizeEntryStructure(row.entry_rules),
       }));
     }
 
