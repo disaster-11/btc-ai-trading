@@ -84,8 +84,9 @@ export async function POST(request: NextRequest) {
     const researchConfig = {
       ...suppliedResearchConfig,
       candidateCount: 6,
-      researchArchitectureVersion: 6,
+      researchArchitectureVersion: 7,
       strategyGenerationMethod: 'GEMINI_PRIMARY',
+      candidateEvidenceContext: 'ALL_GENERATIONS_TRAIN_AND_VALIDATION',
       localTemplateFallback: false,
       regimeClassifierVersion: 'ema-rsi-atr-v2-p75',
       regimeResearch: {
