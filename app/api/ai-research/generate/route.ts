@@ -206,6 +206,12 @@ function buildSystemInstruction(
 27. 같은 세대의 후보들은 가능한 한 서로 다른 trend 레짐을 선택한다.
 28. 이전 세대에서 이미 충분히 탐색한 레짐보다 아직 탐색하지 않은 UPTREND, DOWNTREND, SIDEWAYS를 우선한다.
 29. volatility는 HIGH와 NORMAL을 모두 탐색하되, 근거 없이 HIGH만 반복하지 않는다.
+30. 모든 진입 조건의 left와 right는 반드시 피연산자 객체여야 한다.
+31. 피연산자의 type은 "FIELD" 또는 "NUMBER" 두 값만 허용한다. "INDICATOR", "VALUE", "CONSTANT", "PERCENT" 등 다른 type을 절대 사용하지 않는다.
+32. FIELD 피연산자는 {"type":"FIELD","value":"close"}처럼 허용 필드 목록 중 하나를 value로 사용한다.
+33. NUMBER 피연산자는 {"type":"NUMBER","value":50}처럼 value에 따옴표 없는 JSON 숫자를 사용한다.
+34. 비교 기준이 숫자 임계값이면 반드시 NUMBER를 사용하고, 지표나 가격 필드끼리 비교할 때만 FIELD를 사용한다.
+35. 각 조건은 {"left":{"type":"FIELD","value":"rsi_14"},"operator":"LT","right":{"type":"NUMBER","value":30}} 형식을 따른다.
 
 이전 세대까지 사용된 목표 레짐:
 ${JSON.stringify(existingRegimeTargets)}

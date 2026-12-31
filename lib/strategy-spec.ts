@@ -228,8 +228,11 @@ function validateOperand(
     return true;
   }
 
+  const receivedType = typeof value.type === 'string'
+    ? value.type.slice(0, 40)
+    : String(value.type);
   errors.push(
-    `${location}: type은 FIELD 또는 NUMBER만 허용됩니다.`,
+    `${location}: type은 FIELD 또는 NUMBER만 허용됩니다. 받은 type: ${receivedType}`,
   );
 
   return false;
