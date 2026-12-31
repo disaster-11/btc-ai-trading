@@ -16,7 +16,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
-const MAX_CANDIDATES = 6;
+const MAX_CANDIDATES = 30;
 const MAX_GENERATION = 5;
 
 type ResearchCycle = {
