@@ -310,7 +310,7 @@ ${baseRules}
 3. 실패한 접근과 다른 시장 원리, 지표 조합 또는 진입 구조를 사용해 새로운 전략을 설계한다.
 4. 후보끼리 서로 다른 전략 유형이나 진입 논리를 사용해 탐색 범위를 넓힌다.
 5. 과도한 조건 추가와 지나친 파라미터 최적화를 피한다.
-6. parentIndex는 같은 targetRegime의 참고 후보를 실제로 활용한 경우에만 포함한다. 다른 레짐의 부모를 억지로 연결하지 말고, 같은 레짐의 적합한 부모가 없으면 parentIndex를 생략한다.
+6. 이전 세대의 후보는 실패 원인 분석용 참고 자료다. TRAIN 통과 부모가 없으므로 parentIndex는 생략하고 독립적인 신규 가설을 만든다.
 7. TRAIN 결과는 과거 데이터의 참고 정보일 뿐 미래 성과를 보장하지 않는다.
 8. VALIDATION 및 TEST 결과는 제공되지 않으며 추측해서는 안 된다.
 9. 모든 후보는 현재 연구의 동일한 instrument와 timeframe을 사용한다.
@@ -924,6 +924,9 @@ export async function POST(request: NextRequest) {
       }
 
       const strategy = validation.strategy;
+      const parentTargetRegime = item.parentIndex !== undefined
+        ? parents[Number(item.parentIndex) - 1]?.parameters.targetRegime
+        : null;
 
       if (!strategy.targetRegime) {
         rejectedCandidates.push({
@@ -936,8 +939,9 @@ export async function POST(request: NextRequest) {
       if (
         item.parentIndex !== undefined &&
         (!parents[Number(item.parentIndex) - 1]?.train_passed ||
-          parents[Number(item.parentIndex) - 1]?.parameters.targetRegime?.trend !== strategy.targetRegime.trend ||
-          parents[Number(item.parentIndex) - 1]?.parameters.targetRegime?.volatility !== strategy.targetRegime.volatility)
+          !isRecord(parentTargetRegime) ||
+          parentTargetRegime.trend !== strategy.targetRegime.trend ||
+          parentTargetRegime.volatility !== strategy.targetRegime.volatility)
       ) {
         rejectedCandidates.push({
           index: index + 1,
