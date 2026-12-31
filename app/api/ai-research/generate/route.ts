@@ -168,6 +168,18 @@ function buildSystemInstruction(
     return isRecord(parameters.targetRegime) ? parameters.targetRegime : null;
   }).filter((item) => item !== null);
 
+  const existingStrategyProfiles = existingRows.map((row) => {
+    const parameters = isRecord(row.parameters) ? row.parameters : {};
+    const targetRegime = isRecord(parameters.targetRegime) ? parameters.targetRegime : null;
+    return {
+      strategyName: String(row.strategy_name ?? ''),
+      strategyType: String(row.strategy_type ?? ''),
+      direction: String(parameters.direction ?? ''),
+      targetRegime,
+      entry: isRecord(row.entry_rules) ? row.entry_rules : {},
+    };
+  });
+
   const baseRules = `
 너는 BTC-USDT 자동매매 전략을 연구하는 퀀트 전략 연구 AI다.
 
@@ -223,6 +235,9 @@ ${JSON.stringify(marketRegimeDistribution)}
 이전 세대까지 사용된 목표 레짐:
 ${JSON.stringify(existingRegimeTargets)}
 
+이전 세대까지 생성된 전략의 유형·방향·진입 구조:
+${JSON.stringify(existingStrategyProfiles)}
+
 이전 세대 Gemini 리뷰 지침:
 ${JSON.stringify(reviewGuidance)}
 
@@ -237,13 +252,17 @@ ${JSON.stringify(researchHistory)}
 - 이미 검증된 UPTREND/HIGH 전략을 다른 레짐에 억지로 복제하지 말고, 각 목표 레짐의 과거 실패 원인을 직접 반영한다.
 - 모든 레짐을 계속 탐색하되, 검증되지 않은 레짐을 성공한 것처럼 보고하지 않는다.
 - 독립 TEST 결과는 후보 생성, 프롬프트, 파라미터 선택, 세대 리뷰에 절대 포함하거나 사용하지 않는다. TEST는 최종 잠금 평가이며 연구 방향을 조정하는 피드백 데이터가 아니다.
-- 같은 목표 레짐의 후보라도 전략 유형과 진입 메커니즘을 분리한다. 동일 레짐에서 같은 strategyType 또는 사실상 같은 조건 조합을 반복하지 않는다.
+- 같은 목표 레짐의 후보라도 전략 유형과 진입 메커니즘을 분리한다. 동일 레짐에서 이전 세대에 사용한 strategyType을 가능한 한 재사용하지 않는다. 단, 다른 유형이 해당 레짐에 부적합하다면 억지로 유형을 바꾸지 말고 진입 메커니즘과 시장 가설을 실질적으로 다르게 만든다.
+- 기존 전략과의 중복은 이름이 아니라 targetRegime, direction, strategyType, entry 조건의 구조로 판단한다. 숫자 임계값만 바꾼 유사 전략은 새 후보로 간주하지 않는다.
+- 각 레짐별로 기존에 실패한 전략 유형과 진입 구조를 명시적으로 피하고, 아직 시도하지 않은 합리적인 접근을 우선한다.
 - 여섯 후보의 전략 유형은 가능한 한 서로 다르게 배치한다. 같은 유형을 반복해야 한다면 서로 다른 시장 가설과 진입·청산 메커니즘을 명시한다.
 - UPTREND/HIGH에서는 단순 EMA·MACD·RSI·거래량 돌파 조합만 반복하지 말고, 추세 지속, 돌파 후 눌림목, 변동성 확장 후 재진입 등 서로 다른 가설을 탐색한다.
 - DOWNTREND에서는 SHORT_ONLY를 우선 검토하고, 하락 추세 지속과 반등 실패를 구분한다. 단순히 상승 전략의 방향만 뒤집은 복제는 금지한다.
 - SIDEWAYS에서는 추세 추종·모멘텀 돌파를 기본값으로 사용하지 않는다. 범위 경계 반전, 평균 회귀, 변동성 수축 후 확인 진입 등 횡보장 구조에 맞는 가설을 우선한다.
 - 각 후보의 hypothesis에는 목표 레짐에서 해당 진입 메커니즘이 유효할 것으로 보는 시장 미시구조상의 이유와 무효화 조건을 함께 적는다.
 - 조건을 많이 추가해 과거 데이터에 맞추지 않는다. 후보당 핵심 진입 조건은 간결하게 유지하고, 신호의 독립적인 근거가 없는 지표 중복을 피한다.
+- 모든 후보는 목표 레짐에 맞는 독립적인 가설을 가져야 한다. 특정 레짐에서 과거 후보가 모두 실패했다면 기존 전략을 단순 변형하지 말고 시장 구조에 기반한 다른 전략군을 탐색한다.
+- 연구 후보 수량을 채우기 위해 무의미한 조건이나 거래 빈도가 지나치게 낮은 전략을 만들지 않는다. 거래 표본을 확보할 수 있는 합리적인 진입 빈도를 고려하되, 검증 기준을 맞추기 위해 임의로 조건을 완화하지 않는다.
 
 이번 세대에서 후보별로 반드시 적용할 목표 레짐:
 ${JSON.stringify(expectedRegimeTargets.map((target, index) => ({ candidateIndex: index + 1, targetRegime: target })))}
@@ -995,7 +1014,7 @@ export async function POST(request: NextRequest) {
         specVersion: strategy.specVersion,
         generationSource: 'GEMINI',
         generationModel: geminiResponse.model,
-        generationPromptVersion: 4,
+        generationPromptVersion: 5,
         description: strategy.description,
         direction: strategy.direction,
         timeframe: strategy.timeframe,
