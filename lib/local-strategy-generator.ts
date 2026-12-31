@@ -155,35 +155,23 @@ function buildSidewaysEntry(variant: number): StrategyEntryRules {
   const longThreshold = [28, 32, 36, 30, 34, 38][variant % 6];
   const shortThreshold = [72, 68, 64, 70, 66, 62][variant % 6];
   const longConditions: StrategyCondition[][] = [
-    [
-      condition(field('rsi_14'), 'LTE', number(longThreshold)),
-      condition(field('close'), 'LT', field('ema_20')),
-    ],
-    [
-      condition(field('rsi_14'), 'LTE', number(longThreshold)),
-      condition(field('return_3'), 'LT', number(-0.006)),
-    ],
-    [
-      condition(field('close'), 'LT', field('ema_50')),
-      condition(field('macd_histogram'), 'CROSS_ABOVE', number(0)),
-    ],
+    [condition(field('rsi_14'), 'LTE', number(longThreshold)), condition(field('close'), 'LT', field('ema_20'))],
+    [condition(field('rsi_14'), 'LTE', number(longThreshold)), condition(field('return_3'), 'LT', number(-0.006))],
+    [condition(field('close'), 'LT', field('ema_50')), condition(field('macd_histogram'), 'CROSS_ABOVE', number(0))],
+    [condition(field('rsi_14'), 'LTE', number(longThreshold)), condition(field('macd_histogram'), 'CROSS_ABOVE', number(0))],
+    [condition(field('return_6'), 'LT', number(-0.012)), condition(field('rsi_14'), 'LTE', number(longThreshold + 3))],
+    [condition(field('close'), 'LT', field('ema_20')), condition(field('macd'), 'GT', field('macd_signal')), condition(field('rsi_14'), 'LTE', number(42))],
   ];
   const shortConditions: StrategyCondition[][] = [
-    [
-      condition(field('rsi_14'), 'GTE', number(shortThreshold)),
-      condition(field('close'), 'GT', field('ema_20')),
-    ],
-    [
-      condition(field('rsi_14'), 'GTE', number(shortThreshold)),
-      condition(field('return_3'), 'GT', number(0.006)),
-    ],
-    [
-      condition(field('close'), 'GT', field('ema_50')),
-      condition(field('macd_histogram'), 'CROSS_BELOW', number(0)),
-    ],
+    [condition(field('rsi_14'), 'GTE', number(shortThreshold)), condition(field('close'), 'GT', field('ema_20'))],
+    [condition(field('rsi_14'), 'GTE', number(shortThreshold)), condition(field('return_3'), 'GT', number(0.006))],
+    [condition(field('close'), 'GT', field('ema_50')), condition(field('macd_histogram'), 'CROSS_BELOW', number(0))],
+    [condition(field('rsi_14'), 'GTE', number(shortThreshold)), condition(field('macd_histogram'), 'CROSS_BELOW', number(0))],
+    [condition(field('return_6'), 'GT', number(0.012)), condition(field('rsi_14'), 'GTE', number(shortThreshold - 3))],
+    [condition(field('close'), 'GT', field('ema_20')), condition(field('macd'), 'LT', field('macd_signal')), condition(field('rsi_14'), 'GTE', number(58))],
   ];
 
-  const sideIndex = variant % 3;
+  const sideIndex = variant % 6;
   return {
     long: { logic: 'ALL', conditions: longConditions[sideIndex] },
     short: { logic: 'ALL', conditions: shortConditions[sideIndex] },
@@ -256,7 +244,7 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
 
     const familyIndex = (generation - 1 + index + feedbackShift) % 6;
     const family = getEntryFamily(target.trend, familyIndex);
-    const parameterVariant = (generation + index + feedbackShift) % 3;
+    const parameterVariant = (generation * 2 + index + feedbackShift) % 6;
 
     const riskVariant = feedback.excessiveDrawdown
       ? 0
