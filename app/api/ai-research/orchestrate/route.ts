@@ -455,8 +455,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // One compact Gemini review per generation; the endpoint reuses persisted reviews.
-    await callInternalApi(origin, '/api/ai-research/review', { cycleId, generation });
+    // Gemini review is advisory: provider outages must not block deterministic research.
+    let generationReviewStatus: 'COMPLETED' | 'UNAVAILABLE' = 'COMPLETED';
+    try {
+      await callInternalApi(origin, '/api/ai-research/review', { cycleId, generation });
+    } catch (reviewError) {
+      generationReviewStatus = 'UNAVAILABLE';
+      console.warn(
+        '[ai-research] Optional Gemini review unavailable; continuing research.',
+        reviewError instanceof Error ? reviewError.message : 'Unknown error',
+      );
+    }
 
     if (generation < maxGenerations) {
       const nextGeneration = generation + 1;
@@ -484,6 +493,7 @@ export async function POST(request: NextRequest) {
         completedGeneration: generation,
         currentGeneration: nextGeneration,
         nextStep: 'GENERATE',
+        generationReviewStatus,
         status: 'RUNNING',
       });
     }
@@ -530,6 +540,7 @@ export async function POST(request: NextRequest) {
       completedGeneration: generation,
       status: 'COMPLETED',
       nextStep: 'FINAL_TEST_REVIEW',
+      generationReviewStatus,
     });
   } catch (error) {
     console.error(

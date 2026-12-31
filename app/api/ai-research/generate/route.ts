@@ -1,7 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
-import { extractGeminiFinalText, requestGeminiWithFallback } from '../../../../lib/gemini-provider';
+import { buildLocalStrategyCandidates } from '../../../../lib/local-strategy-generator';
 import {
   STRATEGY_SPEC_VERSION,
   validateStrategySpec,
@@ -370,18 +370,6 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-
-    if (!apiKey) {
-      return jsonResponse(
-        {
-          success: false,
-          error: 'Gemini API 키가 등록되지 않았습니다.',
-        },
-        500,
-      );
-    }
-
     let body: unknown;
 
     try {
@@ -672,106 +660,16 @@ export async function POST(request: NextRequest) {
 
     const expectedRegimeTargets = getGenerationRegimeTargets(generation, candidateCount);
 
-    let systemInstruction = buildSystemInstruction(
-      cycle.timeframe,
-      candidateCount,
-      generation,
-      expectedRegimeTargets,
-      parents,
-      existingRows as Array<Record<string, unknown>>,
-    );
-
-    if (generation > 1) {
-      await sql`
-        CREATE TABLE IF NOT EXISTS ai_research_generation_reviews (
-          cycle_id TEXT NOT NULL,
-          generation INTEGER NOT NULL,
-          review JSONB NOT NULL,
-          compact_input JSONB NOT NULL,
-          model TEXT NOT NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          PRIMARY KEY (cycle_id, generation)
-        )
-      `;
-      const priorReviewRows = await sql`
-        SELECT review
-        FROM ai_research_generation_reviews
-        WHERE cycle_id = ${cycleId}
-          AND generation = ${generation - 1}
-        LIMIT 1
-      `;
-      if (priorReviewRows.length > 0) {
-        systemInstruction += `
-
-이전 세대 Gemini 종합 평가(압축본):
-${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
-
-위 평가의 개선 지시를 참고하되, 맹목적으로 따르지 말고 전략 규칙과 백테스트 근거에 맞는 후보를 생성하라.
-`;
-      }
-    }
-
-    await sql`
-      UPDATE ai_research_cycles
-      SET
-        status = 'RUNNING',
-        started_at = COALESCE(started_at, NOW())
-      WHERE id = ${cycleId}
-    `;
-
-    const requestPayload = {
-      systemInstruction: {
-        parts: [{ text: systemInstruction }],
-      },
-      contents: [
-        {
-          role: 'user',
-          parts: [{
-            text:
-              `BTC-USDT ${cycle.timeframe} ${generation}세대 전략 후보 ` +
-              `${candidateCount}개를 생성해라. JSON 출력 규칙을 지켜라.`,
-          }],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        // Keep each generation compact; the model should return two valid candidates, not spend the budget on extended reasoning.
-        maxOutputTokens: 8192,
-        thinkingConfig: { thinkingLevel: 'MINIMAL' },
-        temperature: generation === 1 ? 0.8 : 0.7,
-      },
+    // Candidate generation is deterministic and does not depend on Gemini uptime.
+    // Gemini remains available to review and explain results in separate research stages.
+    const generated = {
+      candidates: buildLocalStrategyCandidates({
+        timeframe: cycle.timeframe as StrategySpec['timeframe'],
+        generation,
+        targets: expectedRegimeTargets,
+        parentCount: parents.length,
+      }),
     };
-
-    const geminiResponse = await requestGeminiWithFallback(
-      apiKey,
-      requestPayload,
-      cycleId,
-    );
-    const responseText = geminiResponse.responseText;
-
-    const extracted = extractGeminiFinalText(responseText);
-    const generatedText = extracted.text;
-    if (!generatedText) {
-      throw new Error('Gemini가 최종 전략 후보 텍스트를 반환하지 않았습니다: ' + JSON.stringify(extracted.diagnostic).slice(0, 900));
-    }
-
-    const jsonText = extractJson(generatedText);
-
-    if (!jsonText) {
-      throw new Error('Gemini 전략 결과가 올바른 JSON 형식이 아닙니다.');
-    }
-
-    const generated = JSON.parse(jsonText) as {
-      candidates?: unknown[];
-    };
-
-    if (!Array.isArray(generated.candidates)) {
-      throw new Error('전략 후보 배열이 존재하지 않습니다.');
-    }
-
-    if (generated.candidates.length !== candidateCount) {
-      throw new Error(`Gemini 후보 수가 연구 계획과 다릅니다. 기대 ${candidateCount}개, 실제 ${generated.candidates.length}개`);
-    }
 
     const savedCandidates: Array<{
       id: string;
@@ -982,6 +880,7 @@ ${JSON.stringify(priorReviewRows[0].review).slice(0, 5000)}
       rejectedCount: rejectedCandidates.length,
       candidates: savedCandidates,
       rejectedCandidates,
+      generationEngine: 'LOCAL_DETERMINISTIC',
       status: 'RUNNING',
     });
   } catch (error) {
