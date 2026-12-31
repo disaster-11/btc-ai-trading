@@ -158,7 +158,7 @@ function buildSystemInstruction(
   generation: number,
   expectedRegimeTargets: Array<{ trend: string; volatility: string }>,
   parents: ParentCandidate[],
-  existingRows: Array<Record<string, unknown>>[],
+  existingRows: Array<Record<string, unknown>>,
   reviewGuidance: string[],
 ): string {
   const existingRegimeTargets = existingRows.map((row) => {
