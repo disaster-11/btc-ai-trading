@@ -79,13 +79,22 @@ async function callInternalApi(
   }
 
   if (!result.ok || data.success !== true) {
-    throw new Error(
+    const baseError =
       typeof data.error === 'string'
         ? data.error
         : typeof data.message === 'string'
           ? data.message
-          : `${path} 요청에 실패했습니다. HTTP ${result.status}`,
-    );
+          : `${path} 요청에 실패했습니다. HTTP ${result.status}`;
+
+    // Preserve candidate-level validation diagnostics for persisted run errors.
+    const rejectedCandidates = Array.isArray(data.rejectedCandidates)
+      ? data.rejectedCandidates
+      : [];
+    const diagnostic = rejectedCandidates.length > 0
+      ? ' 후보 탈락 상세: ' + JSON.stringify(rejectedCandidates).slice(0, 1400)
+      : '';
+
+    throw new Error((baseError + diagnostic).slice(0, 2000));
   }
 
   return data;
