@@ -161,6 +161,7 @@ function buildSystemInstruction(
   existingRows: Array<Record<string, unknown>>,
   reviewGuidance: string[],
   marketRegimeDistribution: Array<Record<string, unknown>>,
+  researchHistory: Array<Record<string, unknown>>,
 ): string {
   const existingRegimeTargets = existingRows.map((row) => {
     const parameters = isRecord(row.parameters) ? row.parameters : {};
@@ -224,6 +225,17 @@ ${JSON.stringify(existingRegimeTargets)}
 
 이전 세대 Gemini 리뷰 지침:
 ${JSON.stringify(reviewGuidance)}
+
+전체 세대 후보의 실제 평가 이력(레짐별 TRAIN/VALIDATION 결과):
+${JSON.stringify(researchHistory)}
+
+평가 이력을 해석할 때 반드시 지킬 원칙:
+- TRAIN 통과는 VALIDATION 통과를 의미하지 않는다.
+- 한 레짐에서 성공한 전략을 다른 레짐의 성공 근거로 일반화하지 않는다.
+- VALIDATION 통과 후보가 없는 레짐은 아직 전략을 확보하지 못한 공백으로 취급한다.
+- 실패한 레짐은 숫자만 미세 조정하지 말고 진입 논리 또는 전략 유형을 바꿔 새로운 가설을 제시한다.
+- 이미 검증된 UPTREND/HIGH 전략을 다른 레짐에 억지로 복제하지 말고, 각 목표 레짐의 과거 실패 원인을 직접 반영한다.
+- 모든 레짐을 계속 탐색하되, 검증되지 않은 레짐을 성공한 것처럼 보고하지 않는다.
 
 이번 세대에서 후보별로 반드시 적용할 목표 레짐:
 ${JSON.stringify(expectedRegimeTargets.map((target, index) => ({ candidateIndex: index + 1, targetRegime: target })))}
@@ -503,8 +515,7 @@ export async function POST(request: NextRequest) {
     const config =
       isRecord(cycle.research_config) ? cycle.research_config : {};
 
-    // One complete batch covers all six trend/volatility combinations.
-    // Candidate generation is deterministic/local and does not consume Gemini quota.
+    // One complete Gemini batch covers all six trend/volatility combinations.
     const candidateCount = MAX_CANDIDATES;
 
     let parents: ParentCandidate[] = [];
@@ -665,6 +676,59 @@ export async function POST(request: NextRequest) {
 
     const expectedRegimeTargets = getGenerationRegimeTargets(generation, candidateCount);
 
+    // Preserve evidence from every prior candidate, not only TRAIN-passing parents.
+    // This prevents a successful candidate in one regime from hiding failure data
+    // for other regimes when Gemini proposes the next generation.
+    const historyRows = generation > 1 ? await sql`
+      SELECT
+        c.generation,
+        c.strategy_name,
+        c.strategy_type,
+        c.parameters->'targetRegime' AS target_regime,
+        COALESCE(train.metrics, '{}'::jsonb) AS train_metrics,
+        COALESCE(train.passed, FALSE) AS train_passed,
+        train.rejection_reason AS train_rejection_reason,
+        COALESCE(validation.metrics, '{}'::jsonb) AS validation_metrics,
+        validation.passed AS validation_passed,
+        validation.rejection_reason AS validation_rejection_reason
+      FROM ai_strategy_candidates c
+      LEFT JOIN LATERAL (
+        SELECT metrics, passed, rejection_reason
+        FROM ai_strategy_evaluations
+        WHERE candidate_id = c.id
+          AND dataset_role = 'TRAIN'
+          AND evaluation_stage = 'TRAINING'
+        ORDER BY created_at DESC
+        LIMIT 1
+      ) train ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT metrics, passed, rejection_reason
+        FROM ai_strategy_evaluations
+        WHERE candidate_id = c.id
+          AND dataset_role = 'VALIDATION'
+          AND evaluation_stage = 'VALIDATION'
+        ORDER BY created_at DESC
+        LIMIT 1
+      ) validation ON TRUE
+      WHERE c.cycle_id = ${cycleId}
+        AND c.generation < ${generation}
+      ORDER BY c.generation ASC, c.id ASC
+      LIMIT 60
+    ` : [];
+
+    const researchHistory = historyRows.map((row) => ({
+      generation: Number(row.generation),
+      strategyName: String(row.strategy_name),
+      strategyType: String(row.strategy_type),
+      targetRegime: isRecord(row.target_regime) ? row.target_regime : null,
+      trainPassed: row.train_passed === true,
+      trainMetrics: isRecord(row.train_metrics) ? compactMetrics(row.train_metrics) : {},
+      trainRejectionReason: row.train_rejection_reason ? String(row.train_rejection_reason).slice(0, 300) : null,
+      validationPassed: typeof row.validation_passed === 'boolean' ? row.validation_passed : null,
+      validationMetrics: isRecord(row.validation_metrics) ? compactMetrics(row.validation_metrics) : {},
+      validationRejectionReason: row.validation_rejection_reason ? String(row.validation_rejection_reason).slice(0, 300) : null,
+    }));
+
     let reviewGuidance: string[] = [];
     if (generation > 1) {
       try {
@@ -732,6 +796,7 @@ export async function POST(request: NextRequest) {
       existingRows,
       reviewGuidance,
       marketRegimeDistribution,
+      researchHistory,
     );
 
     const geminiResponse = await requestGeminiWithFallback(
@@ -814,9 +879,8 @@ export async function POST(request: NextRequest) {
       let rawStrategy: unknown = rawItem;
       let parentCandidateId: string | null = null;
 
-      // The local generator always wraps the StrategySpec in { strategy }.
-      // Unwrap it for every generation; parent lineage is optional when no
-      // TRAIN-passing parent exists (for example, after a fully rejected run).
+      // Gemini may wrap the StrategySpec in { strategy } and include parent lineage.
+      // Parent lineage remains optional when no TRAIN-passing parent exists.
       if (!isRecord(rawItem)) {
         rejectedCandidates.push({
           index: index + 1,
@@ -913,7 +977,7 @@ export async function POST(request: NextRequest) {
         specVersion: strategy.specVersion,
         generationSource: 'GEMINI',
         generationModel: geminiResponse.model,
-        generationPromptVersion: 2,
+        generationPromptVersion: 3,
         description: strategy.description,
         direction: strategy.direction,
         timeframe: strategy.timeframe,
