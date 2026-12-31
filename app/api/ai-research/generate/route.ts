@@ -656,6 +656,30 @@ export async function POST(request: NextRequest) {
 
     const expectedRegimeTargets = getGenerationRegimeTargets(generation, candidateCount);
 
+    let reviewGuidance: string[] = [];
+    if (generation > 1) {
+      try {
+        const reviewRows = await sql`
+          SELECT review
+          FROM ai_research_generation_reviews
+          WHERE cycle_id = ${cycleId}
+            AND generation = ${generation - 1}
+          LIMIT 1
+        `;
+        const previousReview = reviewRows[0]?.review;
+        if (isRecord(previousReview) && Array.isArray(previousReview.nextGeneration)) {
+          reviewGuidance = previousReview.nextGeneration
+            .filter((item): item is string => typeof item === 'string')
+            .slice(0, 8);
+        }
+      } catch (error) {
+        console.warn(
+          '[ai-research-generate] Previous generation review unavailable:',
+          error instanceof Error ? error.message : 'Unknown error',
+        );
+      }
+    }
+
     // Candidate generation is deterministic and does not depend on Gemini uptime.
     // Gemini remains available to review and explain results in separate research stages.
     const generated = {
@@ -664,6 +688,7 @@ export async function POST(request: NextRequest) {
         generation,
         targets: expectedRegimeTargets,
         parents: parents.map((parent) => ({ id: parent.id, trainMetrics: parent.train_metrics })),
+        reviewGuidance,
       }),
     };
 
