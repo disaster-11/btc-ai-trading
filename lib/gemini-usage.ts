@@ -215,7 +215,7 @@ async function backfillGeminiModelCooldownsFromLogs(cycleId: string): Promise<vo
             THEN 'Google 무료 일일 한도 초과(과거 요청 기록 복원)'
           WHEN error_message ~* '(응답 시간이 초과|timed.?out|AbortError|ECONNRESET|fetch failed)'
             THEN 'Gemini 응답 시간 초과 또는 네트워크 오류(과거 요청 기록 복원)'
-          WHEN http_status IN (502, 503)
+          WHEN http_status IN (502, 503, 504)
             THEN 'Gemini 서버 혼잡(과거 요청 기록 복원)'
           ELSE NULL
         END AS reason,
@@ -223,9 +223,9 @@ async function backfillGeminiModelCooldownsFromLogs(cycleId: string): Promise<vo
           WHEN http_status = 429 AND error_message ~* '(free.?tier|generate_content_free_tier_requests|per.?day|daily|quota exceeded)'
             THEN failed_at + INTERVAL '24 hours'
           WHEN error_message ~* '(응답 시간이 초과|timed.?out|AbortError|ECONNRESET|fetch failed)'
+            THEN failed_at + INTERVAL '10 minutes'
+          WHEN http_status IN (502, 503, 504)
             THEN failed_at + INTERVAL '5 minutes'
-          WHEN http_status IN (502, 503)
-            THEN failed_at + INTERVAL '2 minutes'
           ELSE NULL
         END AS cooldown_until,
         (http_status = 429 AND error_message ~* '(free.?tier|generate_content_free_tier_requests|per.?day|daily|quota exceeded)') AS daily_quota
