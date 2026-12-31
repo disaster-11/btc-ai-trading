@@ -880,6 +880,7 @@ export async function POST(request: NextRequest) {
       rejectedCount: rejectedCandidates.length,
       candidates: savedCandidates,
       rejectedCandidates,
+      generationEngine: 'LOCAL_DETERMINISTIC',
       status: 'RUNNING',
     });
   } catch (error) {
