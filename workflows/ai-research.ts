@@ -238,6 +238,8 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
       });
     }
 
+    consecutiveTransportFailures = 0;
+
     if (result.data.status === 'COMPLETED') {
       return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId });
     }
