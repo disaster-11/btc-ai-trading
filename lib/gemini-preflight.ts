@@ -91,7 +91,10 @@ export async function getGeminiResearchPreflight(
   const warnings: string[] = [];
   const apiKeyConfigured = Boolean(process.env.GEMINI_API_KEY);
 
-  if (!run) blockers.push('연구 실행 정보(ai_research_runs)를 찾을 수 없습니다.');
+  // A newly created cycle legitimately has no ai_research_runs row yet.
+  // The background workflow creates that row when it initializes the first generation.
+  // Only treat a missing run as an error after the cycle has left CREATED.
+  if (!run && cycleStatus !== 'CREATED') blockers.push('연구 실행 정보(ai_research_runs)를 찾을 수 없습니다.');
   if (['COMPLETED', 'FAILED'].includes(runStatus) || ['COMPLETED', 'FAILED'].includes(cycleStatus)) {
     blockers.push('이미 완료되었거나 실패로 종료된 연구입니다.');
   }
