@@ -5,6 +5,8 @@ export const DEFAULT_GEMINI_RESEARCH_MODELS = [
   'gemini-helium',
   'gemini-4-hydrogen',
   'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
 ] as const;
 
 // The previous 70s reasoning / 25s Flash caps were shorter than observed healthy
