@@ -10,10 +10,10 @@ export const DEFAULT_GEMINI_RESEARCH_MODELS = [
 // The previous 70s reasoning / 25s Flash caps were shorter than observed healthy
 // responses (Helium completed in ~47s). Allow headroom while staying below the
 // 180s API route budget. Flash is faster but can still exceed 25s on busy runs.
-const GEMINI_REASONING_TIMEOUT_MS = 110_000;
-const GEMINI_FLASH_TIMEOUT_MS = 45_000;
+const GEMINI_REASONING_TIMEOUT_MS = 140_000;
+const GEMINI_FLASH_TIMEOUT_MS = 60_000;
 const GEMINI_TRANSIENT_COOLDOWN_MS = 2 * 60_000;
-const GEMINI_TIMEOUT_COOLDOWN_MS = 3 * 60_000;
+const GEMINI_TIMEOUT_COOLDOWN_MS = 5 * 60_000;
 
 export type GeminiRequestResult = {
   responseText: string;
