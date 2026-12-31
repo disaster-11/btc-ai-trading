@@ -105,23 +105,28 @@ function stableStringify(value: unknown): string {
 }
 
 function normalizeEntryStructure(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(normalizeEntryStructure);
+  if (Array.isArray(value)) {
+    const normalized = value.map(normalizeEntryStructure);
+    // Conditions inside ALL/ANY groups are order-independent.
+    return normalized.sort((a, b) => stableStringify(a).localeCompare(stableStringify(b)));
+  }
   if (!isRecord(value)) return value;
   if (value.type === 'NUMBER') return { type: 'NUMBER' };
   return Object.fromEntries(
-    Object.entries(value).map(([key, child]) => [key, normalizeEntryStructure(child)]),
+    Object.entries(value)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, child]) => [key, normalizeEntryStructure(child)]),
   );
 }
 
 function strategyFingerprint(strategy: StrategySpec): string {
+  // A new name, strategy label, numeric threshold, stop/target, or holding
+  // period does not create a new entry hypothesis. Keep the structural
+  // identity focused on regime, direction and the actual entry logic.
   return stableStringify({
     direction: strategy.direction,
-    strategyType: strategy.strategyType,
     targetRegime: strategy.targetRegime ?? null,
-    // Threshold-only edits are not a new strategy hypothesis.
     entry: normalizeEntryStructure(strategy.entry),
-    exit: strategy.exit,
-    risk: strategy.risk,
   });
 }
 
@@ -263,7 +268,7 @@ ${JSON.stringify(researchHistory)}
 - 모든 레짐을 계속 탐색하되, 검증되지 않은 레짐을 성공한 것처럼 보고하지 않는다.
 - 독립 TEST 결과는 후보 생성, 프롬프트, 파라미터 선택, 세대 리뷰에 절대 포함하거나 사용하지 않는다. TEST는 최종 잠금 평가이며 연구 방향을 조정하는 피드백 데이터가 아니다.
 - 같은 목표 레짐의 후보라도 전략 유형과 진입 메커니즘을 분리한다. 동일 레짐에서 이전 세대에 사용한 strategyType을 가능한 한 재사용하지 않는다. 단, 다른 유형이 해당 레짐에 부적합하다면 억지로 유형을 바꾸지 말고 진입 메커니즘과 시장 가설을 실질적으로 다르게 만든다.
-- 기존 전략과의 중복은 이름이 아니라 targetRegime, direction, strategyType, entry 조건의 구조로 판단한다. 숫자 임계값만 바꾼 유사 전략은 새 후보로 간주하지 않는다.
+- 기존 전략과의 중복은 이름이나 strategyType 라벨이 아니라 targetRegime, direction, entry 조건의 구조로 판단한다. RSI·가격·거래량 등 숫자 임계값, stop-loss/take-profit, 보유 기간, 전략 이름, strategyType 라벨만 바꾼 후보는 새 진입 가설로 간주하지 않는다.
 - 각 레짐별로 기존에 실패한 전략 유형과 진입 구조를 명시적으로 피하고, 아직 시도하지 않은 합리적인 접근을 우선한다.
 - 여섯 후보의 전략 유형은 가능한 한 서로 다르게 배치한다. 같은 유형을 반복해야 한다면 서로 다른 시장 가설과 진입·청산 메커니즘을 명시한다.
 - UPTREND/HIGH에서는 단순 EMA·MACD·RSI·거래량 돌파 조합만 반복하지 말고, 추세 지속, 돌파 후 눌림목, 변동성 확장 후 재진입 등 서로 다른 가설을 탐색한다.
@@ -1027,7 +1032,7 @@ export async function POST(request: NextRequest) {
         specVersion: strategy.specVersion,
         generationSource: 'GEMINI',
         generationModel: geminiResponse.model,
-        generationPromptVersion: 6,
+        generationPromptVersion: 7,
         description: strategy.description,
         direction: strategy.direction,
         timeframe: strategy.timeframe,
