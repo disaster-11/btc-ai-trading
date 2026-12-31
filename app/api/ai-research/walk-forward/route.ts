@@ -154,23 +154,43 @@ export async function POST(request: NextRequest) {
         FROM ai_strategy_candidates c
         WHERE c.cycle_id = ${cycleId}
       `;
+      const existingRows = await sql`
+        SELECT
+          e.candidate_id AS "candidateId",
+          c.strategy_name AS "strategyName",
+          e.total_return_pct AS "totalReturnPct",
+          e.max_drawdown_pct AS "worstDrawdownPct",
+          e.profit_factor AS "profitFactor",
+          e.total_trades AS "totalTrades",
+          e.passed,
+          e.rejection_reason AS "rejectionReason",
+          e.metrics
+        FROM ai_strategy_evaluations e
+        JOIN ai_strategy_candidates c ON c.id = e.candidate_id
+        WHERE c.cycle_id = ${cycleId}
+          AND e.evaluation_stage = 'WALK_FORWARD'
+          AND e.dataset_role = 'VALIDATION'
+        ORDER BY e.candidate_id ASC
+      ` as Array<Record<string, unknown>>;
       const eligibility = eligibilityRows[0] ?? {};
       const validationPassed = Number(eligibility.validationPassedCandidates ?? 0);
+      const existingPassed = existingRows.filter((row) => row.passed === true || row.passed === 't').length;
+      const existingRejected = existingRows.length - existingPassed;
       const message = validationPassed === 0
         ? 'VALIDATION 통과 후보가 없어 WALK-FORWARD를 실행하지 않았습니다. TRAIN 통과 후보를 VALIDATION에서 다시 통과시키는 것이 다음 단계입니다.'
-        : '모든 VALIDATION 통과 후보의 WALK-FORWARD 평가가 이미 완료되었습니다.';
+        : '모든 VALIDATION 통과 후보의 WALK-FORWARD 평가가 이미 완료되었습니다. 기존 평가 결과를 다시 표시합니다.';
       return NextResponse.json({
         success: true,
         message,
         cycleId,
         hasMore: false,
-        summary: { evaluated: 0, passed: 0, rejected: 0 },
+        summary: { evaluated: existingRows.length, passed: existingPassed, rejected: existingRejected },
         eligibility: {
           trainPassedCandidates: Number(eligibility.trainPassedCandidates ?? 0),
           validationPassedCandidates: validationPassed,
           alreadyWalkForwardEvaluated: Number(eligibility.alreadyWalkForwardEvaluated ?? 0),
         },
-        results: [],
+        results: existingRows,
       });
     }
 
