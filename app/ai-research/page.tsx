@@ -280,6 +280,41 @@ export default function AIResearchPage() {
     setError('');
     setMessage('새 연구 사이클 생성 전 데이터 준비 상태를 확인하고 있습니다.');
     try {
+      setMessage('1/4 최신 확정 BTC 1시간봉을 OKX에서 동기화하고 있습니다.');
+      const refreshResponse = await fetch('/api/market-data/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ timeframe: '1H', limit: 300 }),
+      });
+      const refresh = await refreshResponse.json();
+      if (!refreshResponse.ok || refresh.success !== true) {
+        throw new Error(refresh.message || '최신 캔들 동기화에 실패했습니다.');
+      }
+
+      setMessage('2/4 최신 구간의 지표를 재계산하고 있습니다.');
+      const startIndex = Math.max(0, Number(refresh.databaseTotal ?? 0) - 300);
+      const indicatorResponse = await fetch('/api/indicators/calculate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ timeframe: '1H', startIndex, batchSize: 5000 }),
+      });
+      const indicators = await indicatorResponse.json();
+      if (!indicatorResponse.ok || indicators.success !== true) {
+        throw new Error(indicators.message || '지표 재계산에 실패했습니다.');
+      }
+
+      setMessage('3/4 최신 구간의 레짐을 재계산하고 있습니다.');
+      const regimeResponse = await fetch('/api/regimes/calculate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ timeframe: '1H', recentCount: 300, batchSize: 5000 }),
+      });
+      const regimes = await regimeResponse.json();
+      if (!regimeResponse.ok || regimes.success !== true) {
+        throw new Error(regimes.message || '시장 레짐 재계산에 실패했습니다.');
+      }
+
+      setMessage('4/4 데이터 준비 상태를 최종 확인하고 있습니다.');
       const readinessResponse = await fetch('/api/ai-research/data-readiness?timeframe=1H', { cache: 'no-store' });
       const readinessResult = await readinessResponse.json();
       if (!readinessResponse.ok || readinessResult.success !== true) {
@@ -310,7 +345,7 @@ export default function AIResearchPage() {
       setData(null);
       setMonitoring(false);
       setAutoRunning(false);
-      setMessage('새 연구 사이클 #' + createdId + ' 생성 완료. 레짐 v2 · 후보 3개/세대 · 최대 5세대. Gemini 호출 및 연구 시작은 아직 수행하지 않았습니다.');
+      setMessage('새 연구 사이클 #' + createdId + ' 생성 완료. 최신 캔들 ' + refresh.confirmed + '개 확인 · 지표 ' + indicators.savedRecords + '개 갱신 · 레짐 ' + regimes.inserted + '개 갱신 · 레짐 v2 · 후보 3개/세대 · 최대 5세대. Gemini 호출 및 연구 시작은 아직 수행하지 않았습니다.');
     } catch (err) {
       setError(err instanceof Error ? err.message : '새 연구 사이클 생성에 실패했습니다.');
     } finally {
