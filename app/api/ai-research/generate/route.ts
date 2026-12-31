@@ -780,6 +780,9 @@ export async function POST(request: NextRequest) {
         expectedRegimeTargets.push(target);
       }
     }
+    if (expectedRegimeTargets.length !== candidateCount) {
+      throw new Error('세대별 레짐 후보 슬롯 계산이 일치하지 않습니다. 기존 후보의 targetRegime 분포를 확인해 주세요.');
+    }
     // Preserve evidence from every prior candidate, not only TRAIN-passing parents.
     // This prevents a successful candidate in one regime from hiding failure data
     // for other regimes when Gemini proposes the next generation.
