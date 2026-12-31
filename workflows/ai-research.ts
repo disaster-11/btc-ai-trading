@@ -158,7 +158,8 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
 
   console.log('[research-workflow] Started durable research', { cycleId });
 
-  let consecutiveTransportFailures = 0;\n  for (let iteration = 0; iteration < 1200; iteration += 1) {
+  let consecutiveTransportFailures = 0;
+  for (let iteration = 0; iteration < 1200; iteration += 1) {
     let state = await readResearchRunState(cycleId);
 
     if (state?.status === 'COMPLETED') {
