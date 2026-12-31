@@ -1,4 +1,10 @@
-import type { StrategySpec, StrategyRegimeTarget } from './strategy-spec';
+import type {
+  StrategyCondition,
+  StrategyField,
+  StrategyOperand,
+  StrategySpec,
+  StrategyRegimeTarget,
+} from './strategy-spec';
 
 type LocalCandidateInput = {
   timeframe: StrategySpec['timeframe'];
@@ -7,29 +13,28 @@ type LocalCandidateInput = {
   parentCount: number;
 };
 
-type Condition = {
-  left: { type: 'FIELD'; value: StrategySpec extends never ? never : string } | { type: 'NUMBER'; value: number };
-  operator: 'GT' | 'GTE' | 'LT' | 'LTE';
-  right: { type: 'FIELD'; value: string } | { type: 'NUMBER'; value: number };
-};
+type Condition = StrategyCondition;
 
-function field(value: string): Condition['left'] {
+function field(value: StrategyField): StrategyOperand {
   return { type: 'FIELD', value };
 }
 
-function number(value: number): Condition['right'] {
+function number(value: number): StrategyOperand {
   return { type: 'NUMBER', value };
 }
 
 function condition(
-  left: Condition['left'],
+  left: StrategyOperand,
   operator: Condition['operator'],
-  right: Condition['right'],
+  right: StrategyOperand,
 ): Condition {
   return { left, operator, right };
 }
 
-function buildEntry(trend: StrategyRegimeTarget['trend'], variant: number) {
+function buildEntry(
+  trend: StrategyRegimeTarget['trend'],
+  variant: number,
+): StrategySpec['entry'] {
   if (trend === 'UPTREND') {
     const conditions = [
       [
@@ -146,7 +151,7 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
           ? '하락 레짐에서 이동평균 하방 구조 또는 음의 모멘텀을 이용해 하락 방향 진입을 탐색한다.'
           : '횡보 레짐에서 RSI 과매수·과매도와 평균 이격을 이용한 회귀 진입을 탐색한다.',
       targetRegime: target,
-      entry: buildEntry(target.trend, ruleVariant) as StrategySpec['entry'],
+      entry: buildEntry(target.trend, ruleVariant),
       exit: {
         stopLossPct,
         takeProfitPct,
