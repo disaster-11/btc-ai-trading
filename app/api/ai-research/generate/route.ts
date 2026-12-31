@@ -1,7 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
-import { buildLocalStrategyCandidates } from '../../../../lib/local-strategy-generator';
+import { extractGeminiFinalText, requestGeminiWithFallback } from '../../../../lib/gemini-provider';
 import {
   STRATEGY_SPEC_VERSION,
   validateStrategySpec,
@@ -158,7 +158,8 @@ function buildSystemInstruction(
   generation: number,
   expectedRegimeTargets: Array<{ trend: string; volatility: string }>,
   parents: ParentCandidate[],
-  existingRows: Array<Record<string, unknown>>,
+  existingRows: Array<Record<string, unknown>>[],
+  reviewGuidance: string[],
 ): string {
   const existingRegimeTargets = existingRows.map((row) => {
     const parameters = isRecord(row.parameters) ? row.parameters : {};
@@ -215,6 +216,9 @@ function buildSystemInstruction(
 
 이전 세대까지 사용된 목표 레짐:
 ${JSON.stringify(existingRegimeTargets)}
+
+이전 세대 Gemini 리뷰 지침:
+${JSON.stringify(reviewGuidance)}
 
 이번 세대에서 후보별로 반드시 적용할 목표 레짐:
 ${JSON.stringify(expectedRegimeTargets.map((target, index) => ({ candidateIndex: index + 1, targetRegime: target })))}
@@ -680,19 +684,72 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Candidate generation is deterministic and does not depend on Gemini uptime.
-    // Try multiple exploration offsets so prior-cycle fingerprint collisions do not
-    // silently shrink a six-regime batch. Each target regime is saved at most once.
-    const generatedCandidates = Array.from({ length: 12 }, (_, variantOffset) =>
-      buildLocalStrategyCandidates({
-        timeframe: cycle.timeframe as StrategySpec['timeframe'],
-        generation,
-        targets: expectedRegimeTargets,
-        parents: parents.map((parent) => ({ id: parent.id, trainMetrics: parent.train_metrics })),
-        reviewGuidance,
-        variantOffset,
-      }),
-    ).flat();
+    // Gemini is the primary strategy researcher. Local deterministic templates are
+    // intentionally not used here: the model must interpret the regime plan,
+    // prior generation review, and candidate evidence to propose new hypotheses.
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      throw new Error('Gemini API 키가 등록되지 않아 AI 전략 후보를 생성할 수 없습니다.');
+    }
+
+    const generationPrompt = buildSystemInstruction(
+      cycle.timeframe,
+      candidateCount,
+      generation,
+      expectedRegimeTargets.map((target) => ({ trend: target.trend, volatility: target.volatility })),
+      parents,
+      existingRows,
+      reviewGuidance,
+    );
+
+    const geminiResponse = await requestGeminiWithFallback(
+      apiKey,
+      {
+        contents: [{ role: 'user', parts: [{ text: generationPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          maxOutputTokens: 8192,
+          thinkingConfig: { thinkingLevel: 'MINIMAL' },
+        },
+      },
+      cycleId,
+      150_000,
+    );
+
+    const extracted = extractGeminiFinalText(geminiResponse.responseText);
+    if (!extracted.text) {
+      throw new Error(
+        'Gemini 전략 생성 응답에 최종 텍스트가 없습니다: ' +
+        JSON.stringify(extracted.diagnostic).slice(0, 900),
+      );
+    }
+
+    const generatedJson = extractJson(extracted.text);
+    if (!generatedJson) {
+      throw new Error('Gemini 전략 생성 결과가 올바른 JSON 형식이 아닙니다.');
+    }
+
+    const generatedPayload: unknown = JSON.parse(generatedJson);
+    if (
+      !isRecord(generatedPayload) ||
+      !Array.isArray(generatedPayload.candidates)
+    ) {
+      throw new Error('Gemini 전략 생성 결과에 candidates 배열이 없습니다.');
+    }
+
+    const generatedCandidates = generatedPayload.candidates;
+    if (generatedCandidates.length !== candidateCount) {
+      throw new Error(
+        `Gemini가 후보 ${generatedCandidates.length}개를 반환했습니다. 정확히 ${candidateCount}개가 필요합니다.`,
+      );
+    }
+
+    console.info('[ai-research-generate] Gemini candidate batch received', {
+      cycleId,
+      generation,
+      model: geminiResponse.model,
+      candidateCount: generatedCandidates.length,
+    });
 
     const savedCandidates: Array<{
       id: string;
@@ -822,6 +879,9 @@ export async function POST(request: NextRequest) {
 
       const parameters = {
         specVersion: strategy.specVersion,
+        generationSource: 'GEMINI',
+        generationModel: geminiResponse.model,
+        generationPromptVersion: 2,
         description: strategy.description,
         direction: strategy.direction,
         timeframe: strategy.timeframe,
