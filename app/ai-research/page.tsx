@@ -487,7 +487,7 @@ export default function AIResearchPage() {
       }
 
       const walkForwardSummary = walkForward.summary;
-      if (walkForwardSummary && Number(walkForwardSummary.passed ?? 0) === 0) {
+      if (!walkForwardSummary || Number(walkForwardSummary.passed ?? 0) === 0) {
         await loadStatus(id);
         setMessage(
           'WALK-FORWARD 검증이 완료되었지만 통과 후보가 없습니다. 독립 TEST는 실행하지 않았습니다.\n' +
