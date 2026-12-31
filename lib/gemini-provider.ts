@@ -131,9 +131,12 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
       WHERE cycle_id = ${cycleId}
       LIMIT 1
     `;
-    const preferred = String(rows[0]?.preferred_model ?? '');
+    const preferred = String(rows[0]?.preferred_model ?? 'gemini-3.5-flash-lite');
     if (uniqueModels.includes(preferred)) {
-      orderedModels = [preferred, ...uniqueModels.filter((model) => model !== preferred)];
+      // Research uses exactly the manually selected model. A provider failure
+      // must not silently spend quota on another model; the user can select a
+      // different model and manually resume after checking AI Studio.
+      orderedModels = [preferred];
     }
   } catch (error) {
     console.warn('[gemini-provider] Could not load cycle model preference; using default order.', error);
