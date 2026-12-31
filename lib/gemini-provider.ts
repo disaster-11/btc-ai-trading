@@ -366,9 +366,11 @@ export async function requestGeminiWithFallback(
             error instanceof Error && error.name === 'AbortError'
               ? `앱 응답 대기시간 초과(${Math.round((model === 'gemini-3.8-flash' ? GEMINI_FLASH_TIMEOUT_MS : GEMINI_REASONING_TIMEOUT_MS) / 1000)}초)`
               : 'Gemini 네트워크 오류',
-            error instanceof Error && error.name === 'AbortError'
-              ? GEMINI_TIMEOUT_COOLDOWN_MS
-              : GEMINI_TRANSIENT_COOLDOWN_MS,
+            model === 'gemini-3.5-flash-lite'
+              ? GEMINI_TRANSIENT_COOLDOWN_MS
+              : error instanceof Error && error.name === 'AbortError'
+                ? GEMINI_TIMEOUT_COOLDOWN_MS
+                : GEMINI_TRANSIENT_COOLDOWN_MS,
           );
         }
         const status = error instanceof Error
