@@ -7,6 +7,8 @@ const GEMINI_FALLBACK_MODELS = [
   'gemini-helium',
   'gemini-4-hydrogen',
   'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
 ] as const;
 
 type PreflightResult = {
@@ -132,7 +134,7 @@ export default function AIResearchPage() {
 
   useEffect(() => {
     const saved = data?.preferredGeminiModel;
-    if (saved && ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash'].includes(saved)) {
+    if (saved && ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'].includes(saved)) {
       setPreferredGeminiModel(saved);
     }
   }, [data?.preferredGeminiModel]);
@@ -673,7 +675,9 @@ export default function AIResearchPage() {
         >
           <option value="gemini-helium">Gemini Helium 우선 (권장)</option>
           <option value="gemini-4-hydrogen">Gemini 4 Hydrogen 우선</option>
-          <option value="gemini-3.8-flash">Gemini 3.8 Flash 우선</option>
+          <option value="gemini-3.8-flash">Gemini 3.8 Flash 우선 (현재 무료 한도 초과 이력)</option>
+          <option value="gemini-3.6-flash">Gemini 3.6 Flash 우선 (신규 검증 후보 · 20회/일)</option>
+          <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite 우선 (신규 검증 후보 · 500회/일)</option>
         </select>
         <p className="mb-4 text-xs text-gray-500">
           선택한 모델 하나만 호출합니다. 실패·시간 초과·서버 혼잡 시 다른 모델로 자동 전환하거나 자동 재호출하지 않고 연구를 멈춥니다. 다른 모델을 쓰려면 직접 선택한 뒤 재개하세요.
