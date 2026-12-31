@@ -7,6 +7,8 @@ const GEMINI_FALLBACK_MODELS = [
   'gemini-helium',
   'gemini-4-hydrogen',
   'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
 ] as const;
 
 type PreflightResult = {
@@ -132,7 +134,7 @@ export default function AIResearchPage() {
 
   useEffect(() => {
     const saved = data?.preferredGeminiModel;
-    if (saved && ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash'].includes(saved)) {
+    if (saved && ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'].includes(saved)) {
       setPreferredGeminiModel(saved);
     }
   }, [data?.preferredGeminiModel]);
@@ -673,11 +675,28 @@ export default function AIResearchPage() {
         >
           <option value="gemini-helium">Gemini Helium 우선 (권장)</option>
           <option value="gemini-4-hydrogen">Gemini 4 Hydrogen 우선</option>
-          <option value="gemini-3.8-flash">Gemini 3.8 Flash 우선</option>
+          <option value="gemini-3.8-flash">Gemini 3.8 Flash 우선 (현재 무료 한도 초과 이력)</option>
+          <option value="gemini-3.6-flash">Gemini 3.6 Flash 우선 (신규 검증 후보 · 20회/일)</option>
+          <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite 우선 (신규 검증 후보 · 500회/일)</option>
         </select>
-        <p className="mb-4 text-xs text-gray-500">
+        <p className="mb-3 text-xs text-gray-500">
           선택한 모델 하나만 호출합니다. 실패·시간 초과·서버 혼잡 시 다른 모델로 자동 전환하거나 자동 재호출하지 않고 연구를 멈춥니다. 다른 모델을 쓰려면 직접 선택한 뒤 재개하세요.
+          새 모델은 아직 실측 검증 전이며, 선택만으로 호출하지 않습니다. 연구 재개를 눌렀을 때 실제 Gemini 요청이 발생합니다.
         </p>
+        <section className="mb-4 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm text-gray-800">
+          <h3 className="mb-2 font-semibold">Gemini 모델 검증 기준 · 100점</h3>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-3">
+            <span>응답 안정성 <b>15점</b></span>
+            <span>JSON 정확성 <b>10점</b></span>
+            <span>전략 다양성 <b>20점</b></span>
+            <span>레짐 적합성 <b>20점</b></span>
+            <span>TRAIN·VALIDATION 품질 <b>25점</b></span>
+            <span>시간·토큰 효율 <b>10점</b></span>
+          </div>
+          <p className="mt-2 text-xs leading-5 text-gray-600">
+            모델 비교 점수와 전략 합격은 별도입니다. 모델은 동일 프롬프트·동일 입력으로 비교하고, 전략은 기존 TRAIN → VALIDATION → WALK-FORWARD → 독립 TEST 기준을 그대로 적용합니다. TEST 결과는 모델·전략 튜닝에 사용하지 않습니다. 실제 호출 검증은 무료 한도를 소비하므로 별도 실행 승인 전에는 자동으로 시작하지 않습니다.
+          </p>
+        </section>
 
         <div className="mb-4 flex flex-wrap gap-3">
           <button onClick={syncResearchData} disabled={syncingData || loading || autoRunning} className="rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white disabled:opacity-50">

@@ -5,6 +5,8 @@ export const RESEARCH_GEMINI_MODELS = [
   'gemini-helium',
   'gemini-4-hydrogen',
   'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
 ] as const;
 
 export type GeminiResearchPreflight = {
