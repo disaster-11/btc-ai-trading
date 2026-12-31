@@ -3,7 +3,6 @@ import type {
   StrategyField,
   StrategyOperand,
   StrategySpec,
-  StrategyRegimeTarget,
   StrategyEntryRules,
 } from './strategy-spec';
 
