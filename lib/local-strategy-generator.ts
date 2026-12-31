@@ -134,7 +134,7 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
     const takeProfitPct = [0.024, 0.03, 0.036, 0.028, 0.04][riskVariant];
     const strategy: StrategySpec = {
       specVersion: 1,
-      name: `LOCAL-G${generation}-${target.trend}-${target.volatility}-V${variant + 1}`,
+      name: `LOCAL-G${generation}-${target.trend}-${target.volatility}-R${riskVariant + 1}-S${ruleVariant + 1}`,
       description: `로컬 규칙 엔진이 생성한 ${target.trend}/${target.volatility} 레짐 연구 후보 규칙 ${ruleVariant + 1}/위험 ${riskVariant + 1}형`,
       instrument: 'BTC-USDT',
       timeframe,
