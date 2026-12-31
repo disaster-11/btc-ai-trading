@@ -14,8 +14,8 @@ export const DEFAULT_GEMINI_RESEARCH_MODELS = [
 // 180s API route budget. Flash is faster but can still exceed 25s on busy runs.
 const GEMINI_REASONING_TIMEOUT_MS = 155_000;
 const GEMINI_FLASH_TIMEOUT_MS = 75_000;
-const GEMINI_TRANSIENT_COOLDOWN_MS = 5 * 60_000;
-const GEMINI_TIMEOUT_COOLDOWN_MS = 10 * 60_000;
+const GEMINI_TRANSIENT_COOLDOWN_MS = 30_000;
+const GEMINI_TIMEOUT_COOLDOWN_MS = 60_000;
 
 export type GeminiRequestResult = {
   responseText: string;
@@ -86,7 +86,7 @@ export function extractGeminiFinalText(responseText: string): GeminiTextExtracti
 }
 
 function getDailyQuotaBlockedModel(errorMessage: string, errorAt: unknown): string | null {
-  const isDailyQuota = /free.?tier|quota exceeded|generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}limit|limit.{0,30}day/i.test(errorMessage);
+  const isDailyQuota = /generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}(quota|limit)|quota.{0,30}resets?|limit.{0,30}per.?day/i.test(errorMessage);
   if (!isDailyQuota) return null;
 
   const modelMatch = errorMessage.match(/(?:model:\s*|HTTP\s*429[, ]+\(?)(gemini-[a-z0-9.-]+)/i);
