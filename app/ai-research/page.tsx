@@ -104,6 +104,7 @@ type ResearchStatus = {
 
 export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
+  const [creatingCycle, setCreatingCycle] = useState(false);
   const [preferredGeminiModel, setPreferredGeminiModel] = useState('gemini-helium');
   const [data, setData] = useState<ResearchStatus | null>(null);
   const [preflight, setPreflight] = useState<PreflightResult | null>(null);
@@ -273,6 +274,50 @@ export default function AIResearchPage() {
       setSyncingData(false);
     }
   }
+  async function createResearchCycle() {
+    if (creatingCycle || loading || autoRunning) return;
+    setCreatingCycle(true);
+    setError('');
+    setMessage('새 연구 사이클 생성 전 데이터 준비 상태를 확인하고 있습니다.');
+    try {
+      const readinessResponse = await fetch('/api/ai-research/data-readiness?timeframe=1H', { cache: 'no-store' });
+      const readinessResult = await readinessResponse.json();
+      if (!readinessResponse.ok || readinessResult.success !== true) {
+        throw new Error(readinessResult.message || '데이터 준비 상태 조회에 실패했습니다.');
+      }
+      setDataReadiness(readinessResult.readiness as DataReadinessResult);
+      if (!readinessResult.readiness?.ready) {
+        throw new Error((readinessResult.readiness?.blockers ?? ['연구 데이터 준비가 완료되지 않았습니다.']).join('\\n'));
+      }
+
+      const response = await fetch('/api/ai-research/cycles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cycleName: '자율 BTC 연구 ' + new Date().toISOString(),
+          instrument: 'BTC-USDT',
+          timeframe: '1H',
+          researchConfig: { candidateCount: 3, maxGenerations: 5 },
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.success !== true || !result.cycle?.id) {
+        throw new Error(result.message || result.error || '새 연구 사이클 생성에 실패했습니다.');
+      }
+      const createdId = Number(result.cycle.id);
+      setCycleId(String(createdId));
+      setPreflight(null);
+      setData(null);
+      setMonitoring(false);
+      setAutoRunning(false);
+      setMessage('새 연구 사이클 #' + createdId + ' 생성 완료. 레짐 v2 · 후보 3개/세대 · 최대 5세대. Gemini 호출 및 연구 시작은 아직 수행하지 않았습니다.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '새 연구 사이클 생성에 실패했습니다.');
+    } finally {
+      setCreatingCycle(false);
+    }
+  }
+
   async function checkPreflight(id = Number(cycleId)) {
     if (!Number.isSafeInteger(id) || id <= 0) throw new Error('올바른 연구 번호를 입력해 주세요.');
     const response = await fetch(
@@ -532,8 +577,15 @@ export default function AIResearchPage() {
           value={cycleId}
           disabled={autoRunning}
           onChange={(event) => setCycleId(event.target.value)}
-          className="mb-4 w-full rounded-lg border px-3 py-2"
+          className="mb-2 w-full rounded-lg border px-3 py-2"
         />
+        <button
+          onClick={createResearchCycle}
+          disabled={creatingCycle || loading || autoRunning}
+          className="mb-4 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50"
+        >
+          {creatingCycle ? '새 연구 사이클 생성 중...' : '새 연구 사이클 생성'}
+        </button>
 
         <label className="mb-2 mt-1 block text-sm text-gray-600">
           연구에 사용할 Gemini 우선 모델
