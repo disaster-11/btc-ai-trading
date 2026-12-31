@@ -218,10 +218,10 @@ function shouldTryNextModel(status: number, message: string): boolean {
 }
 
 function getRetryAfterMs(response: Response, detail: string): number {
-  const retryMatch = detail.match(/Please retry in\\s*((?:\\d+\\s*h)?\\s*(?:\\d+\\s*m)?\\s*(?:[\\d.]+\\s*s)?)/i);
-  const parts = retryMatch?.[1]?.match(/([\\d.]+)\\s*([hms])/gi) ?? [];
+  const retryMatch = detail.match(/Please retry in\s*((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
+  const parts = retryMatch?.[1]?.match(/([\d.]+)\s*([hms])/gi) ?? [];
   const parsed = parts.reduce((total, part) => {
-    const match = part.match(/([\\d.]+)\\s*([hms])/i);
+    const match = part.match(/([\d.]+)\s*([hms])/i);
     if (!match) return total;
     const unit = match[2].toLowerCase();
     return total + Number(match[1]) * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : 1_000);
