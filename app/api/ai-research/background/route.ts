@@ -4,7 +4,7 @@ import { HookConflictError } from 'workflow/errors';
 import { getDatabase } from '../../../../lib/db';
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 import { runAIResearchInBackground } from '../../../../workflows/ai-research';
-import { getGeminiResearchPreflight } from '../../../../lib/gemini-preflight';
+import { getGeminiResearchPreflight, RESEARCH_GEMINI_MODELS } from '../../../../lib/gemini-preflight';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -56,13 +56,12 @@ export async function POST(request: NextRequest) {
     const preferredModel = body && typeof body === 'object' && !Array.isArray(body)
       ? String((body as Record<string, unknown>).preferredModel ?? 'gemini-helium')
       : 'gemini-helium';
-    const allowedModels = ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash'];
 
     if (!Number.isSafeInteger(cycleId) || cycleId <= 0) {
       return NextResponse.json({ success: false, error: '올바른 cycleId가 필요합니다.' }, { status: 400 });
     }
 
-    if (!allowedModels.includes(preferredModel)) {
+    if (!(RESEARCH_GEMINI_MODELS as readonly string[]).includes(preferredModel)) {
       return NextResponse.json({ success: false, error: '지원하지 않는 Gemini 모델 선택입니다.' }, { status: 400 });
     }
 
