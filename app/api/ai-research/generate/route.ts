@@ -330,10 +330,7 @@ ${JSON.stringify(parents.map((parent, index) => ({
 출력 형식:
 {
   "candidates": [
-    {
-      "parentIndex": 1,
-      "strategy": 전략 객체
-    }
+    전략 객체
   ]
 }
 `;
