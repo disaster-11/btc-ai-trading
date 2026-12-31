@@ -1007,7 +1007,8 @@ export async function POST(request: NextRequest) {
       rejectedCount: rejectedCandidates.length,
       candidates: savedCandidates,
       rejectedCandidates,
-      generationEngine: 'LOCAL_DETERMINISTIC',
+      generationEngine: 'GEMINI',
+      generationModel: geminiResponse.model,
       status: 'RUNNING',
     });
   } catch (error) {
