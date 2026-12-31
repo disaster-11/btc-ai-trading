@@ -355,9 +355,10 @@ export async function requestGeminiWithFallback(
       errors.push(message);
       if (!shouldTryNextModel(response.status, detail)) throw new Error(message);
     } catch (error) {
-      const message = error instanceof Error
-        ? (error.name === 'AbortError' ? 'Gemini 응답 시간이 초과되었습니다. (' + model + ')' : error.message)
-        : 'Gemini 요청 실패 (' + model + ')';
+      const rawMessage = error instanceof Error
+        ? (error.name === 'AbortError' ? 'Gemini 응답 시간이 초과되었습니다.' : error.message)
+        : 'Gemini 요청 실패';
+      const message = rawMessage.includes(model) ? rawMessage : rawMessage + ' (' + model + ')';
       if (!requestLogFinished) {
         if (error instanceof Error && (error.name === 'AbortError' || /timed? out|fetch failed|ECONNRESET/i.test(error.message))) {
           await setGeminiModelCooldown(
