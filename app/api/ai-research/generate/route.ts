@@ -16,7 +16,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
-const MAX_CANDIDATES = 3;
+const MAX_CANDIDATES = 6;
 const MAX_GENERATION = 5;
 
 type ResearchCycle = {
@@ -494,13 +494,9 @@ export async function POST(request: NextRequest) {
     const config =
       isRecord(cycle.research_config) ? cycle.research_config : {};
 
-    const requestedCount = Number(config.candidateCount ?? 3);
-
-    // Smaller batches reduce reasoning and JSON-generation latency while preserving multiple candidates.
-    const candidateCount =
-      Number.isInteger(requestedCount) && requestedCount >= 1
-        ? Math.min(requestedCount, 2)
-        : 2;
+    // One complete batch covers all six trend/volatility combinations.
+    // Candidate generation is deterministic/local and does not consume Gemini quota.
+    const candidateCount = MAX_CANDIDATES;
 
     let parents: ParentCandidate[] = [];
 
