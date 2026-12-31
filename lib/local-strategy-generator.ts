@@ -15,12 +15,13 @@ type ParentFeedback = {
 type LocalCandidateInput = {
   timeframe: StrategySpec['timeframe'];
   generation: number;
-  targets: StrategyRegimeTarget[];
+  targets: ConcreteRegimeTarget[];
   parents: ParentFeedback[];
 };
 
 type Condition = StrategyCondition;
-type Trend = Exclude<StrategyRegimeTarget['trend'], 'ANY'>;
+type Trend = 'UPTREND' | 'DOWNTREND' | 'SIDEWAYS';
+type ConcreteRegimeTarget = { trend: Trend; volatility: 'HIGH' | 'NORMAL' };
 type EntryFamily =
   | 'TREND_CONTINUATION'
   | 'PULLBACK_REVERSAL'
