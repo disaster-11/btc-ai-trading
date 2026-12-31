@@ -284,10 +284,13 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
               ? 'PRICE_ACTION'
               : 'TREND_FOLLOWING';
 
-    const stopLossPct = [0.01, 0.012, 0.015, 0.018, 0.02][riskVariant];
-    const takeProfitPct = [0.02, 0.024, 0.03, 0.036, 0.04][riskVariant];
     const maxHoldingBars = [24, 30, 36, 48, 60][riskVariant];
-    const positionSizePct = [5, 8, 10, 12, 15][riskVariant];
+    const highVolatility = target.volatility === 'HIGH';
+    const volatilityRiskMultiplier = highVolatility ? 0.7 : 1;
+    const volatilityRangeMultiplier = highVolatility ? 1.25 : 1;
+    const positionSizePct = Math.max(1, [5, 8, 10, 12, 15][riskVariant] * volatilityRiskMultiplier);
+    const stopLossPct = Math.min(0.2, [0.01, 0.012, 0.015, 0.018, 0.02][riskVariant] * volatilityRangeMultiplier);
+    const takeProfitPct = Math.min(0.2, [0.02, 0.024, 0.03, 0.036, 0.04][riskVariant] * volatilityRangeMultiplier);
 
     const feedbackSummary = parent
       ? `이전 후보 ${parent.id}의 TRAIN 지표(PF ${feedback.profitFactor?.toFixed(2) ?? 'N/A'}, 거래 ${feedback.totalTrades ?? 'N/A'}, 수익률 ${feedback.totalReturnPct?.toFixed(2) ?? 'N/A'}%, MDD ${feedback.maxDrawdownPct?.toFixed(2) ?? 'N/A'}%)를 반영했다. 과다 거래·수익성·낙폭 문제를 다음 탐색 가족과 위험 설정에 반영했다.`
