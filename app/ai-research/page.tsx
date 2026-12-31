@@ -107,7 +107,7 @@ type ResearchStatus = {
 export default function AIResearchPage() {
   const [cycleId, setCycleId] = useState('1');
   const [creatingCycle, setCreatingCycle] = useState(false);
-  const [preferredGeminiModel, setPreferredGeminiModel] = useState('gemini-helium');
+  const [preferredGeminiModel, setPreferredGeminiModel] = useState('gemini-3.5-flash-lite');
   const [data, setData] = useState<ResearchStatus | null>(null);
   const [preflight, setPreflight] = useState<PreflightResult | null>(null);
   const [dataReadiness, setDataReadiness] = useState<DataReadinessResult | null>(null);
@@ -677,7 +677,7 @@ export default function AIResearchPage() {
           <option value="gemini-4-hydrogen">Gemini 4 Hydrogen 우선</option>
           <option value="gemini-3.8-flash">Gemini 3.8 Flash 우선 (현재 무료 한도 초과 이력)</option>
           <option value="gemini-3.6-flash">Gemini 3.6 Flash 우선 (신규 검증 후보 · 20회/일)</option>
-          <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite 우선 (신규 검증 후보 · 500회/일)</option>
+          <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite 우선 (권장 · 500회/일)</option>
         </select>
         <p className="mb-3 text-xs text-gray-500">
           선택한 모델 하나만 호출합니다. 실패·시간 초과·서버 혼잡 시 다른 모델로 자동 전환하거나 자동 재호출하지 않고 연구를 멈춥니다. 다른 모델을 쓰려면 직접 선택한 뒤 재개하세요.
