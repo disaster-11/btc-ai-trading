@@ -909,14 +909,14 @@ export default function AIResearchPage() {
                   <h2 className="font-semibold">연구소에서 추적한 Gemini 호출</h2>
                   <p className="mt-1 text-xs text-gray-500">서버 상태를 3~10초 간격으로 자동 갱신 · 조회 자체는 Gemini 요청을 소비하지 않음</p>
                 </div>
-                <span className="font-semibold tabular-nums">{data.geminiUsage.requestCount}회 · 자동 재시도 OFF</span>
+                <span className="font-semibold tabular-nums">{data.geminiUsage.requestCount}회 · 일시 오류 시 60초 후 자동 재시도</span>
               </div>
               <p className="mt-2 text-xs text-gray-500">
-                성공·실패를 포함한 실제 요청 시도 횟수입니다. 선택 모델 하나만 호출하며, 실패 시 자동 모델 전환과 자동 재호출을 하지 않습니다. Google AI Studio의 무료 일일·분당 한도는 별도로 적용됩니다.
+                성공·실패를 포함한 실제 요청 시도 횟수입니다. 선택 모델 하나만 호출하며, 일시적인 연결·서버 오류는 60초 후 같은 모델로 자동 재시도하며, 모델 자동 전환은 하지 않습니다. Google AI Studio의 무료 일일·분당 한도는 별도로 적용됩니다.
               </p>
               <div className="mt-3 rounded-lg bg-gray-50 p-3">
                 <p className="mb-1 text-sm font-medium">Gemini 모델별 누적 호출 내역</p>
-                <p className="mb-3 text-xs text-gray-500">한 번의 연구 단계에서는 선택한 모델 하나만 호출합니다. 실패해도 다른 모델로 자동 전환하지 않으며, 다음 호출은 사용자가 재개를 선택한 뒤에만 발생합니다.</p>
+                <p className="mb-3 text-xs text-gray-500">한 번의 연구 단계에서는 선택한 모델 하나만 호출합니다. 실패해도 다른 모델로 자동 전환하지 않으며, 일시 오류는 자동 재시도하며, Google 무료 일일 한도 소진은 한도 복구 후 사용자가 재개해야 합니다.</p>
                 <div className="space-y-2">
                   {GEMINI_FALLBACK_MODELS.map((model, index) => {
                     const usage = data.geminiUsage?.models?.find((item) => item.model === model);

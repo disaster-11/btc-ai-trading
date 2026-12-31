@@ -63,12 +63,12 @@ function getProviderRetryDelayMs(errorMessage: string): number | null {
       const unit = match[2].toLowerCase();
       return total + Number(match[1]) * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : 1_000);
     }, 0);
-    return parsed > 0 ? parsed : 60_000;
+    return 60_000;
   }
 
   if (/timed?\s*out|AbortError/i.test(errorMessage)) return 60_000;
   if (/HTTP\s*500|HTTP\s*502|HTTP\s*503|HTTP\s*504|ECONNRESET|fetch failed|overloaded|high demand/i.test(errorMessage)) {
-    return 30_000;
+    return 60_000;
   }
   return null;
 }

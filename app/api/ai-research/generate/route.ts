@@ -543,34 +543,30 @@ export async function POST(request: NextRequest) {
     }
 
     const existingGenerationRows = await sql`
-      SELECT COUNT(*)::int AS count
+      SELECT parameters->'targetRegime' AS target_regime
       FROM ai_strategy_candidates
       WHERE cycle_id = ${cycleId}
         AND generation = ${generation}
     `;
 
-    const existingGenerationCount = Number(
-      existingGenerationRows[0]?.count ?? 0,
-    );
-
-    if (existingGenerationCount > 0) {
-      return jsonResponse(
-        {
-          success: false,
-          error: `${generation}세대 후보가 이미 존재합니다. 중복 생성을 방지했습니다.`,
-          cycleId,
-          generation,
-          existingCandidates: existingGenerationCount,
-        },
-        409,
-      );
+    const existingGenerationCount = existingGenerationRows.length;
+    if (existingGenerationCount >= MAX_CANDIDATES) {
+      return jsonResponse({
+        success: true,
+        message: `${generation}세대 목표 후보 수가 이미 충족되었습니다.`,
+        cycleId,
+        generation,
+        requestedCount: 0,
+        generatedCount: 0,
+        savedCount: 0,
+        status: 'RUNNING',
+      });
     }
-
     const config =
       isRecord(cycle.research_config) ? cycle.research_config : {};
 
     // One complete Gemini batch covers all six trend/volatility combinations.
-    const candidateCount = MAX_CANDIDATES;
+    const candidateCount = MAX_CANDIDATES - existingGenerationCount;
 
     let parents: ParentCandidate[] = [];
 
@@ -764,7 +760,13 @@ export async function POST(request: NextRequest) {
       }));
     }
 
-    const expectedRegimeTargets = getGenerationRegimeTargets(generation, candidateCount);
+    const existingTargetKeys = new Set(existingGenerationRows.map((row) => {
+      const target = isRecord(row.target_regime) ? row.target_regime : {};
+      return `${String(target.trend ?? '')}|${String(target.volatility ?? '')}`;
+    }));
+    const expectedRegimeTargets = getGenerationRegimeTargets(generation, MAX_CANDIDATES)
+      .filter((target) => !existingTargetKeys.has(`${target.trend}|${target.volatility}`))
+      .slice(0, candidateCount);
 
     // Preserve evidence from every prior candidate, not only TRAIN-passing parents.
     // This prevents a successful candidate in one regime from hiding failure data
@@ -950,7 +952,7 @@ export async function POST(request: NextRequest) {
       index: number;
       errors: string[];
     }> = [];
-    const savedTargetKeys = new Set<string>();
+    const savedTargetKeys = new Set<string>(existingTargetKeys);
     let attemptedCount = 0;
 
     for (

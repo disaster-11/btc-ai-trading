@@ -148,8 +148,8 @@ function getTransientRetrySeconds(result: OrchestratorResult): number | null {
   if (/generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}(quota|limit)|quota.{0,30}resets?|free.?tier.{0,30}(quota|limit)/i.test(message)) {
     return null;
   }
-  if ([408, 425, 500, 502, 503, 504].includes(result.httpStatus)) return 30;
-  if (result.httpStatus === 0 || /fetch failed|ECONNRESET|network|socket hang up|timed? out|AbortError/i.test(message)) return 30;
+  if ([408, 425, 429, 500, 502, 503, 504].includes(result.httpStatus)) return 60;
+  if (result.httpStatus === 0 || /fetch failed|ECONNRESET|network|socket hang up|timed? out|AbortError/i.test(message)) return 60;
   return null;
 }
 
@@ -216,7 +216,7 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
       const retrySeconds = getTransientRetrySeconds(result);
       if (retrySeconds !== null && consecutiveTransportFailures < 100) {
         consecutiveTransportFailures += 1;
-        const backoffSeconds = Math.min(300, retrySeconds * (2 ** Math.min(consecutiveTransportFailures - 1, 4)));
+        const backoffSeconds = 60;
         console.warn('[research-workflow] Temporary orchestration failure; keeping the one-click workflow alive.', {
           cycleId, httpStatus: result.httpStatus, consecutiveTransportFailures, backoffSeconds,
         });
