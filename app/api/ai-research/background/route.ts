@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
       ? Number((body as Record<string, unknown>).cycleId)
       : NaN;
     const preferredModel = body && typeof body === 'object' && !Array.isArray(body)
-      ? String((body as Record<string, unknown>).preferredModel ?? 'gemini-helium')
+      ? String((body as Record<string, unknown>).preferredModel ?? 'gemini-3.5-flash-lite')
       : 'gemini-helium';
 
     if (!Number.isSafeInteger(cycleId) || cycleId <= 0) {
