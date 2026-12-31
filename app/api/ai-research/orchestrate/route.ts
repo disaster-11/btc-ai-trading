@@ -11,6 +11,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
 const MAX_GENERATIONS = 5;
+const MAX_CANDIDATES_PER_GENERATION = 30;
 const LOCK_MINUTES = 10;
 
 function response(
@@ -476,6 +477,44 @@ export async function POST(request: NextRequest) {
       throw new Error(
         '현재 세대의 전략 평가가 완료되지 않았습니다.',
       );
+    }
+
+    // A generation is incomplete until all 30 candidate slots are filled.
+    // Evaluate partial batches, then generate only the remaining regime slots.
+    if (finalTotal < MAX_CANDIDATES_PER_GENERATION) {
+      const generated = await callInternalApi(
+        origin,
+        '/api/ai-research/generate',
+        { cycleId, generation },
+      );
+
+      await sql`
+        UPDATE ai_research_runs
+        SET
+          current_step = 'GENERATE',
+          attempt_count = attempt_count + 1,
+          last_error = NULL,
+          provider_error = NULL,
+          last_heartbeat_at = NOW(),
+          locked_until = NULL,
+          updated_at = NOW()
+        WHERE cycle_id = ${cycleId}
+      `;
+
+      lockAcquired = false;
+
+      return response({
+        success: true,
+        message: `${generation}세대 후보가 ${finalTotal}개입니다. 부족한 ${MAX_CANDIDATES_PER_GENERATION - finalTotal}개를 추가 생성했습니다.`,
+        cycleId,
+        generation,
+        action: 'GENERATE_REMAINDER',
+        currentCandidates: finalTotal,
+        targetCandidates: MAX_CANDIDATES_PER_GENERATION,
+        nextStep: 'EVALUATE',
+        result: generated,
+        status: 'RUNNING',
+      });
     }
 
     // Gemini review is advisory: provider outages must not block deterministic research.
