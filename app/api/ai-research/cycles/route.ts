@@ -82,9 +82,9 @@ export async function POST(request: NextRequest) {
     }
 
     const researchConfig = {
-      candidateCount: 3,
       ...suppliedResearchConfig,
-      researchArchitectureVersion: 2,
+      candidateCount: 6,
+      researchArchitectureVersion: 3,
       regimeClassifierVersion: 'ema-rsi-atr-v2-p75',
       regimeResearch: {
         requiredTargetTrends: ['UPTREND', 'DOWNTREND', 'SIDEWAYS'],
