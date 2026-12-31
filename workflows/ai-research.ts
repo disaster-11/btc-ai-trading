@@ -59,12 +59,22 @@ async function advanceResearchOneStep(
     headers['x-vercel-protection-bypass'] = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
   }
 
-  const response = await fetch(`${origin}/api/ai-research/orchestrate`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ cycleId }),
-    cache: 'no-store',
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${origin}/api/ai-research/orchestrate`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ cycleId }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(170_000),
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      httpStatus: 0,
+      data: { error: error instanceof Error ? error.message : '연구 실행 서버 연결이 끊겼습니다.' },
+    };
+  }
 
   let data: Record<string, unknown>;
   try {
@@ -128,12 +138,28 @@ function secondsUntil(timestamp: string | null): number {
   return Math.max(0, Math.ceil((value - Date.now()) / 1000));
 }
 
+function getTransientRetrySeconds(result: OrchestratorResult): number | null {
+  const message = [
+    result.data.error,
+    result.data.message,
+  ].filter((value): value is string => typeof value === 'string').join(' ');
+  // Daily quota exhaustion is not transient. Wait for the provider's reset
+  // and require a deliberate resume rather than repeatedly consuming requests.
+  if (/generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}(quota|limit)|quota.{0,30}resets?|free.?tier.{0,30}(quota|limit)/i.test(message)) {
+    return null;
+  }
+  if ([408, 425, 500, 502, 503, 504].includes(result.httpStatus)) return 30;
+  if (result.httpStatus === 0 || /fetch failed|ECONNRESET|network|socket hang up|timed? out|AbortError/i.test(message)) return 30;
+  return null;
+}
+
 export async function runAIResearchInBackground(cycleId: number, origin: string) {
   'use workflow';
 
   console.log('[research-workflow] Started durable research', { cycleId });
 
-  for (let iteration = 0; iteration < 300; iteration += 1) {
+  let consecutiveTransportFailures = 0;
+  for (let iteration = 0; iteration < 1200; iteration += 1) {
     let state = await readResearchRunState(cycleId);
 
     if (state?.status === 'COMPLETED') {
@@ -187,6 +213,17 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
         return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: state.lastError ?? result.data.error });
       }
 
+      const retrySeconds = getTransientRetrySeconds(result);
+      if (retrySeconds !== null && consecutiveTransportFailures < 100) {
+        consecutiveTransportFailures += 1;
+        const backoffSeconds = Math.min(300, retrySeconds * (2 ** Math.min(consecutiveTransportFailures - 1, 4)));
+        console.warn('[research-workflow] Temporary orchestration failure; keeping the one-click workflow alive.', {
+          cycleId, httpStatus: result.httpStatus, consecutiveTransportFailures, backoffSeconds,
+        });
+        await sleep(`${backoffSeconds}s`);
+        continue;
+      }
+
       if (result.httpStatus === 409 && state?.status === 'RUNNING') {
         await sleep('10s');
         continue;
@@ -200,6 +237,8 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
           : '연구 실행 단계가 실패했습니다.',
       });
     }
+
+    consecutiveTransportFailures = 0;
 
     if (result.data.status === 'COMPLETED') {
       return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId });
@@ -220,7 +259,7 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
     await sleep('2s');
   }
 
-  const safetyMessage = '안전 제한인 300회 단계 호출에 도달했습니다. 상태를 확인한 뒤 이어서 실행해 주세요.';
+  const safetyMessage = '안전 제한인 1,200회 단계 호출에 도달했습니다. 상태를 확인한 뒤 이어서 실행해 주세요.';
   await markResearchPaused(cycleId, safetyMessage);
   return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: safetyMessage });
 }
