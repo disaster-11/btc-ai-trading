@@ -160,6 +160,7 @@ function buildSystemInstruction(
   parents: ParentCandidate[],
   existingRows: Array<Record<string, unknown>>,
   reviewGuidance: string[],
+  marketRegimeDistribution: Array<Record<string, unknown>>,
 ): string {
   const existingRegimeTargets = existingRows.map((row) => {
     const parameters = isRecord(row.parameters) ? row.parameters : {};
@@ -213,6 +214,10 @@ function buildSystemInstruction(
 33. NUMBER 피연산자는 {"type":"NUMBER","value":50}처럼 value에 따옴표 없는 JSON 숫자를 사용한다.
 34. 비교 기준이 숫자 임계값이면 반드시 NUMBER를 사용하고, 지표나 가격 필드끼리 비교할 때만 FIELD를 사용한다.
 35. 각 조건은 {"left":{"type":"FIELD","value":"rsi_14"},"operator":"LT","right":{"type":"NUMBER","value":30}} 형식을 따른다.
+
+실제 과거 데이터에서 계산된 시장 레짐 분포(각 레짐의 빈도와 분류 신뢰도):
+${JSON.stringify(marketRegimeDistribution)}
+이 분포는 시장 구조를 설명하는 정보이며, 개별 전략의 수익성 증거로 해석하지 않는다.
 
 이전 세대까지 사용된 목표 레짐:
 ${JSON.stringify(existingRegimeTargets)}
@@ -692,6 +697,32 @@ export async function POST(request: NextRequest) {
       throw new Error('Gemini API 키가 등록되지 않아 AI 전략 후보를 생성할 수 없습니다.');
     }
 
+    const regimeRows = await sql`
+      SELECT
+        trend_regime,
+        volatility_regime,
+        COUNT(*)::int AS candle_count,
+        ROUND(AVG(confidence), 1) AS average_confidence
+      FROM market_regimes
+      WHERE instrument = ${cycle.instrument}
+        AND timeframe = ${cycle.timeframe}
+      GROUP BY trend_regime, volatility_regime
+      ORDER BY trend_regime, volatility_regime
+    `;
+
+    const marketRegimeDistribution = regimeRows.map((row) => ({
+      trend: String(row.trend_regime),
+      volatility: String(row.volatility_regime),
+      candles: Number(row.candle_count),
+      averageConfidence: Number(row.average_confidence),
+    }));
+
+    if (marketRegimeDistribution.length !== 6) {
+      throw new Error(
+        '시장 레짐 분포가 6개 조합으로 완성되지 않아 Gemini 전략 생성을 중단했습니다.',
+      );
+    }
+
     const generationPrompt = buildSystemInstruction(
       cycle.timeframe,
       candidateCount,
@@ -700,6 +731,7 @@ export async function POST(request: NextRequest) {
       parents,
       existingRows,
       reviewGuidance,
+      marketRegimeDistribution,
     );
 
     const geminiResponse = await requestGeminiWithFallback(
