@@ -10,10 +10,10 @@ export const DEFAULT_GEMINI_RESEARCH_MODELS = [
 // The previous 70s reasoning / 25s Flash caps were shorter than observed healthy
 // responses (Helium completed in ~47s). Allow headroom while staying below the
 // 180s API route budget. Flash is faster but can still exceed 25s on busy runs.
-const GEMINI_REASONING_TIMEOUT_MS = 140_000;
-const GEMINI_FLASH_TIMEOUT_MS = 60_000;
-const GEMINI_TRANSIENT_COOLDOWN_MS = 2 * 60_000;
-const GEMINI_TIMEOUT_COOLDOWN_MS = 5 * 60_000;
+const GEMINI_REASONING_TIMEOUT_MS = 155_000;
+const GEMINI_FLASH_TIMEOUT_MS = 75_000;
+const GEMINI_TRANSIENT_COOLDOWN_MS = 5 * 60_000;
+const GEMINI_TIMEOUT_COOLDOWN_MS = 10 * 60_000;
 
 export type GeminiRequestResult = {
   responseText: string;
@@ -217,6 +217,24 @@ function shouldTryNextModel(status: number, message: string): boolean {
     /timed?\s*out|AbortError|ECONNRESET|fetch failed/i.test(message);
 }
 
+function getRetryAfterMs(response: Response, detail: string): number {
+  const retryMatch = detail.match(/Please retry in\\s*((?:\\d+\\s*h)?\\s*(?:\\d+\\s*m)?\\s*(?:[\\d.]+\\s*s)?)/i);
+  const parts = retryMatch?.[1]?.match(/([\\d.]+)\\s*([hms])/gi) ?? [];
+  const parsed = parts.reduce((total, part) => {
+    const match = part.match(/([\\d.]+)\\s*([hms])/i);
+    if (!match) return total;
+    const unit = match[2].toLowerCase();
+    return total + Number(match[1]) * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : 1_000);
+  }, 0);
+  if (parsed > 0) return parsed;
+  const header = response.headers.get('retry-after');
+  if (!header) return 60_000;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds) && seconds > 0) return seconds * 1_000;
+  const date = Date.parse(header);
+  return Number.isFinite(date) ? Math.max(1_000, date - Date.now()) : 60_000;
+}
+
 export async function requestGeminiWithFallback(
   apiKey: string,
   payload: Record<string, unknown>,
@@ -320,17 +338,9 @@ export async function requestGeminiWithFallback(
       const message = 'Gemini API 오류 (HTTP ' + response.status + ', ' + model + '): ' + detail;
       if (response.status === 429) {
         const daily = /free.?tier|generate_content_free_tier_requests|per.?day|daily|requests?.{0,30}per.?day/i.test(detail);
-        const retry = detail.match(/Please retry in\s*((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
-        const parts = retry?.[1]?.match(/([\d.]+)\s*([hms])/gi) ?? [];
-        const retryMs = parts.reduce((total, part) => {
-          const match = part.match(/([\d.]+)\s*([hms])/i);
-          if (!match) return total;
-          const unit = match[2].toLowerCase();
-          return total + Number(match[1]) * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : 1_000);
-        }, 0);
-        await setGeminiModelCooldown(cycleId, model, daily ? 'Google 무료 일일 한도 초과' : 'Google 요청 속도 제한', daily ? null : (retryMs || Number(response.headers.get('retry-after') ?? 60) * 1_000), daily);
-      } else if (response.status === 503 || response.status === 502) {
-        await setGeminiModelCooldown(cycleId, model, 'Gemini 서버 혼잡(일시적 503/502)', GEMINI_TRANSIENT_COOLDOWN_MS);
+        await setGeminiModelCooldown(cycleId, model, daily ? 'Google 무료 일일 한도 초과' : 'Google 요청 속도 제한', daily ? null : getRetryAfterMs(response, detail), daily);
+      } else if (response.status === 503 || response.status === 502 || response.status === 504) {
+        await setGeminiModelCooldown(cycleId, model, `Gemini 서버 일시 장애(HTTP ${response.status})`, GEMINI_TRANSIENT_COOLDOWN_MS);
       }
       await finishGeminiRequestLog(requestLogId, 'FAILED', requestStartedAt, {
         httpStatus: response.status,
