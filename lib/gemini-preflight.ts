@@ -67,7 +67,7 @@ export async function getGeminiResearchPreflight(
     ? requestedPreferredModel as string
     : RESEARCH_GEMINI_MODELS.includes(savedPreferred as typeof RESEARCH_GEMINI_MODELS[number])
       ? savedPreferred
-      : 'gemini-helium';
+      : 'gemini-3.5-flash-lite';
   const configured = process.env.GEMINI_RESEARCH_MODELS
     ?.split(',')
     .map((model) => model.trim())

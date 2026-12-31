@@ -104,12 +104,22 @@ function stableStringify(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
+function normalizeEntryStructure(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeEntryStructure);
+  if (!isRecord(value)) return value;
+  if (value.type === 'NUMBER') return { type: 'NUMBER' };
+  return Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [key, normalizeEntryStructure(child)]),
+  );
+}
+
 function strategyFingerprint(strategy: StrategySpec): string {
   return stableStringify({
     direction: strategy.direction,
     strategyType: strategy.strategyType,
     targetRegime: strategy.targetRegime ?? null,
-    entry: strategy.entry,
+    // Threshold-only edits are not a new strategy hypothesis.
+    entry: normalizeEntryStructure(strategy.entry),
     exit: strategy.exit,
     risk: strategy.risk,
   });
@@ -262,7 +272,10 @@ ${JSON.stringify(researchHistory)}
 - 각 후보의 hypothesis에는 목표 레짐에서 해당 진입 메커니즘이 유효할 것으로 보는 시장 미시구조상의 이유와 무효화 조건을 함께 적는다.
 - 조건을 많이 추가해 과거 데이터에 맞추지 않는다. 후보당 핵심 진입 조건은 간결하게 유지하고, 신호의 독립적인 근거가 없는 지표 중복을 피한다.
 - 모든 후보는 목표 레짐에 맞는 독립적인 가설을 가져야 한다. 특정 레짐에서 과거 후보가 모두 실패했다면 기존 전략을 단순 변형하지 말고 시장 구조에 기반한 다른 전략군을 탐색한다.
-- 연구 후보 수량을 채우기 위해 무의미한 조건이나 거래 빈도가 지나치게 낮은 전략을 만들지 않는다. 거래 표본을 확보할 수 있는 합리적인 진입 빈도를 고려하되, 검증 기준을 맞추기 위해 임의로 조건을 완화하지 않는다.
+- 연구 후보 수량을 채우기 위해 무의미한 조건이나 거래 빈도가 지나치게 낮은 전략을 만들지 않는다. 거래 빈도는 시장 구조에 맞는 독립적인 진입 메커니즘으로 개선하되, 단순히 거래 표본 30회를 맞추려고 RSI·가격·거래량 임계값을 낮추거나 조건을 제거하지 않는다.
+- 이전 후보와 entry의 필드·연산자·조건 그룹 구조가 같고 숫자 임계값만 다른 후보는 새 전략으로 간주하지 않는다. 같은 레짐에서는 서로 다른 진입 원리(예: 추세 지속, 눌림목 회복, 실패 돌파, 범위 경계 반전)를 사용한다.
+- 동일 레짐에서 이미 시도한 진입 구조는 임계값 숫자만 바꿔 재제출하지 않는다. 과거 결과가 동일하거나 거의 동일하게 반복된 구조는 탐색에서 제외한다.
+- 거래 표본 부족과 PF/수익률 실패를 구분한다. 표본 부족 후보는 조건을 무작정 완화하지 말고, 해당 레짐에서 더 자주 발생하는 별도 시장 이벤트를 가설로 제시한다.
 
 이번 세대에서 후보별로 반드시 적용할 목표 레짐:
 ${JSON.stringify(expectedRegimeTargets.map((target, index) => ({ candidateIndex: index + 1, targetRegime: target })))}
@@ -693,7 +706,7 @@ export async function POST(request: NextRequest) {
       seenFingerprints.add(stableStringify({
         direction: parameters.direction,
         strategyType: row.strategy_type,
-        entry: row.entry_rules,
+        entry: normalizeEntryStructure(row.entry_rules),
         exit: row.exit_rules,
         risk: parameters.risk,
         targetRegime: parameters.targetRegime ?? null,
@@ -1014,7 +1027,7 @@ export async function POST(request: NextRequest) {
         specVersion: strategy.specVersion,
         generationSource: 'GEMINI',
         generationModel: geminiResponse.model,
-        generationPromptVersion: 5,
+        generationPromptVersion: 6,
         description: strategy.description,
         direction: strategy.direction,
         timeframe: strategy.timeframe,
