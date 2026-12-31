@@ -472,23 +472,63 @@ export default function AIResearchPage() {
   async function runFinalTest() {
     const id = Number(cycleId);
     if (!Number.isInteger(id) || id <= 0) { setError('올바른 연구 번호를 입력해 주세요.'); return; }
-    setLoading(true); setError(''); setMessage('독립 TEST 평가를 시작합니다.');
+    setLoading(true);
+    setError('');
     try {
+      setMessage('1/2 WALK-FORWARD 검증을 먼저 실행합니다. Gemini는 호출하지 않습니다.');
+      const walkForwardResponse = await fetch('/api/ai-research/walk-forward', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cycleId: id }),
+      });
+      const walkForward = await walkForwardResponse.json();
+      if (!walkForwardResponse.ok || walkForward.success !== true) {
+        throw new Error(walkForward.error || 'WALK-FORWARD 검증에 실패했습니다.');
+      }
+
+      const walkForwardSummary = walkForward.summary;
+      if (walkForwardSummary && Number(walkForwardSummary.passed ?? 0) === 0) {
+        await loadStatus(id);
+        setMessage(
+          'WALK-FORWARD 검증이 완료되었지만 통과 후보가 없습니다. 독립 TEST는 실행하지 않았습니다.\n' +
+          `평가 ${walkForwardSummary.evaluated ?? 0}개 · 통과 0개 · 탈락 ${walkForwardSummary.rejected ?? 0}개\n` +
+          (walkForward.warning ?? '기존 검증 기준을 유지합니다.')
+        );
+        return;
+      }
+
+      setMessage(
+        '2/2 WALK-FORWARD 통과 후보의 독립 TEST를 진행합니다.\n' +
+        (walkForward.message ?? '') +
+        (walkForwardSummary
+          ? `\nWALK-FORWARD 평가 ${walkForwardSummary.evaluated ?? 0}개 · 통과 ${walkForwardSummary.passed ?? 0}개 · 탈락 ${walkForwardSummary.rejected ?? 0}개`
+          : '')
+      );
+
       let batch = 0;
       let hasMore = true;
       while (hasMore) {
         batch += 1;
-        const response = await fetch('/api/ai-research/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cycleId: id }) });
+        const response = await fetch('/api/ai-research/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cycleId: id }),
+        });
         const result = await response.json();
-        if (!response.ok || result.success !== true) throw new Error(result.error || '최종 TEST 평가에 실패했습니다.');
+        if (!response.ok || result.success !== true) {
+          throw new Error(result.error || '최종 TEST 평가에 실패했습니다.');
+        }
         hasMore = result.hasMore === true;
         setMessage(`독립 TEST 평가 진행 중... ${batch}번째 묶음 / 이번 묶음 ${result.summary?.evaluated ?? 0}개 처리`);
         if (batch >= 100) throw new Error('안전 제한으로 100개 묶음 이후 중지했습니다. 상태를 확인한 뒤 다시 실행해 주세요.');
       }
-      setMessage('독립 TEST 평가가 모두 완료되었습니다. 이제 최종 전략을 선정할 수 있습니다.');
+      setMessage('WALK-FORWARD 검증 및 적격 후보의 독립 TEST 평가가 완료되었습니다. 이제 최종 전략을 선정할 수 있습니다.');
       await loadStatus(id);
-    } catch (err) { setError(err instanceof Error ? err.message : '최종 TEST 평가 중 오류가 발생했습니다.'); }
-    finally { setLoading(false); }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'WALK-FORWARD / 독립 TEST 평가 중 오류가 발생했습니다.');
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function selectStrategy() {
@@ -716,7 +756,7 @@ export default function AIResearchPage() {
             disabled={loading || autoRunning}
             className="rounded-lg border border-purple-600 px-4 py-2 text-purple-700 disabled:opacity-50"
           >
-            독립 TEST 실행
+            WALK-FORWARD → 독립 TEST 실행
           </button>
 
           <button
