@@ -154,7 +154,15 @@ export default function AIResearchPage() {
             { cache: 'no-store' }
           );
           const status = await response.json();
-          if (!response.ok) break;
+          if (!response.ok) {
+            // A temporary status API/network failure must not detach the UI
+            // from an already-running durable server workflow.
+            if ([408, 425, 429, 500, 502, 503, 504].includes(response.status)) {
+              await new Promise((resolve) => setTimeout(resolve, 5000));
+              continue;
+            }
+            break;
+          }
 
           if (active) {
             setData(status);
@@ -178,7 +186,9 @@ export default function AIResearchPage() {
           // This reads our own counters and provider's last response; it does not call Gemini.
           await new Promise((resolve) => setTimeout(resolve, isActive ? 3000 : 10000));
         } catch {
-          break;
+          // Keep monitoring after brief connection loss; the workflow itself
+          // continues independently on the server.
+          await new Promise((resolve) => setTimeout(resolve, 5000));
         }
       }
     }
