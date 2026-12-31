@@ -257,6 +257,7 @@ export function runStrategyBacktest(
     ...DEFAULT_CONFIG,
     ...config,
   };
+  const entryCooldownBars = settings.entryCooldownBars ?? 2;
 
   const initialCapital = settings.initialCapital;
 
@@ -293,9 +294,9 @@ export function runStrategyBacktest(
   }
 
   if (
-    !Number.isInteger(settings.entryCooldownBars) ||
-    settings.entryCooldownBars < 0 ||
-    settings.entryCooldownBars > 100
+    !Number.isInteger(entryCooldownBars) ||
+    entryCooldownBars < 0 ||
+    entryCooldownBars > 100
   ) {
     return createEmptyResult(
       initialCapital,
@@ -507,7 +508,7 @@ export function runStrategyBacktest(
     });
 
     position = null;
-    cooldownUntilIndex = currentBarIndex + settings.entryCooldownBars;
+    cooldownUntilIndex = currentBarIndex + entryCooldownBars;
   }
 
   for (let i = 1; i < candles.length; i++) {
