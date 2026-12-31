@@ -48,11 +48,11 @@ function getProviderRetryDelayMs(errorMessage: string): number | null {
   // Only the explicitly selected high-throughput Flash Lite model is eligible
   // for unattended retry. Daily quota exhaustion is not transient and must
   // never be polled every five minutes.
-  if (!/gemini-3\\.5-flash-lite/i.test(errorMessage)) return null;
+  if (!/gemini-3\.5-flash-lite/i.test(errorMessage)) return null;
   if (/free.?tier|quota exceeded|generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}limit|limit.{0,30}day/i.test(errorMessage)) {
     return null;
   }
-  if (/HTTP\\s*429|HTTP\\s*500|HTTP\\s*502|HTTP\\s*503|HTTP\\s*504|timed?\\s*out|AbortError|ECONNRESET|fetch failed|overloaded|high demand/i.test(errorMessage)) {
+  if (/HTTP\s*429|HTTP\s*500|HTTP\s*502|HTTP\s*503|HTTP\s*504|timed?\s*out|AbortError|ECONNRESET|fetch failed|overloaded|high demand/i.test(errorMessage)) {
     return 5 * 60_000;
   }
   return null;
