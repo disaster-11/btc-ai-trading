@@ -292,6 +292,17 @@ export function runStrategyBacktest(
     );
   }
 
+  if (
+    !Number.isInteger(settings.entryCooldownBars) ||
+    settings.entryCooldownBars < 0 ||
+    settings.entryCooldownBars > 100
+  ) {
+    return createEmptyResult(
+      initialCapital,
+      ['재진입 대기 봉 수는 0~100 사이의 정수여야 합니다.'],
+    );
+  }
+
   const strategyValidation = validateStrategySpec(strategy);
 
   if (!strategyValidation.valid) {
