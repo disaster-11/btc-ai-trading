@@ -201,7 +201,9 @@ function evaluateMetrics(
 
   const slippageCost = getMetric(result, [
     'slippageCost',
+    'totalSlippageCost',
     'slippage_cost',
+    'total_slippage_cost',
   ]);
 
   const metrics: EvaluationMetrics = {
@@ -665,8 +667,9 @@ export async function POST(request: NextRequest) {
 
     const totalCandles = dataset.candles.length;
 
-    // 시간 순서에 따라 데이터 분할
-    const trainEnd = Math.floor(totalCandles * 0.6);
+    // Chronological split: 55% TRAIN, 25% VALIDATION, 20% untouched TEST.
+    // A larger validation window gives regime-specific candidates more out-of-sample trades.
+    const trainEnd = Math.floor(totalCandles * 0.55);
     const validationEnd = Math.floor(totalCandles * 0.8);
 
     const trainCandles = dataset.candles.slice(0, trainEnd);
@@ -922,11 +925,13 @@ export async function POST(request: NextRequest) {
         validationCandles: validationCandles.length,
         testCandles: testCandles.length,
         testUsage: '최종 테스트 구간은 평가에 사용하지 않음',
+        splitPct: { train: 55, validation: 25, independentTest: 20 },
       },
       config: {
         initialCapital: 10000,
         feeRatePct: 0.05,
         slippagePct: 0.02,
+        dataSplitPct: { train: 55, validation: 25, independentTest: 20 },
         minimumTrades: 30,
         maximumDrawdownPct: 25,
         minimumProfitFactor: 1.2,
