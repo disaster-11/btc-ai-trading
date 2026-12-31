@@ -310,7 +310,7 @@ ${baseRules}
 3. 실패한 접근과 다른 시장 원리, 지표 조합 또는 진입 구조를 사용해 새로운 전략을 설계한다.
 4. 후보끼리 서로 다른 전략 유형이나 진입 논리를 사용해 탐색 범위를 넓힌다.
 5. 과도한 조건 추가와 지나친 파라미터 최적화를 피한다.
-6. 출력의 parentIndex는 참고한 실패 사례 번호다. 계보 기록용이며, 해당 전략을 그대로 개선하거나 복제하라는 뜻이 아니다.
+6. parentIndex는 같은 targetRegime의 참고 후보를 실제로 활용한 경우에만 포함한다. 다른 레짐의 부모를 억지로 연결하지 말고, 같은 레짐의 적합한 부모가 없으면 parentIndex를 생략한다.
 7. TRAIN 결과는 과거 데이터의 참고 정보일 뿐 미래 성과를 보장하지 않는다.
 8. VALIDATION 및 TEST 결과는 제공되지 않으며 추측해서는 안 된다.
 9. 모든 후보는 현재 연구의 동일한 instrument와 timeframe을 사용한다.
@@ -347,15 +347,16 @@ ${baseRules}
 아래 부모 전략과 TRAIN 평가 결과를 참고해 개선 전략을 생성한다.
 
 개선 원칙:
-1. 각 후보는 TRAIN 평가를 통과한 부모 전략 중 하나를 기반으로 개선한다.
-2. 출력의 parentIndex는 아래 부모 목록의 1부터 시작하는 번호다.
-3. 부모의 진입 조건, 청산 조건, 위험 설정 중 최소 하나를 실질적으로 개선한다.
-4. 부모 전략을 이름만 바꾸거나 숫자만 미세하게 바꿔 복제하지 않는다.
-5. TRAIN 평가에서 드러난 약점을 개선하되, 과도한 조건 추가로 복잡하게 만들지 않는다.
-6. 서로 다른 부모를 선택하거나 서로 다른 개선 방향을 사용한다.
-7. TRAIN 결과는 과거 데이터의 참고 정보일 뿐 미래 성과를 보장하지 않는다.
-8. VALIDATION 및 TEST 결과는 제공되지 않으며 추측해서는 안 된다.
-9. 부모 전략의 규칙을 그대로 유지하는 단순 복제는 금지한다.
+1. 부모 전략은 후보의 targetRegime과 trend 및 volatility가 모두 일치할 때만 개선의 기반으로 사용할 수 있다.
+2. 출력의 parentIndex는 아래 부모 목록 중 같은 targetRegime의 TRAIN 통과 부모를 실제로 사용한 경우에만 포함한다. 번호는 아래 목록의 1부터 시작한다.
+3. 해당 레짐에 TRAIN 통과 부모가 없으면 parentIndex를 생략하고, 해당 레짐의 실패 사례와 전체 평가 이력을 참고해 독립적인 신규 가설을 만든다.
+4. UPTREND/HIGH 부모의 진입·청산 논리를 DOWNTREND 또는 SIDEWAYS 후보에 복사하거나 숫자만 바꿔 적용하지 않는다.
+5. 같은 레짐의 부모를 개선할 때는 진입 논리, 청산 조건, 위험 설정 중 최소 하나를 실질적으로 개선한다.
+6. 실패한 레짐은 기존 접근의 실패 원인을 분석하고 다른 시장 원리·진입 구조를 우선 탐색한다.
+7. 후보마다 목표 레짐에 적합한 전략 유형과 진입 논리를 선택하고, 서로 다른 가설을 제시한다.
+8. TRAIN 결과는 과거 데이터의 참고 정보일 뿐 미래 성과를 보장하지 않는다.
+9. VALIDATION 및 TEST 결과는 제공되지 않으며 추측해서는 안 된다.
+10. 부모 전략의 규칙을 그대로 유지하는 단순 복제는 금지한다.
 
 부모 전략 데이터:
 ${JSON.stringify(parents.map((parent, index) => ({
@@ -368,6 +369,7 @@ ${JSON.stringify(parents.map((parent, index) => ({
       risk: parent.parameters.risk,
       targetRegime: parent.parameters.targetRegime,
     },
+    trainPassed: parent.train_passed,
     entry: parent.entry_rules,
     exit: parent.exit_rules,
     trainMetrics: compactMetrics(parent.train_metrics),
@@ -909,12 +911,6 @@ export async function POST(request: NextRequest) {
           continue;
         }
         parentCandidateId = parents[parentIndex - 1].id;
-      } else if (parents.length > 0) {
-        rejectedCandidates.push({
-          index: index + 1,
-          errors: ['부모 전략 계보 정보가 누락되었습니다.'],
-        });
-        continue;
       }
 
       const validation = validateStrategySpec(rawStrategy);
@@ -933,6 +929,19 @@ export async function POST(request: NextRequest) {
         rejectedCandidates.push({
           index: index + 1,
           errors: ['목표 시장 레짐(targetRegime)이 명시되지 않았습니다.'],
+        });
+        continue;
+      }
+
+      if (
+        item.parentIndex !== undefined &&
+        (!parents[Number(item.parentIndex) - 1]?.train_passed ||
+          parents[Number(item.parentIndex) - 1]?.parameters.targetRegime?.trend !== strategy.targetRegime.trend ||
+          parents[Number(item.parentIndex) - 1]?.parameters.targetRegime?.volatility !== strategy.targetRegime.volatility)
+      ) {
+        rejectedCandidates.push({
+          index: index + 1,
+          errors: ['부모 전략은 TRAIN 통과 여부와 목표 레짐이 후보와 일치해야 합니다.'],
         });
         continue;
       }
@@ -977,7 +986,7 @@ export async function POST(request: NextRequest) {
         specVersion: strategy.specVersion,
         generationSource: 'GEMINI',
         generationModel: geminiResponse.model,
-        generationPromptVersion: 3,
+        generationPromptVersion: 4,
         description: strategy.description,
         direction: strategy.direction,
         timeframe: strategy.timeframe,
