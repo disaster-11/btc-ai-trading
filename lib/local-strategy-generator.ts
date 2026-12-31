@@ -16,6 +16,7 @@ type LocalCandidateInput = {
   generation: number;
   targets: ConcreteRegimeTarget[];
   parents: ParentFeedback[];
+  reviewGuidance?: string[];
 };
 
 type Condition = StrategyCondition;
@@ -228,7 +229,11 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
   parentIndex?: number;
   strategy: StrategySpec;
 }> {
-  const { timeframe, generation, targets, parents } = input;
+  const { timeframe, generation, targets, parents, reviewGuidance = [] } = input;
+  const reviewText = reviewGuidance.join(' ').toLowerCase();
+  const reviewShift =
+    (/(과다 거래|거래 빈도|수수료|거래 비용|overtrading|fees)/i.test(reviewText) ? 2 : 0) +
+    (/(추세 확인|추세 필터|trend confirmation)/i.test(reviewText) ? 1 : 0);
 
   return targets.map((target, index) => {
     const parentIndex = parents.length > 0 ? index % parents.length : -1;
@@ -242,7 +247,7 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
       (feedback.excessiveTrading ? 3 : 0) +
       (feedback.excessiveDrawdown ? 1 : 0);
 
-    const familyIndex = (generation - 1 + index + feedbackShift) % 6;
+    const familyIndex = (generation - 1 + index + feedbackShift + reviewShift) % 6;
     const family = getEntryFamily(target.trend, familyIndex);
     const parameterVariant = (generation * 2 + index + feedbackShift) % 6;
 
@@ -281,7 +286,7 @@ export function buildLocalStrategyCandidates(input: LocalCandidateInput): Array<
     const takeProfitPct = Math.min(0.2, [0.02, 0.024, 0.03, 0.036, 0.04][riskVariant] * volatilityRangeMultiplier);
 
     const feedbackSummary = parent
-      ? `이전 후보 ${parent.id}의 TRAIN 지표(PF ${feedback.profitFactor?.toFixed(2) ?? 'N/A'}, 거래 ${feedback.totalTrades ?? 'N/A'}, 수익률 ${feedback.totalReturnPct?.toFixed(2) ?? 'N/A'}%, MDD ${feedback.maxDrawdownPct?.toFixed(2) ?? 'N/A'}%)를 반영했다. 과다 거래·수익성·낙폭 문제를 다음 탐색 가족과 위험 설정에 반영했다.`
+      ? `이전 후보 ${parent.id}의 TRAIN 지표(PF ${feedback.profitFactor?.toFixed(2) ?? 'N/A'}, 거래 ${feedback.totalTrades ?? 'N/A'}, 수익률 ${feedback.totalReturnPct?.toFixed(2) ?? 'N/A'}%, MDD ${feedback.maxDrawdownPct?.toFixed(2) ?? 'N/A'}%)를 반영했다. 과다 거래·수익성·낙폭 문제와 이전 세대 리뷰를 다음 탐색 가족 및 위험 설정에 반영했다.`
       : '초기 레짐 탐색 후보이며 이전 세대 피드백은 없다.';
 
     const trendDescription =
