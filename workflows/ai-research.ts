@@ -154,6 +154,9 @@ function getTransientRetrySeconds(result: OrchestratorResult): number | null {
   return null;
 }
 
+const MAX_DUPLICATE_GENERATION_RETRIES = 3;
+const MAX_CONSECUTIVE_TRANSPORT_FAILURES = 12;
+
 function isDuplicateGenerationExhaustion(message: string | null): boolean {
   return Boolean(message?.includes('검증 및 중복 검사를 통과한 전략 후보가 없습니다.'));
 }
@@ -231,31 +234,43 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
           isDuplicateGenerationExhaustion(pauseReason)
         ) {
           duplicateGenerationRetryCount += 1;
+          if (duplicateGenerationRetryCount > MAX_DUPLICATE_GENERATION_RETRIES) {
+            return await finishWithStatus(cycleId, {
+              status: 'PAUSED',
+              cycleId,
+              error: `신규 전략 후보 생성이 ${MAX_DUPLICATE_GENERATION_RETRIES}회 연속 실패했습니다. 중복 진단을 검토한 뒤 연구 가설을 수정해야 합니다.`,
+            });
+          }
           bypassPausedGateOnce = true;
           console.warn('[research-workflow] No novel candidate was accepted; retrying generation with persisted duplicate diagnostics.', {
             cycleId,
             retry: duplicateGenerationRetryCount,
-            maxRetries: maxDuplicateGenerationRetries,
+            maxRetries: MAX_DUPLICATE_GENERATION_RETRIES,
           });
           await sleep(duplicateGenerationRetryCount <= 2 ? '30s' : '5m');
           continue;
         }
 
-        console.warn('[research-workflow] Recoverable paused state; retrying until user cancellation.', {
+        // A PAUSED run without an active provider cooldown is not automatically
+        // recoverable. Stop rather than retrying configuration, validation,
+        // authorization, or unknown failures indefinitely.
+        return await finishWithStatus(cycleId, {
+          status: 'PAUSED',
           cycleId,
-          reason: pauseReason,
+          error: pauseReason ?? '연구가 일시 중지되었습니다. 원인을 확인한 뒤 재개해 주세요.',
         });
-        const isDailyQuota = /generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}(quota|limit)|quota.{0,30}resets?|free.?tier.{0,30}(quota|limit)/i.test(pauseReason ?? '');
-        await sleep(isDailyQuota ? '30m' : '5m');
-        bypassPausedGateOnce = true;
-        continue;
       }
 
       const retrySeconds = getTransientRetrySeconds(result);
       if (retrySeconds !== null) {
         consecutiveTransportFailures += 1;
-        const backoffSeconds = 60;
-        console.warn('[research-workflow] Temporary orchestration failure; keeping the one-click workflow alive.', {
+        if (consecutiveTransportFailures > MAX_CONSECUTIVE_TRANSPORT_FAILURES) {
+          const reason = '일시적인 서버·네트워크 오류가 연속 12회 발생해 자동 연구를 안전하게 일시 중지했습니다.';
+          await markResearchPaused(cycleId, reason);
+          return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: reason });
+        }
+        const backoffSeconds = Math.min(60 * consecutiveTransportFailures, 10 * 60);
+        console.warn('[research-workflow] Temporary orchestration failure; bounded retry with backoff.', {
           cycleId, httpStatus: result.httpStatus, consecutiveTransportFailures, backoffSeconds,
         });
         await sleep(`${backoffSeconds}s`);
