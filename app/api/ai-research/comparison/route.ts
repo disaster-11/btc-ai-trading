@@ -230,14 +230,12 @@ export async function GET(request: NextRequest) {
     ).length;
 
     const rejectedCount = candidates.filter(
-      (candidate) => candidate.status === 'REJECTED',
+      (candidate) => candidate.status === 'REJECTED' || candidate.evaluations.some(
+        (evaluation) => evaluation.datasetRole === 'TEST' && evaluation.isCurrentConfig === true && evaluation.passed === false,
+      ),
     ).length;
 
-    const pendingCount = candidates.filter(
-      (candidate) =>
-        candidate.status !== 'PASSED' &&
-        candidate.status !== 'REJECTED',
-    ).length;
+    const pendingCount = candidates.length - passedCount - rejectedCount;
 
     const testEvaluationCount = candidates.reduce(
       (total, candidate) =>
