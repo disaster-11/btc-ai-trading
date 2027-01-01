@@ -1,5 +1,6 @@
 import { sleep } from 'workflow';
 import { getDatabase } from '../lib/db';
+import { extractGeminiFinalText, requestGeminiWithFallback } from '../lib/gemini-provider';
 
 type ManagerState = { status: string; currentCycleId: number | null; timeframe: string; preferredModel: string };
 type ApiResult = { ok: boolean; status: number; data: Record<string, unknown> };
@@ -78,6 +79,70 @@ function summarizeReviews(value: unknown, cycleId: number): Record<string, unkno
   };
 }
 
+async function analyzeCompletedCycle(cycleId: number, statusData: Record<string, unknown>): Promise<Record<string, unknown>> {
+  'use step';
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error('GEMINI_API_KEY가 없어 자동 연구 분석을 수행할 수 없습니다.');
+
+  const rawEvaluations = Array.isArray(statusData.evaluations) ? statusData.evaluations : [];
+  // Independent TEST is a locked final assessment and must never feed research adaptation.
+  const researchEvaluations = rawEvaluations.filter((item) => {
+    const row = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+    return !/TEST/i.test(String(row.dataset_role ?? ''));
+  });
+  const reviews = Array.isArray(statusData.reviews) ? statusData.reviews.slice(-12) : [];
+  const candidates = statusData.candidates && typeof statusData.candidates === 'object' ? statusData.candidates : {};
+  const cycle = statusData.cycle && typeof statusData.cycle === 'object' ? statusData.cycle : {};
+  const run = statusData.run && typeof statusData.run === 'object' ? statusData.run : {};
+
+  const prompt = `
+너는 BTC-USDT 퀀트 연구 책임자다. 완료된 연구 사이클의 근거를 분석하고 다음 연구를 설계한다.
+반드시 JSON 객체만 반환한다. 관측되지 않은 사실이나 지표를 만들지 않는다.
+독립 TEST 데이터는 입력에서 제외되어 있으며, TEST 성과를 추측하거나 학습에 사용하지 않는다.
+TRAIN과 VALIDATION은 서로 구분하고, VALIDATION 성과를 확정적인 미래 성과로 표현하지 않는다.
+통과 전략이 없어도 사이클은 정상 완료될 수 있다. 성과가 나쁘면 억지로 통과 전략을 만들지 않는다.
+코드 변경은 연구 후보 생성/평가/분석 로직에만 한정한다. DB 스키마, 인증, 비밀키, 주문 실행, 리스크 한도, 배포 권한은 수정 대상으로 제안하지 않는다.
+과적합, 데이터 누수, 미래 참조, 표본 부족, 거래비용, 슬리피지, 레짐 오분류와 전환 지연을 점검한다.
+다음 연구는 기존 실패를 단순히 숫자만 바꾸어 반복하지 말고, 검증 가능한 새로운 가설을 제시한다.
+
+출력 JSON 스키마:
+{
+  "overallAssessment": "핵심 평가",
+  "findings": ["근거가 있는 관찰"],
+  "rootCauses": [{"problem":"문제","evidence":"관측 근거","confidence":"HIGH|MEDIUM|LOW"}],
+  "nextHypotheses": [{"hypothesis":"가설","targetRegime":"UPTREND|DOWNTREND|SIDEWAYS|MIXED","reason":"이유","falsification":"기각 조건"}],
+  "researchCodeChangePlan": [{"area":"허용된 연구 코드 영역","problem":"현재 문제","proposedChange":"수정 방향","expectedEffect":"기대 효과","risk":"부작용 및 위험","testRequirements":["필수 테스트"]}],
+  "doNotChange": ["보호 영역"],
+  "dataGaps": ["추가 확인이 필요한 데이터"],
+  "decision": "CONTINUE|PAUSE",
+  "decisionReason": "판단 근거"
+}
+
+연구 사이클 데이터:
+${JSON.stringify({cycle,run,candidates,evaluations:researchEvaluations,reviews}).slice(0, 26000)}
+`;
+
+  const response = await requestGeminiWithFallback(apiKey, {
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192, thinkingConfig: { thinkingLevel: 'LOW' } },
+  }, String(cycleId), 120_000);
+
+  const extracted = extractGeminiFinalText(response.responseText);
+  let parsed: unknown;
+  try { parsed = JSON.parse(extracted.text); } catch { throw new Error('Gemini 자동 분석 결과가 유효한 JSON이 아닙니다.'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Gemini 자동 분석 결과의 구조가 올바르지 않습니다.');
+  const report = parsed as Record<string, unknown>;
+  if (typeof report.overallAssessment !== 'string' || !Array.isArray(report.nextHypotheses) ||
+      !Array.isArray(report.researchCodeChangePlan) || !['CONTINUE', 'PAUSE'].includes(String(report.decision))) {
+    throw new Error('Gemini 자동 분석 결과에 필수 항목이 누락되었습니다.');
+  }
+  return {
+    ...report, sourceCycleId: cycleId, analyzedAt: new Date().toISOString(), model: response.model,
+    testDataExcluded: true, codeChangesApplied: false,
+    note: '분석 및 수정 계획은 저장되지만, 런타임 GitHub 쓰기 자격 증명과 독립 코드 검증 게이트가 연결되기 전까지 소스 코드는 변경하지 않습니다.',
+  };
+}
+
 async function saveCycleLearning(cycleId: number, learning: Record<string, unknown>): Promise<void> {
   'use step';
   const sql = getDatabase();
@@ -108,7 +173,10 @@ export async function runContinuousResearchManager(origin: string) {
       const priorRun = prior.data.run && typeof prior.data.run === 'object' ? prior.data.run as Record<string, unknown> : {};
       if (prior.ok && String(priorRun.status ?? '') === 'COMPLETED') {
         learning = summarizeReviews(prior.data.reviews, cycleId);
+        const analysis = await analyzeCompletedCycle(cycleId, prior.data);
+        learning = { ...learning, autonomousAnalysis: analysis };
         await saveCycleLearning(cycleId, learning);
+        if (analysis.decision === 'PAUSE') { const reason = typeof analysis.decisionReason === 'string' ? analysis.decisionReason : 'AI 분석 결과 다음 사이클 진행을 보류했습니다.'; await setManagerStatus('PAUSED', reason); return { status: 'PAUSED', cycleId, analysis }; }
         cycleId = await createNextCycle(origin, manager.timeframe, cycleId, learning);
       }
       if (prior.ok && ['FAILED', 'PAUSED'].includes(String(priorRun.status ?? ''))) {
@@ -155,7 +223,12 @@ export async function runContinuousResearchManager(origin: string) {
     }
 
     learning = summarizeReviews(finalStatus.reviews, cycleId);
-    await saveCycleLearning(cycleId, learning);
+    try {
+      const analysis = await analyzeCompletedCycle(cycleId, finalStatus);
+      learning = { ...learning, autonomousAnalysis: analysis };
+      await saveCycleLearning(cycleId, learning);
+      if (analysis.decision === 'PAUSE') { const reason = typeof analysis.decisionReason === 'string' ? analysis.decisionReason : 'AI 분석 결과 다음 사이클 진행을 보류했습니다.'; await setManagerStatus('PAUSED', reason); return { status: 'PAUSED', cycleId, analysis }; }
+    } catch (error) { const reason = error instanceof Error ? error.message : '자동 분석 실패'; await setManagerStatus('PAUSED', reason); return { status: 'PAUSED', cycleId, error: reason }; }
     const afterCycle = await readManagerState();
     if (!afterCycle || afterCycle.status !== 'RUNNING') return { status: afterCycle?.status ?? 'STOPPED', cycleId };
 
