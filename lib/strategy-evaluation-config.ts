@@ -29,6 +29,7 @@ export function createStrategyEvaluationConfig(
     ...STRATEGY_BACKTEST_CONFIG,
     evaluationConfigVersion: STRATEGY_EVALUATION_CONFIG_VERSION,
     regimeClassifierVersion: REGIME_CLASSIFIER_VERSION,
+    ...STRATEGY_EVALUATION_THRESHOLDS,
     ...metadata,
   };
 }
@@ -41,5 +42,9 @@ export function isCurrentStrategyEvaluationConfig(value: unknown): boolean {
     value.feeRatePct === STRATEGY_BACKTEST_CONFIG.feeRatePct &&
     value.slippagePct === STRATEGY_BACKTEST_CONFIG.slippagePct &&
     value.entryCooldownBars === STRATEGY_BACKTEST_CONFIG.entryCooldownBars &&
-    value.applyTargetRegimeFilter === STRATEGY_BACKTEST_CONFIG.applyTargetRegimeFilter;
+    value.applyTargetRegimeFilter === STRATEGY_BACKTEST_CONFIG.applyTargetRegimeFilter &&
+    value.minimumTrades === STRATEGY_EVALUATION_THRESHOLDS.minimumTrades &&
+    value.maximumDrawdownPct === STRATEGY_EVALUATION_THRESHOLDS.maximumDrawdownPct &&
+    value.minimumProfitFactor === STRATEGY_EVALUATION_THRESHOLDS.minimumProfitFactor &&
+    value.minimumReturnPctExclusive === STRATEGY_EVALUATION_THRESHOLDS.minimumReturnPctExclusive;
 }
