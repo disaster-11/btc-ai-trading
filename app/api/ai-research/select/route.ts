@@ -57,13 +57,13 @@ function presentResult(row: TestEvaluation) {
     targetRegime: row.parameters && typeof row.parameters.targetRegime === 'object' ? row.parameters.targetRegime : null,
     allMarketMetrics: row.metrics && typeof row.metrics.allMarketMetrics === 'object' ? row.metrics.allMarketMetrics : null,
     testStatus: !hasTest ? 'NOT_TESTED' : qualifies(row) ? 'PASSED' : 'REJECTED',
-    totalReturnPct: toNullableNumber(row.total_return_pct),
-    maxDrawdownPct: toNullableNumber(row.max_drawdown_pct),
-    profitFactor: toNullableNumber(row.profit_factor),
-    totalTrades: toNullableNumber(row.total_trades),
-    passed: row.passed,
-    rejectionReason: row.rejection_reason,
-    metrics: row.metrics,
+    totalReturnPct: hasTest ? toNullableNumber(row.total_return_pct) : null,
+    maxDrawdownPct: hasTest ? toNullableNumber(row.max_drawdown_pct) : null,
+    profitFactor: hasTest ? toNullableNumber(row.profit_factor) : null,
+    totalTrades: hasTest ? toNullableNumber(row.total_trades) : null,
+    passed: hasTest ? row.passed : null,
+    rejectionReason: hasTest ? row.rejection_reason : null,
+    metrics: hasTest ? row.metrics : null,
   };
 }
 
