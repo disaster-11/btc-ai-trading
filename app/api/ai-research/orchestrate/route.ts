@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
 const MAX_GENERATIONS = 5;
-const MAX_CANDIDATES_PER_GENERATION = 30;
+const DEFAULT_CANDIDATES_PER_GENERATION = 6;
 const LOCK_MINUTES = 10;
 
 function response(
@@ -67,6 +67,7 @@ function getProviderRetryDelayMs(errorMessage: string): number | null {
     return 60_000;
   }
 
+  if (/MAX_TOKENS|완전한 JSON 객체|올바른 JSON 형식|candidates 배열|후보 \\d+개를 반환/i.test(errorMessage)) return 60_000;
   if (/timed?\s*out|AbortError/i.test(errorMessage)) return 60_000;
   if (/HTTP\s*500|HTTP\s*502|HTTP\s*503|HTTP\s*504|ECONNRESET|fetch failed|overloaded|high demand/i.test(errorMessage)) {
     return 60_000;
@@ -199,6 +200,18 @@ export async function POST(request: NextRequest) {
     }
 
     const cycle = cycles[0];
+    const cycleConfig =
+      cycle.research_config && typeof cycle.research_config === 'object' && !Array.isArray(cycle.research_config)
+        ? cycle.research_config as Record<string, unknown>
+        : {};
+    const configuredCandidateCount = Number(cycleConfig.candidateCount ?? DEFAULT_CANDIDATES_PER_GENERATION);
+    const targetCandidatesPerGeneration =
+      Number.isInteger(configuredCandidateCount) &&
+      configuredCandidateCount >= 6 &&
+      configuredCandidateCount <= 30 &&
+      configuredCandidateCount % 6 === 0
+        ? configuredCandidateCount
+        : DEFAULT_CANDIDATES_PER_GENERATION;
 
     if (
       cycle.instrument !== 'BTC-USDT' ||
@@ -479,9 +492,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // A generation is incomplete until all 30 candidate slots are filled.
+    // A generation is incomplete until its configured candidate slots are filled.
     // Evaluate partial batches, then generate only the remaining regime slots.
-    if (finalTotal < MAX_CANDIDATES_PER_GENERATION) {
+    if (finalTotal < targetCandidatesPerGeneration) {
       const generated = await callInternalApi(
         origin,
         '/api/ai-research/generate',
@@ -505,12 +518,12 @@ export async function POST(request: NextRequest) {
 
       return response({
         success: true,
-        message: `${generation}세대 후보가 ${finalTotal}개입니다. 부족한 ${MAX_CANDIDATES_PER_GENERATION - finalTotal}개를 추가 생성했습니다.`,
+        message: `${generation}세대 후보가 ${finalTotal}개입니다. 부족한 ${targetCandidatesPerGeneration - finalTotal}개를 추가 생성했습니다.`,
         cycleId,
         generation,
         action: 'GENERATE_REMAINDER',
         currentCandidates: finalTotal,
-        targetCandidates: MAX_CANDIDATES_PER_GENERATION,
+        targetCandidates: targetCandidatesPerGeneration,
         nextStep: 'EVALUATE',
         result: generated,
         status: 'RUNNING',
