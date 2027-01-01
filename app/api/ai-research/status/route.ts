@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
       `;
       providerErrorColumnReady = true;
     }
-    const [cycleRows, runRows, candidateRows, evaluationRows, backgroundRows] =
+    const [cycleRows, runRows, candidateRows, backgroundRows, evaluationRows] =
       await Promise.all([
         sql`
           SELECT
