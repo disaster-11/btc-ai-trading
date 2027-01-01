@@ -53,9 +53,9 @@ function getProviderRetryDelayMs(errorMessage: string): number | null {
 
   // Retry the exact selected model after one minute for temporary provider and
   // response-format failures. The cycle's saved preference prevents failover.
-  if (/HTTP\\s*429|HTTP\\s*500|HTTP\\s*502|HTTP\\s*503|HTTP\\s*504/i.test(errorMessage)) return 60_000;
-  if (/MAX_TOKENS|JSON|최종 텍스트 응답이 없습니다|candidates 배열|후보 \\d+개를 반환/i.test(errorMessage)) return 60_000;
-  if (/timed?\\s*out|AbortError|ECONNRESET|fetch failed|overloaded|high demand|network|socket hang up/i.test(errorMessage)) {
+  if (/HTTP\s*429|HTTP\s*500|HTTP\s*502|HTTP\s*503|HTTP\s*504/i.test(errorMessage)) return 60_000;
+  if (/MAX_TOKENS|JSON|최종 텍스트 응답이 없습니다|candidates 배열|후보 \d+개를 반환/i.test(errorMessage)) return 60_000;
+  if (/timed?\s*out|AbortError|ECONNRESET|fetch failed|overloaded|high demand|network|socket hang up/i.test(errorMessage)) {
     return 60_000;
   }
   return null;
