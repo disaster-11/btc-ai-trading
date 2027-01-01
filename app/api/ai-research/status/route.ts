@@ -181,6 +181,10 @@ export async function GET(request: NextRequest) {
 
     const run = runRows[0] ?? null;
     const backgroundRun = backgroundRows[0] ?? null;
+    const backgroundStatus = String(backgroundRun?.status ?? '');
+    const effectiveRunStatus = run?.status === 'COMPLETED' && ['RUNNING', 'FAILED', 'PAUSED'].includes(backgroundStatus)
+      ? backgroundStatus
+      : run?.status;
     const requestLimit = await getGeminiRequestLimit(String(cycleId));
     const cooldowns = await getGeminiModelCooldowns(String(cycleId));
     const storedRunError = typeof run?.last_error === 'string' ? run.last_error : '';
@@ -212,18 +216,18 @@ export async function GET(request: NextRequest) {
       cycle: {
         ...cycleRows[0],
         // The run row is authoritative if an older cycle row was left stale.
-        status: ['RUNNING', 'CREATED', 'PAUSED', 'COMPLETED', 'FAILED'].includes(String(run?.status))
-          ? String(run.status)
+        status: ['RUNNING', 'CREATED', 'PAUSED', 'COMPLETED', 'FAILED'].includes(String(effectiveRunStatus))
+          ? String(effectiveRunStatus)
           : String(cycleRows[0].status),
       },
-      run,
+      run: run ? { ...run, status: effectiveRunStatus } : run,
       backgroundRun,
       providerStatus,
       progress: {
         currentGeneration: run?.current_generation ?? 0,
         maxGenerations: run?.max_generations ?? 5,
         currentStep: run?.current_step ?? 'NOT_STARTED',
-        runStatus: run?.status ?? 'NOT_STARTED',
+        runStatus: effectiveRunStatus ?? 'NOT_STARTED',
       },
       candidates: {
         total: Object.values(candidateCounts).reduce(
