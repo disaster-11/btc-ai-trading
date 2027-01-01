@@ -644,6 +644,7 @@ export default function AIResearchPage() {
     COMPLETED: '완료',
     FAILED: '실패',
     PASSED: '통과',
+    TESTING: '최종 검증 대기',
     REJECTED: '탈락',
     GENERATED: '생성됨',
     GENERATE: '전략 생성',
