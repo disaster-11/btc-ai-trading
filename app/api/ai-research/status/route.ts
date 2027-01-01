@@ -226,7 +226,9 @@ export async function GET(request: NextRequest) {
       progress: {
         currentGeneration: run?.current_generation ?? 0,
         maxGenerations: run?.max_generations ?? 5,
-        currentStep: run?.current_step ?? 'NOT_STARTED',
+        currentStep: run?.status === 'COMPLETED' && ['RUNNING', 'FAILED', 'PAUSED'].includes(backgroundStatus)
+          ? 'FINAL_VALIDATION'
+          : run?.current_step ?? 'NOT_STARTED',
         runStatus: effectiveRunStatus ?? 'NOT_STARTED',
       },
       candidates: {
