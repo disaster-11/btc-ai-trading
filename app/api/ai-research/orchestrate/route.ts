@@ -588,7 +588,7 @@ export async function POST(request: NextRequest) {
           SELECT COUNT(*)::int
           FROM ai_strategy_candidates
           WHERE cycle_id = ${cycleId}
-            AND status IN ('PASSED', 'REJECTED')
+            AND status IN ('TESTING', 'PASSED', 'REJECTED')
         )
       WHERE id = ${cycleId}
     `;

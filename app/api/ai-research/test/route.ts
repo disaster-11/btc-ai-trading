@@ -1,6 +1,9 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
+import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
+import { REGIME_CLASSIFIER_MARKER, STRATEGY_BACKTEST_CONFIG, STRATEGY_EVALUATION_CONFIG_VERSION, STRATEGY_EVALUATION_THRESHOLDS, createStrategyEvaluationConfig, isCurrentStrategyEvaluationConfig } from '../../../../lib/strategy-evaluation-config';
+import { verifyResearchDatasetSnapshot } from '../../../../lib/research-data-readiness';
 import {
   validateStrategySpec,
   type StrategySpec,
@@ -20,12 +23,6 @@ export const maxDuration = 180;
 const BATCH_SIZE = 5000;
 const MAX_CANDLES = 100000;
 const MAX_CANDIDATES_PER_REQUEST = 10;
-
-const BACKTEST_CONFIG = {
-  initialCapital: 10000,
-  feeRatePct: 0.05,
-  slippagePct: 0.02,
-};
 
 type CandidateRow = {
   id: string | number;
@@ -227,27 +224,27 @@ function evaluateMetrics(
     failures.push('Profit Factor를 확인할 수 없습니다.');
   }
 
-  if (totalTrades === null || totalTrades < 30) {
+  if (totalTrades === null || totalTrades < STRATEGY_EVALUATION_THRESHOLDS.minimumTrades) {
     failures.push('거래 표본이 30회 미만입니다.');
   }
 
   if (
     maxDrawdownPct !== null &&
-    Math.abs(maxDrawdownPct) > 25
+    Math.abs(maxDrawdownPct) > STRATEGY_EVALUATION_THRESHOLDS.maximumDrawdownPct
   ) {
     failures.push('최대 낙폭이 25%를 초과했습니다.');
   }
 
   if (
     profitFactor !== null &&
-    profitFactor < 1.2
+    profitFactor < STRATEGY_EVALUATION_THRESHOLDS.minimumProfitFactor
   ) {
     failures.push('Profit Factor가 1.2 미만입니다.');
   }
 
   if (
     totalReturnPct !== null &&
-    totalReturnPct <= 0
+    totalReturnPct <= STRATEGY_EVALUATION_THRESHOLDS.minimumReturnPctExclusive
   ) {
     failures.push('총수익률이 0 이하입니다.');
   }
@@ -266,7 +263,7 @@ function attachAllMarketMetrics(
   candles: StrategyCandleSnapshot[],
 ): void {
   const baseline = runStrategyBacktest(strategy, candles, {
-    ...BACKTEST_CONFIG,
+    ...STRATEGY_BACKTEST_CONFIG,
     applyTargetRegimeFilter: false,
   });
   if (!baseline.success) return;
@@ -300,6 +297,12 @@ async function loadCandles(
       AND c.timeframe = ${timeframe}
       AND c.confirmed = TRUE
       AND c.candle_time <= ${cutoff}
+      AND EXISTS (
+        SELECT 1 FROM market_regimes r
+        WHERE r.instrument = c.instrument AND r.timeframe = c.timeframe
+          AND r.candle_time = c.candle_time
+          AND r.reasons @> ${JSON.stringify([REGIME_CLASSIFIER_MARKER])}::jsonb
+      )
   `;
 
   const totalRecords = Number(countResult[0]?.total ?? 0);
@@ -346,10 +349,11 @@ async function loadCandles(
         ON c.instrument = i.instrument
         AND c.timeframe = i.timeframe
         AND c.candle_time = i.candle_time
-      LEFT JOIN market_regimes r
+      INNER JOIN market_regimes r
         ON r.instrument = c.instrument
         AND r.timeframe = c.timeframe
         AND r.candle_time = c.candle_time
+        AND r.reasons @> ${JSON.stringify([REGIME_CLASSIFIER_MARKER])}::jsonb
       WHERE c.instrument = ${instrument}
         AND c.timeframe = ${timeframe}
         AND c.confirmed = TRUE
@@ -405,16 +409,19 @@ async function loadExistingTest(
       total_fees,
       slippage_cost,
       passed,
-      rejection_reason
+      rejection_reason,
+      evaluation_config
     FROM ai_strategy_evaluations
     WHERE candidate_id = ${candidateId}
       AND dataset_role = 'TEST'
       AND evaluation_stage = 'OUT_OF_SAMPLE'
+      AND evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+      AND evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
     ORDER BY created_at DESC
     LIMIT 1
   `;
 
-  if (rows.length === 0) {
+  if (rows.length === 0 || !isCurrentStrategyEvaluationConfig(rows[0].evaluation_config)) {
     return null;
   }
 
@@ -481,16 +488,14 @@ async function saveTestEvaluation(
       ${evaluation.passed},
       ${evaluation.rejectionReason},
       ${JSON.stringify(evaluation.metrics)}::jsonb,
-      ${JSON.stringify({
-        ...BACKTEST_CONFIG,
+      ${JSON.stringify(createStrategyEvaluationConfig({
         targetRegime: strategy.targetRegime ?? null,
         regimeFilterApplied: Boolean(strategy.targetRegime),
-        regimeClassifierVersion: 'ema-rsi-atr-v1',
         purpose: 'FINAL_HOLDOUT_TEST',
-        minimumTrades: 30,
-        maximumDrawdownPct: 25,
-        minimumProfitFactor: 1.2,
-      })}::jsonb,
+        minimumTrades: STRATEGY_EVALUATION_THRESHOLDS.minimumTrades,
+        maximumDrawdownPct: STRATEGY_EVALUATION_THRESHOLDS.maximumDrawdownPct,
+        minimumProfitFactor: STRATEGY_EVALUATION_THRESHOLDS.minimumProfitFactor,
+      }))}::jsonb,
       NOW()
     )
   `;
@@ -562,11 +567,18 @@ export async function POST(request: NextRequest) {
     const researchConfig = isRecord(cycle.research_config) ? cycle.research_config : {};
     const dataSnapshot = isRecord(researchConfig.dataSnapshot) ? researchConfig.dataSnapshot : {};
     const snapshotLatestCandleTime = Number(dataSnapshot.latestCandleTime);
-    const requiresSnapshot = Number(researchConfig.researchArchitectureVersion ?? 1) >= 2;
-    if (requiresSnapshot && (!Number.isSafeInteger(snapshotLatestCandleTime) || snapshotLatestCandleTime <= 0)) {
+    const architectureVersion = Number(researchConfig.researchArchitectureVersion ?? 1);
+    if (architectureVersion < 8 || researchConfig.regimeClassifierVersion !== REGIME_CLASSIFIER_VERSION) {
+      return jsonResponse({ success: false, error: '이전 연구 아키텍처 또는 레짐 분류기 버전의 사이클은 현재 독립 TEST 파이프라인에서 사용할 수 없습니다. 새 데이터 스냅샷으로 연구 사이클을 생성하세요.' }, 409);
+    }
+    if (!Number.isSafeInteger(snapshotLatestCandleTime) || snapshotLatestCandleTime <= 0) {
       return jsonResponse({ success: false, error: '연구 데이터 스냅샷이 없어 평가를 시작할 수 없습니다.' }, 422);
     }
-    const requiresWalkForward = Number(researchConfig.researchArchitectureVersion ?? 1) >= 2;
+    const snapshotCheck = await verifyResearchDatasetSnapshot(sql, String(cycle.instrument), String(cycle.timeframe), dataSnapshot);
+    if (!snapshotCheck.valid) {
+      return jsonResponse({ success: false, error: snapshotCheck.reason ?? '연구 데이터 스냅샷 검증에 실패했습니다.' }, 409);
+    }
+    const requiresWalkForward = true;
 
     if (
       cycle.instrument !== 'BTC-USDT' ||
@@ -608,13 +620,15 @@ export async function POST(request: NextRequest) {
         c.exit_rules
       FROM ai_strategy_candidates c
       WHERE c.cycle_id = ${cycleId}
-        AND c.status = 'PASSED'
+        AND c.status = 'TESTING'
         AND EXISTS (
           SELECT 1
           FROM ai_strategy_evaluations e
           WHERE e.candidate_id = c.id
             AND e.dataset_role = 'VALIDATION'
             AND e.evaluation_stage = 'VALIDATION'
+            AND e.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+            AND e.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
             AND e.passed = TRUE
         )
         AND (
@@ -625,6 +639,8 @@ export async function POST(request: NextRequest) {
             WHERE w.candidate_id = c.id
               AND w.dataset_role = 'VALIDATION'
               AND w.evaluation_stage = 'WALK_FORWARD'
+              AND w.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+              AND w.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
               AND w.passed = TRUE
           )
         )
@@ -634,22 +650,38 @@ export async function POST(request: NextRequest) {
           WHERE t.candidate_id = c.id
             AND t.dataset_role = 'TEST'
             AND t.evaluation_stage = 'OUT_OF_SAMPLE'
+            AND t.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+            AND t.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
         )
       ORDER BY c.id ASC
       LIMIT ${MAX_CANDIDATES_PER_REQUEST}
     ` as CandidateRow[];
 
     if (candidates.length === 0) {
+      await sql`
+        UPDATE ai_strategy_candidates c
+        SET status = CASE WHEN t.passed THEN 'PASSED' ELSE 'REJECTED' END,
+            rejection_reason = t.rejection_reason,
+            updated_at = NOW()
+        FROM ai_strategy_evaluations t
+        WHERE c.cycle_id = ${cycleId} AND c.status = 'TESTING'
+          AND t.candidate_id = c.id
+          AND t.dataset_role = 'TEST' AND t.evaluation_stage = 'OUT_OF_SAMPLE'
+          AND t.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+          AND t.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
+      `;
       const eligibleRows = await sql`
         SELECT COUNT(*)::int AS total
         FROM ai_strategy_candidates c
         WHERE c.cycle_id = ${cycleId}
-          AND c.status = 'PASSED'
+          AND c.status = 'TESTING'
           AND EXISTS (
             SELECT 1 FROM ai_strategy_evaluations e
             WHERE e.candidate_id = c.id
               AND e.dataset_role = 'VALIDATION'
               AND e.evaluation_stage = 'VALIDATION'
+              AND e.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+              AND e.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
               AND e.passed = TRUE
           )
           AND (
@@ -664,41 +696,53 @@ export async function POST(request: NextRequest) {
           )
       `;
       const eligibleTotal = Number(eligibleRows[0]?.total ?? 0);
-      if (eligibleTotal === 0) {
-        return jsonResponse({ success: false, error: '최종 TEST를 실행할 후보가 없습니다. TRAIN, VALIDATION 및 필요한 WALK-FORWARD 검증을 통과한 전략이 필요합니다.' }, 422);
-      }
       const existingTestRows = await sql`
         SELECT
-          COUNT(*)::int AS evaluated,
-          COUNT(*) FILTER (WHERE t.passed = TRUE)::int AS passed,
-          COUNT(*) FILTER (WHERE t.passed = FALSE)::int AS rejected
+          COUNT(DISTINCT c.id) FILTER (
+            WHERE t.id IS NOT NULL OR c.status IN ('PASSED', 'REJECTED')
+          )::int AS evaluated,
+          COUNT(DISTINCT c.id) FILTER (WHERE t.passed = TRUE)::int AS passed,
+          COUNT(DISTINCT c.id) FILTER (
+            WHERE t.passed = FALSE OR (t.id IS NULL AND c.status = 'REJECTED')
+          )::int AS rejected
         FROM ai_strategy_candidates c
-        INNER JOIN ai_strategy_evaluations t ON t.candidate_id = c.id
-        WHERE c.cycle_id = ${cycleId}
-          AND c.status = 'PASSED'
+        LEFT JOIN ai_strategy_evaluations t
+          ON t.candidate_id = c.id
           AND t.dataset_role = 'TEST'
           AND t.evaluation_stage = 'OUT_OF_SAMPLE'
+          AND t.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+          AND t.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
+        WHERE c.cycle_id = ${cycleId}
           AND EXISTS (
             SELECT 1 FROM ai_strategy_evaluations e
-            WHERE e.candidate_id = c.id AND e.dataset_role = 'VALIDATION'
-              AND e.evaluation_stage = 'VALIDATION' AND e.passed = TRUE
+            WHERE e.candidate_id = c.id
+              AND e.dataset_role = 'VALIDATION'
+              AND e.evaluation_stage = 'VALIDATION'
+              AND e.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+              AND e.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
+              AND e.passed = TRUE
           )
-          AND (
-            ${!requiresWalkForward}
-            OR EXISTS (
-              SELECT 1 FROM ai_strategy_evaluations w
-              WHERE w.candidate_id = c.id AND w.dataset_role = 'VALIDATION'
-                AND w.evaluation_stage = 'WALK_FORWARD' AND w.passed = TRUE
-            )
+          AND EXISTS (
+            SELECT 1 FROM ai_strategy_evaluations w
+            WHERE w.candidate_id = c.id
+              AND w.dataset_role = 'VALIDATION'
+              AND w.evaluation_stage = 'WALK_FORWARD'
+              AND w.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+              AND w.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
+              AND w.passed = TRUE
           )
       `;
       const existingSummary = existingTestRows[0] ?? {};
       const existingEvaluated = Number(existingSummary.evaluated ?? 0);
+      if (eligibleTotal === 0 && existingEvaluated === 0) {
+        return jsonResponse({ success: false, error: '독립 TEST 대상이 없습니다. TRAIN, VALIDATION 및 WALK-FORWARD 통과 후보와 현재 버전의 데이터 스냅샷을 확인하세요.' }, 422);
+      }
       return jsonResponse({
         success: true,
         message: '모든 적격 후보의 독립 TEST 평가가 이미 완료되었습니다.',
         cycleId,
         hasMore: false,
+        reusedExistingResults: true,
         summary: {
           evaluated: existingEvaluated,
           passed: Number(existingSummary.passed ?? 0),
@@ -715,13 +759,13 @@ export async function POST(request: NextRequest) {
       sql,
       'BTC-USDT',
       timeframe,
-      requiresSnapshot ? snapshotLatestCandleTime : undefined,
+      snapshotLatestCandleTime,
     );
 
     const totalCandles = dataset.candles.length;
 
-    // 기존 평가 API와 동일한 시간순 60/20/20 분할
-    const trainEnd = Math.floor(totalCandles * 0.6);
+    // TRAINING API와 동일한 시간순 55/25/20 분할
+    const trainEnd = Math.floor(totalCandles * 0.55);
     const validationEnd = Math.floor(totalCandles * 0.8);
 
     const testCandles = dataset.candles.slice(validationEnd);
@@ -752,6 +796,7 @@ export async function POST(request: NextRequest) {
       );
 
       if (existing) {
+        await sql`UPDATE ai_strategy_candidates SET status = ${existing.passed ? 'PASSED' : 'REJECTED'}, rejection_reason = ${existing.rejectionReason}, updated_at = NOW() WHERE id = ${candidateId} AND status = 'TESTING'`;
         summaries.push({
           candidateId,
           strategyName: candidate.strategy_name,
@@ -772,13 +817,15 @@ export async function POST(request: NextRequest) {
       );
 
       if (!validation.valid || !validation.strategy) {
+        const reason = validation.errors.join(' ');
+        await sql`UPDATE ai_strategy_candidates SET status = 'REJECTED', rejection_reason = ${reason}, updated_at = NOW() WHERE id = ${candidateId} AND status = 'TESTING'`;
         summaries.push({
           candidateId,
           strategyName: candidate.strategy_name,
           strategyType: candidate.strategy_type,
           success: false,
           passed: false,
-          rejectionReason: validation.errors.join(' '),
+          rejectionReason: reason,
           datasetRole: 'TEST',
           errors: validation.errors,
         });
@@ -791,17 +838,19 @@ export async function POST(request: NextRequest) {
       const testResult = runStrategyBacktest(
         strategy,
         testCandles,
-        BACKTEST_CONFIG,
+        STRATEGY_BACKTEST_CONFIG,
       );
 
       if (!testResult.success) {
+        const reason = testResult.errors.join(' ');
+        await sql`UPDATE ai_strategy_candidates SET status = 'REJECTED', rejection_reason = ${reason}, updated_at = NOW() WHERE id = ${candidateId} AND status = 'TESTING'`;
         summaries.push({
           candidateId,
           strategyName: candidate.strategy_name,
           strategyType: candidate.strategy_type,
           success: false,
           passed: false,
-          rejectionReason: testResult.errors.join(' '),
+          rejectionReason: reason,
           datasetRole: 'TEST',
           errors: testResult.errors,
         });
@@ -821,6 +870,7 @@ export async function POST(request: NextRequest) {
         strategy,
         evaluation,
       );
+      await sql`UPDATE ai_strategy_candidates SET status = ${evaluation.passed ? 'PASSED' : 'REJECTED'}, rejection_reason = ${evaluation.rejectionReason}, updated_at = NOW() WHERE id = ${candidateId} AND status = 'TESTING'`;
 
       summaries.push({
         candidateId,
@@ -853,12 +903,14 @@ export async function POST(request: NextRequest) {
       SELECT COUNT(*)::int AS count
       FROM ai_strategy_candidates c
       WHERE c.cycle_id = ${cycleId}
-        AND c.status = 'PASSED'
+        AND c.status = 'TESTING'
         AND EXISTS (
           SELECT 1 FROM ai_strategy_evaluations e
           WHERE e.candidate_id = c.id
             AND e.dataset_role = 'VALIDATION'
             AND e.evaluation_stage = 'VALIDATION'
+            AND e.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+            AND e.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
             AND e.passed = TRUE
         )
         AND (
@@ -868,6 +920,8 @@ export async function POST(request: NextRequest) {
             WHERE w.candidate_id = c.id
               AND w.dataset_role = 'VALIDATION'
               AND w.evaluation_stage = 'WALK_FORWARD'
+              AND w.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+              AND w.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
               AND w.passed = TRUE
           )
         )
@@ -876,6 +930,8 @@ export async function POST(request: NextRequest) {
           WHERE t.candidate_id = c.id
             AND t.dataset_role = 'TEST'
             AND t.evaluation_stage = 'OUT_OF_SAMPLE'
+              AND t.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+              AND t.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
         )
     `;
     const hasMore = Number(remainingRows[0]?.count ?? 0) > 0;
@@ -901,10 +957,10 @@ export async function POST(request: NextRequest) {
         testUsage: '마지막 20% 독립 평가',
       },
       config: {
-        ...BACKTEST_CONFIG,
-        minimumTrades: 30,
-        maximumDrawdownPct: 25,
-        minimumProfitFactor: 1.2,
+        ...STRATEGY_BACKTEST_CONFIG,
+        minimumTrades: STRATEGY_EVALUATION_THRESHOLDS.minimumTrades,
+        maximumDrawdownPct: STRATEGY_EVALUATION_THRESHOLDS.maximumDrawdownPct,
+        minimumProfitFactor: STRATEGY_EVALUATION_THRESHOLDS.minimumProfitFactor,
       },
       summary: {
         evaluated: summaries.length,
@@ -916,7 +972,7 @@ export async function POST(request: NextRequest) {
       results: summaries,
       warnings: [
         'TEST 결과는 전략 생성이나 조건 개선에 전달하지 않습니다.',
-        '기존 TEST 결과가 있는 후보는 재계산하지 않습니다.',
+        '현재 평가 설정 버전과 데이터 지문이 일치하는 TEST 결과만 재사용합니다.',
         '중간 오류가 발생하면 아직 TEST 결과가 없는 후보부터 이어서 처리할 수 있습니다.',
         'TEST 결과를 확인한 뒤 전략을 수정하면 해당 TEST 데이터는 더 이상 독립 평가 데이터가 아닙니다.',
         '현재 엔진에는 펀딩비, 강제청산, 최소 주문 수량 및 상세 유동성 모델이 반영되지 않았습니다.',

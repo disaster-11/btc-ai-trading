@@ -162,9 +162,15 @@ async function runFinalValidation(cycleId: number, origin: string): Promise<Reco
     const summary = result.data.summary && typeof result.data.summary === 'object'
       ? result.data.summary as Record<string, unknown>
       : {};
-    walkForwardEvaluated += Number(summary.evaluated ?? 0);
-    walkForwardPassed += Number(summary.passed ?? 0);
-    walkForwardRejected += Number(summary.rejected ?? 0);
+    if (result.data.reusedExistingResults === true) {
+      walkForwardEvaluated = Number(summary.evaluated ?? 0);
+      walkForwardPassed = Number(summary.passed ?? 0);
+      walkForwardRejected = Number(summary.rejected ?? 0);
+    } else {
+      walkForwardEvaluated += Number(summary.evaluated ?? 0);
+      walkForwardPassed += Number(summary.passed ?? 0);
+      walkForwardRejected += Number(summary.rejected ?? 0);
+    }
     walkForwardBatches += 1;
     if (result.data.hasMore !== true) break;
     if (batch === 9) throw new Error('WALK-FORWARD 배치 안전 한도에 도달했습니다.');
@@ -183,9 +189,15 @@ async function runFinalValidation(cycleId: number, origin: string): Promise<Reco
       const summary = result.data.summary && typeof result.data.summary === 'object'
         ? result.data.summary as Record<string, unknown>
         : {};
-      testEvaluated += Number(summary.evaluated ?? 0);
-      testPassed += Number(summary.passed ?? 0);
-      testRejected += Number(summary.rejected ?? 0);
+      if (result.data.reusedExistingResults === true) {
+        testEvaluated = Number(summary.evaluated ?? 0);
+        testPassed = Number(summary.passed ?? 0);
+        testRejected = Number(summary.rejected ?? 0);
+      } else {
+        testEvaluated += Number(summary.evaluated ?? 0);
+        testPassed += Number(summary.passed ?? 0);
+        testRejected += Number(summary.rejected ?? 0);
+      }
       testBatches += 1;
       if (result.data.hasMore !== true) break;
       if (batch === 9) throw new Error('독립 TEST 배치 안전 한도에 도달했습니다.');

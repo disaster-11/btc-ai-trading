@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '@/lib/db';
+import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
+import { STRATEGY_EVALUATION_CONFIG_VERSION } from '../../../../lib/strategy-evaluation-config';
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
 export const dynamic = 'force-dynamic';
@@ -108,6 +110,8 @@ export async function GET(request: NextRequest) {
         WHERE candidate_id = c.id
           AND evaluation_stage = 'OUT_OF_SAMPLE'
           AND dataset_role = 'TEST'
+          AND evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+          AND evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
         ORDER BY created_at DESC, id DESC
         LIMIT 1
       ) e ON TRUE

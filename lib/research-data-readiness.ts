@@ -1,4 +1,5 @@
 import { getDatabase } from './db';
+import { REGIME_CLASSIFIER_MARKER } from './strategy-evaluation-config';
 
 const TIMEFRAME_INTERVAL_MS: Record<string, number> = {
   '1H': 60 * 60 * 1000,
@@ -83,6 +84,7 @@ export async function getResearchDataReadiness(
         ON r.instrument = c.instrument
         AND r.timeframe = c.timeframe
         AND r.candle_time = c.candle_time
+        AND r.reasons @> ${JSON.stringify([REGIME_CLASSIFIER_MARKER])}::jsonb
       WHERE c.instrument = ${instrument}
         AND c.timeframe = ${timeframe}
         AND c.confirmed = TRUE
@@ -116,7 +118,7 @@ export async function getResearchDataReadiness(
     freshness: ageHours !== null && ageHours <= (intervalMs * 3) / (60 * 60 * 1000),
     noGaps: gapCount === 0,
     indicatorsComplete: indicatorCoveragePct >= MINIMUM_COVERAGE * 100,
-    regimesComplete: regimeCoveragePct >= MINIMUM_COVERAGE * 100,
+    regimesComplete: regimeCount === candleCount,
   };
 
   const blockers: string[] = [];
@@ -124,7 +126,7 @@ export async function getResearchDataReadiness(
   if (!checks.freshness) blockers.push('최신 확정 캔들이 오래되었습니다. 새 캔들 데이터를 먼저 가져와야 합니다.');
   if (!checks.noGaps) blockers.push(`캔들 데이터에 ${gapCount}개의 시간 간격 누락이 있습니다.`);
   if (!checks.indicatorsComplete) blockers.push(`필수 지표 데이터 커버리지가 부족합니다. 현재 ${indicatorCoveragePct.toFixed(2)}%입니다.`);
-  if (!checks.regimesComplete) blockers.push(`시장 레짐 데이터 커버리지가 부족합니다. 현재 ${regimeCoveragePct.toFixed(2)}%입니다.`);
+  if (!checks.regimesComplete) blockers.push(`현재 레짐 분류기 버전의 시장 레짐 데이터가 전체 캔들에 필요합니다. 현재 ${regimeCoveragePct.toFixed(2)}%입니다. 레짐 재계산을 완료하세요.`);
 
   return {
     ready: blockers.length === 0,
@@ -141,4 +143,90 @@ export async function getResearchDataReadiness(
     checks,
     blockers,
   };
+}
+
+
+export interface ResearchDatasetFingerprint {
+  rowCount: number;
+  fingerprint: string;
+}
+
+export async function getResearchDatasetFingerprint(
+  sql: Database,
+  instrument: string,
+  timeframe: string,
+  latestCandleTime: number,
+): Promise<ResearchDatasetFingerprint> {
+  const rows = await sql`
+    SELECT
+      COUNT(*)::int AS row_count,
+      md5(COALESCE(
+        string_agg(
+          md5(jsonb_build_array(
+            c.candle_time,
+            c.open, c.high, c.low, c.close, c.volume,
+            i.ema_20, i.ema_50, i.ema_200, i.rsi_14,
+            i.macd, i.macd_signal, i.macd_histogram, i.atr_14,
+            i.volume_sma_20, i.return_1, i.return_3, i.return_6, i.return_24,
+            r.trend_regime, r.volatility_regime, r.confidence, r.reasons
+          )::text),
+          '' ORDER BY c.candle_time
+        ),
+        ''
+      )) AS fingerprint
+    FROM market_candles c
+    LEFT JOIN candle_indicators i
+      ON i.instrument = c.instrument
+      AND i.timeframe = c.timeframe
+      AND i.candle_time = c.candle_time
+    LEFT JOIN market_regimes r
+      ON r.instrument = c.instrument
+      AND r.timeframe = c.timeframe
+      AND r.candle_time = c.candle_time
+      AND r.reasons @> ${JSON.stringify([REGIME_CLASSIFIER_MARKER])}::jsonb
+    WHERE c.instrument = ${instrument}
+      AND c.timeframe = ${timeframe}
+      AND c.confirmed = TRUE
+      AND c.candle_time <= ${latestCandleTime}
+  `;
+
+  return {
+    rowCount: Number(rows[0]?.row_count ?? 0),
+    fingerprint: String(rows[0]?.fingerprint ?? ''),
+  };
+}
+
+export async function verifyResearchDatasetSnapshot(
+  sql: Database,
+  instrument: string,
+  timeframe: string,
+  snapshot: Record<string, unknown>,
+): Promise<{ valid: boolean; reason: string | null }> {
+  const latestCandleTime = Number(snapshot.latestCandleTime);
+  const expectedCount = Number(snapshot.candleCount);
+  const expectedFingerprint = String(snapshot.fingerprint ?? '');
+  if (
+    snapshot.fingerprintAlgorithm !== 'md5-row-jsonb-v1' ||
+    !Number.isSafeInteger(latestCandleTime) ||
+    latestCandleTime <= 0 ||
+    !Number.isSafeInteger(expectedCount) ||
+    expectedCount <= 0 ||
+    !/^[a-f0-9]{32}$/.test(expectedFingerprint)
+  ) {
+    return { valid: false, reason: '연구 데이터 스냅샷 지문이 없거나 지원하지 않는 형식입니다. 새 연구 사이클을 생성해야 합니다.' };
+  }
+
+  const current = await getResearchDatasetFingerprint(
+    sql,
+    instrument,
+    timeframe,
+    latestCandleTime,
+  );
+  if (current.rowCount !== expectedCount) {
+    return { valid: false, reason: `연구 데이터 행 수가 생성 당시와 다릅니다. 저장=${expectedCount}, 현재=${current.rowCount}` };
+  }
+  if (current.fingerprint !== expectedFingerprint) {
+    return { valid: false, reason: '캔들·지표·시장 레짐 데이터가 연구 사이클 생성 이후 변경되었습니다. 기존 평가를 중단하고 새 데이터 스냅샷으로 연구 사이클을 생성해야 합니다.' };
+  }
+  return { valid: true, reason: null };
 }

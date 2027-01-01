@@ -1,7 +1,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
-import { getResearchDataReadiness } from '../../../../lib/research-data-readiness';
+import { getResearchDataReadiness, getResearchDatasetFingerprint } from '../../../../lib/research-data-readiness';
+import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
 
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
@@ -81,14 +82,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const datasetFingerprint = await getResearchDatasetFingerprint(sql, instrument, timeframe, readiness.latestCandleTime as number);
+    if (datasetFingerprint.rowCount !== readiness.candleCount || !/^[a-f0-9]{32}$/.test(datasetFingerprint.fingerprint)) {
+      return NextResponse.json({ success: false, message: '연구 데이터 스냅샷 지문을 생성하지 못했습니다. 데이터를 확인한 뒤 다시 시도하세요.' }, { status: 422 });
+    }
+
     const researchConfig = {
       ...suppliedResearchConfig,
       candidateCount: 6,
-      researchArchitectureVersion: 7,
+      researchArchitectureVersion: 8,
       strategyGenerationMethod: 'GEMINI_PRIMARY',
       candidateEvidenceContext: 'ALL_GENERATIONS_TRAIN_AND_VALIDATION',
       localTemplateFallback: false,
-      regimeClassifierVersion: 'ema-rsi-atr-v2-p75',
+      regimeClassifierVersion: REGIME_CLASSIFIER_VERSION,
       regimeResearch: {
         requiredTargetTrends: ['UPTREND', 'DOWNTREND', 'SIDEWAYS'],
         requiredVolatilityRegimes: ['HIGH', 'NORMAL'],
@@ -103,6 +109,8 @@ export async function POST(request: NextRequest) {
         gapCount: readiness.gapCount,
         indicatorCoveragePct: readiness.indicatorCoveragePct,
         regimeCoveragePct: readiness.regimeCoveragePct,
+        fingerprintAlgorithm: 'md5-row-jsonb-v1',
+        fingerprint: datasetFingerprint.fingerprint,
         capturedAt: new Date().toISOString(),
       },
     };

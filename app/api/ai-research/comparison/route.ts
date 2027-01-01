@@ -1,6 +1,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
+import { isCurrentStrategyEvaluationConfig } from '../../../../lib/strategy-evaluation-config';
 
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
@@ -215,6 +216,7 @@ export async function GET(request: NextRequest) {
         rejectionReason: row.evaluation_rejection_reason,
         rawMetrics: row.metrics,
         evaluationConfig: row.evaluation_config,
+        isCurrentConfig: isCurrentStrategyEvaluationConfig(row.evaluation_config),
         evaluatedAt: row.evaluated_at,
       });
     }
@@ -222,7 +224,9 @@ export async function GET(request: NextRequest) {
     const candidates = Array.from(candidateMap.values());
 
     const passedCount = candidates.filter(
-      (candidate) => candidate.status === 'PASSED',
+      (candidate) => candidate.status === 'PASSED' && candidate.evaluations.some(
+        (evaluation) => evaluation.datasetRole === 'TEST' && evaluation.isCurrentConfig === true && evaluation.passed === true,
+      ),
     ).length;
 
     const rejectedCount = candidates.filter(
@@ -239,7 +243,7 @@ export async function GET(request: NextRequest) {
       (total, candidate) =>
         total +
         candidate.evaluations.filter(
-          (evaluation) => evaluation.datasetRole === 'TEST',
+          (evaluation) => evaluation.datasetRole === 'TEST' && isCurrentStrategyEvaluationConfig(evaluation.evaluationConfig),
         ).length,
       0,
     );
@@ -249,6 +253,7 @@ export async function GET(request: NextRequest) {
         candidate.evaluations.some(
           (evaluation) =>
             evaluation.datasetRole === 'TEST' &&
+            isCurrentStrategyEvaluationConfig(evaluation.evaluationConfig) &&
             evaluation.passed === true,
         ),
     ).length;

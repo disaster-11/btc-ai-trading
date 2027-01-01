@@ -21,6 +21,7 @@ type Evaluation = {
   metrics: Metrics;
   passed: boolean | null;
   rejectionReason: string | null;
+  isCurrentConfig: boolean;
   evaluatedAt: string;
 };
 
@@ -80,9 +81,9 @@ function getEvaluation(
   candidate: Candidate,
   role: DatasetRole,
 ) {
-  return candidate.evaluations.find(
-    (evaluation) => evaluation.datasetRole === role,
-  );
+  return candidate.evaluations
+    .filter((evaluation) => evaluation.datasetRole === role && (role !== 'TEST' || evaluation.isCurrentConfig))
+    .sort((a, b) => Date.parse(b.evaluatedAt) - Date.parse(a.evaluatedAt))[0];
 }
 
 function getSortValue(
@@ -257,9 +258,17 @@ export default function StrategyComparisonPage() {
   }, [data, sortKey]);
 
   const bestCandidate = useMemo(() => {
-    const passed = sortedCandidates.filter(
-      (candidate) => candidate.status === 'PASSED',
-    );
+    const passed = sortedCandidates
+      .filter((candidate) => candidate.status === 'PASSED' && getEvaluation(candidate, 'TEST')?.passed === true)
+      .sort((a, b) => {
+        const aMetrics = getEvaluation(a, 'TEST')?.metrics;
+        const bMetrics = getEvaluation(b, 'TEST')?.metrics;
+        const pfDifference = (bMetrics?.profitFactor ?? -1) - (aMetrics?.profitFactor ?? -1);
+        if (pfDifference !== 0) return pfDifference;
+        const returnDifference = (bMetrics?.totalReturnPct ?? -Infinity) - (aMetrics?.totalReturnPct ?? -Infinity);
+        if (returnDifference !== 0) return returnDifference;
+        return Math.abs(aMetrics?.maxDrawdownPct ?? Infinity) - Math.abs(bMetrics?.maxDrawdownPct ?? Infinity);
+      });
 
     return passed[0] ?? null;
   }, [sortedCandidates]);
