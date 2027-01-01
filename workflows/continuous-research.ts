@@ -171,7 +171,9 @@ export async function runContinuousResearchManager(origin: string) {
     if (cycleId) {
       const prior = await callApi(origin, `/api/ai-research/status?cycleId=${cycleId}`, 'GET');
       const priorRun = prior.data.run && typeof prior.data.run === 'object' ? prior.data.run as Record<string, unknown> : {};
-      if (prior.ok && String(priorRun.status ?? '') === 'COMPLETED') {
+      const priorBackground = prior.data.backgroundRun && typeof prior.data.backgroundRun === 'object' ? prior.data.backgroundRun as Record<string, unknown> : {};
+      const priorStatus = String(priorBackground.status ?? priorRun.status ?? '');
+      if (prior.ok && priorStatus === 'COMPLETED') {
         learning = summarizeReviews(prior.data.reviews, cycleId);
         try {
           const analysis = await analyzeCompletedCycle(cycleId, prior.data);
@@ -189,7 +191,7 @@ export async function runContinuousResearchManager(origin: string) {
         }
         cycleId = await createNextCycle(origin, manager.timeframe, cycleId, learning);
       }
-      if (prior.ok && ['FAILED', 'PAUSED'].includes(String(priorRun.status ?? ''))) {
+      if (prior.ok && ['FAILED', 'PAUSED'].includes(priorStatus)) {
         const reason = typeof priorRun.last_error === 'string' ? priorRun.last_error : '이전 연구 사이클이 중지 상태입니다.';
         await setManagerStatus('PAUSED', reason);
         return { status: 'PAUSED', cycleId, error: reason };
@@ -217,7 +219,8 @@ export async function runContinuousResearchManager(origin: string) {
       }
       const cycle = status.data.cycle && typeof status.data.cycle === 'object' ? status.data.cycle as Record<string, unknown> : {};
       const run = status.data.run && typeof status.data.run === 'object' ? status.data.run as Record<string, unknown> : {};
-      terminalStatus = String(run.status ?? cycle.status ?? '');
+      const background = status.data.backgroundRun && typeof status.data.backgroundRun === 'object' ? status.data.backgroundRun as Record<string, unknown> : {};
+      terminalStatus = String(background.status ?? run.status ?? cycle.status ?? '');
       if (terminalStatus === 'COMPLETED' || terminalStatus === 'FAILED' || terminalStatus === 'PAUSED') {
         finalStatus = status.data;
         break;
