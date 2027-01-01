@@ -209,7 +209,7 @@ export async function POST(request: NextRequest) {
     const targetCandidatesPerGeneration =
       Number.isInteger(configuredCandidateCount) &&
       configuredCandidateCount >= 6 &&
-      configuredCandidateCount <= 48 &&
+      configuredCandidateCount <= 48
         ? configuredCandidateCount
         : DEFAULT_CANDIDATES_PER_GENERATION;
 
