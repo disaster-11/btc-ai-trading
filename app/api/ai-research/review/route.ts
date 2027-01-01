@@ -90,10 +90,10 @@ export async function POST(request: NextRequest) {
       !/^[1-9]\d*$/.test(cycleId) ||
       !Number.isInteger(generation) ||
       generation < 1 ||
-      generation > 5
+      generation > 6
     ) {
       return NextResponse.json(
-        { success: false, error: '올바른 cycleId와 generation이 필요합니다.' },
+        { success: false, error: '올바른 cycleId와 generation(1~6)이 필요합니다.' },
         { status: 400 },
       );
     }
