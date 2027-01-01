@@ -691,6 +691,8 @@ export async function POST(request: NextRequest) {
               WHERE w.candidate_id = c.id
                 AND w.dataset_role = 'VALIDATION'
                 AND w.evaluation_stage = 'WALK_FORWARD'
+                AND w.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+                AND w.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
                 AND w.passed = TRUE
             )
           )
