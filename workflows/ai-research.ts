@@ -148,7 +148,8 @@ function getTransientRetrySeconds(result: OrchestratorResult): number | null {
   if (/generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}(quota|limit)|quota.{0,30}resets?|free.?tier.{0,30}(quota|limit)/i.test(message)) {
     return null;
   }
-  if ([408, 425, 429, 500, 502, 503, 504].includes(result.httpStatus)) return 60;
+  if (result.httpStatus === 503) return 120;
+  if ([408, 425, 429, 500, 502, 504].includes(result.httpStatus)) return 60;
   if (result.httpStatus === 0 || /fetch failed|ECONNRESET|network|socket hang up|timed? out|AbortError/i.test(message)) return 60;
   return null;
 }
