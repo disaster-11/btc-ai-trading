@@ -86,6 +86,114 @@ async function advanceResearchOneStep(
   return { ok: response.ok && data.success === true, httpStatus: response.status, data };
 }
 
+async function callFinalValidationApi(
+  cycleId: number,
+  origin: string,
+  path: '/api/ai-research/walk-forward' | '/api/ai-research/test',
+): Promise<OrchestratorResult> {
+  'use step';
+  const signingSecret = process.env.MARKET_SIGNING_SECRET;
+  if (!signingSecret) throw new Error('MARKET_SIGNING_SECRET 환경변수가 설정되지 않았습니다.');
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'x-research-internal': signingSecret,
+  };
+  if (process.env.VERCEL_AUTOMATION_BYPASS_SECRET) {
+    headers['x-vercel-protection-bypass'] = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${origin}${path}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ cycleId }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(170_000),
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      httpStatus: 0,
+      data: { error: error instanceof Error ? error.message : '최종 검증 서버 연결이 끊겼습니다.' },
+    };
+  }
+
+  let data: Record<string, unknown>;
+  try {
+    data = await response.json() as Record<string, unknown>;
+  } catch {
+    data = { error: '최종 검증 서버가 올바른 JSON 응답을 반환하지 않았습니다.' };
+  }
+  return { ok: response.ok && data.success === true, httpStatus: response.status, data };
+}
+
+async function runFinalValidation(cycleId: number, origin: string): Promise<Record<string, unknown>> {
+  'use workflow';
+  let walkForwardEvaluated = 0;
+  let walkForwardPassed = 0;
+  let walkForwardRejected = 0;
+  let walkForwardBatches = 0;
+
+  for (let batch = 0; batch < 10; batch += 1) {
+    const result = await callFinalValidationApi(cycleId, origin, '/api/ai-research/walk-forward');
+    if (!result.ok) {
+      throw new Error(typeof result.data.error === 'string' ? result.data.error : 'WALK-FORWARD 검증이 실패했습니다.');
+    }
+    const summary = result.data.summary && typeof result.data.summary === 'object'
+      ? result.data.summary as Record<string, unknown>
+      : {};
+    walkForwardEvaluated += Number(summary.evaluated ?? 0);
+    walkForwardPassed += Number(summary.passed ?? 0);
+    walkForwardRejected += Number(summary.rejected ?? 0);
+    walkForwardBatches += 1;
+    if (result.data.hasMore !== true) break;
+    if (batch === 9) throw new Error('WALK-FORWARD 배치 안전 한도에 도달했습니다.');
+  }
+
+  let testEvaluated = 0;
+  let testPassed = 0;
+  let testRejected = 0;
+  let testBatches = 0;
+  if (walkForwardPassed > 0) {
+    for (let batch = 0; batch < 10; batch += 1) {
+      const result = await callFinalValidationApi(cycleId, origin, '/api/ai-research/test');
+      if (!result.ok) {
+        throw new Error(typeof result.data.error === 'string' ? result.data.error : '독립 TEST 검증이 실패했습니다.');
+      }
+      const summary = result.data.summary && typeof result.data.summary === 'object'
+        ? result.data.summary as Record<string, unknown>
+        : {};
+      testEvaluated += Number(summary.evaluated ?? 0);
+      testPassed += Number(summary.passed ?? 0);
+      testRejected += Number(summary.rejected ?? 0);
+      testBatches += 1;
+      if (result.data.hasMore !== true) break;
+      if (batch === 9) throw new Error('독립 TEST 배치 안전 한도에 도달했습니다.');
+    }
+  }
+
+  const finalSummary = {
+    status: 'COMPLETED',
+    walkForward: {
+      evaluated: walkForwardEvaluated,
+      passed: walkForwardPassed,
+      rejected: walkForwardRejected,
+      batches: walkForwardBatches,
+    },
+    independentTest: {
+      evaluated: testEvaluated,
+      passed: testPassed,
+      rejected: testRejected,
+      batches: testBatches,
+      skippedReason: walkForwardPassed === 0 ? 'WALK-FORWARD 통과 후보가 없어 독립 TEST 대상이 없습니다.' : null,
+    },
+  };
+  console.log('[research-workflow] Final validation completed', { cycleId, ...finalSummary });
+  return finalSummary;
+}
+
 async function markResearchPaused(cycleId: number, reason: string): Promise<void> {
   'use step';
   console.warn('[research-workflow] Pausing after safety iteration limit', { cycleId, reason });
@@ -164,7 +272,8 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
     let state = await readResearchRunState(cycleId);
 
     if (state?.status === 'COMPLETED') {
-      return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId, generation: state.generation });
+      const finalValidation = await runFinalValidation(cycleId, origin);
+      return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId, generation: state.generation, finalValidation });
     }
 
     if (state?.status === 'FAILED') {
@@ -201,7 +310,8 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
     if (!result.ok) {
       state = await readResearchRunState(cycleId);
       if (state?.status === 'COMPLETED') {
-        return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId, generation: state.generation });
+        const finalValidation = await runFinalValidation(cycleId, origin);
+        return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId, generation: state.generation, finalValidation });
       }
 
       const waitSeconds = secondsUntil(state?.lockedUntil ?? null);
@@ -242,7 +352,8 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
     consecutiveTransportFailures = 0;
 
     if (result.data.status === 'COMPLETED') {
-      return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId });
+      const finalValidation = await runFinalValidation(cycleId, origin);
+      return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId, finalValidation });
     }
 
     // A retryable Gemini error is persisted as PAUSED + locked_until by the
