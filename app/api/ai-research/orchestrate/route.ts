@@ -653,7 +653,7 @@ export async function POST(request: NextRequest) {
     if (retryDelayMs !== null) {
       return response({
         success: true,
-        message: 'Gemini 제공자 제한 또는 일시 장애가 발생했습니다. 대기 시각을 저장했으며 자동 재시도를 예약했습니다.',
+        message: 'Gemini 일시 장애 또는 생성 후보 검증 실패가 발생했습니다. 선택 모델을 유지한 채 60초 후 자동 재시도를 예약했습니다.',
         status: 'PAUSED',
         error: errorMessage,
         retryAt: new Date(Date.now() + retryDelayMs).toISOString(),
