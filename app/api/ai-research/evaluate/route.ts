@@ -597,7 +597,7 @@ export async function POST(request: NextRequest) {
 
     // 자동 연구 실행 정보에서 현재 평가할 세대를 확인한다.
     const runs = await sql`
-      SELECT current_generation, status
+      SELECT current_generation, max_generations, status
       FROM ai_research_runs
       WHERE cycle_id = ${cycleId}
       LIMIT 1
@@ -614,11 +614,14 @@ export async function POST(request: NextRequest) {
     }
 
     const generation = Number(runs[0].current_generation);
+    const maxGenerations = Number(runs[0].max_generations);
 
     if (
       !Number.isInteger(generation) ||
+      !Number.isInteger(maxGenerations) ||
       generation < 1 ||
-      generation > 5
+      maxGenerations < 1 ||
+      generation > maxGenerations
     ) {
       return jsonResponse(
         { success: false, error: '현재 연구 세대 정보가 올바르지 않습니다.' },
