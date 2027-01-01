@@ -173,10 +173,20 @@ export async function runContinuousResearchManager(origin: string) {
       const priorRun = prior.data.run && typeof prior.data.run === 'object' ? prior.data.run as Record<string, unknown> : {};
       if (prior.ok && String(priorRun.status ?? '') === 'COMPLETED') {
         learning = summarizeReviews(prior.data.reviews, cycleId);
-        const analysis = await analyzeCompletedCycle(cycleId, prior.data);
-        learning = { ...learning, autonomousAnalysis: analysis };
-        await saveCycleLearning(cycleId, learning);
-        if (analysis.decision === 'PAUSE') { const reason = typeof analysis.decisionReason === 'string' ? analysis.decisionReason : 'AI 분석 결과 다음 사이클 진행을 보류했습니다.'; await setManagerStatus('PAUSED', reason); return { status: 'PAUSED', cycleId, analysis }; }
+        try {
+          const analysis = await analyzeCompletedCycle(cycleId, prior.data);
+          learning = { ...learning, autonomousAnalysis: analysis };
+          await saveCycleLearning(cycleId, learning);
+          if (analysis.decision === 'PAUSE') {
+            const reason = typeof analysis.decisionReason === 'string' ? analysis.decisionReason : 'AI 분석 결과 다음 사이클 진행을 보류했습니다.';
+            await setManagerStatus('PAUSED', reason);
+            return { status: 'PAUSED', cycleId, analysis };
+          }
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : '자동 분석 실패';
+          await setManagerStatus('PAUSED', reason);
+          return { status: 'PAUSED', cycleId, error: reason };
+        }
         cycleId = await createNextCycle(origin, manager.timeframe, cycleId, learning);
       }
       if (prior.ok && ['FAILED', 'PAUSED'].includes(String(priorRun.status ?? ''))) {
