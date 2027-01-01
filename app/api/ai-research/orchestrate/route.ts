@@ -42,12 +42,12 @@ function parseCycleId(value: unknown): string | null {
 }
 
 function isGeminiDailyQuotaError(message: string): boolean {
-  return /free.?tier|per.?day|daily|generate_content_free_tier_requests|requests?\s*per\s*day|day.{0,40}limit|limit.{0,40}day/i.test(message);
+  return /free.?tier|per.?day|daily|generate_content_free_tier_requests|requests?\s*per\s*day|day.{0,40}limit|limit.{0,40}day|무료 일일 한도/i.test(message);
 }
 
 function getProviderRetryDelayMs(errorMessage: string): number | null {
   // Daily free quota exhaustion is not transient and must not be polled every minute.
-  if (/generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}(quota|limit)|quota.{0,30}resets?|limit.{0,30}per.?day|무료 일일 한도/i.test(errorMessage)) {
+  if (isGeminiDailyQuotaError(errorMessage) || /quota.{0,30}resets?/i.test(errorMessage)) {
     return null;
   }
 
