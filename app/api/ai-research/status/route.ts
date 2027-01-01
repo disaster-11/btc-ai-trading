@@ -116,7 +116,7 @@ export async function GET(request: NextRequest) {
         LIMIT 1
       `;
       const savedPreference = String(preferenceRows[0]?.preferred_model ?? '');
-      if (['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash'].includes(savedPreference)) {
+      if (['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'].includes(savedPreference)) {
         preferredGeminiModel = savedPreference;
       }
     } catch {
