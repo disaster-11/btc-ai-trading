@@ -120,9 +120,8 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
   const models = [...(configured?.length ? configured : [...DEFAULT_GEMINI_RESEARCH_MODELS]), 'gemini-3.8-flash']
     .filter((model) => allowed.has(model));
   const uniqueModels = [...new Set(models)];
-  // Try the preferred model first, then other configured models sequentially.
-  // Never fan out or retry the same provider request in parallel.
-  let orderedModels = [...uniqueModels];
+
+  let preferred: string | null = 'gemini-3.5-flash-lite';
   try {
     const sql = getDatabase();
     const rows = await sql`
@@ -131,57 +130,57 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
       WHERE cycle_id = ${cycleId}
       LIMIT 1
     `;
-    const preferred = String(rows[0]?.preferred_model ?? 'gemini-3.5-flash-lite');
-    if (uniqueModels.includes(preferred)) {
-      // Research uses exactly the manually selected model. A provider failure
-      // must not silently spend quota on another model; the user can select a
-      // different model and manually resume after checking AI Studio.
-      orderedModels = [preferred];
-    }
+    const saved = String(rows[0]?.preferred_model ?? 'gemini-3.5-flash-lite');
+    if (allowed.has(saved)) preferred = saved;
   } catch (error) {
-    console.warn('[gemini-provider] Could not load cycle model preference; using default order.', error);
+    console.warn('[gemini-provider] Could not load cycle model preference; using configured order.', error);
   }
 
-  // Respect model-specific cooldowns before attempting sequential failover.
+  // A manually selected model is pinned for the whole cycle. Transient
+  // cooldowns pause this same model; they must never silently trigger failover.
+  if (preferred) {
+    try {
+      const cooldowns = await getGeminiModelCooldowns(cycleId);
+      const cooldown = cooldowns.find((item) => item.model === preferred);
+      if (cooldown?.dailyQuota) {
+        throw new Error(`Gemini 모델 ${preferred}의 무료 일일 한도가 소진되었습니다. Google 측 한도 복구를 확인한 뒤 같은 모델로 재개해야 합니다.`);
+      }
+      if (cooldown?.cooldownUntil) {
+        throw new Error(`Gemini API 오류 (HTTP 503, ${preferred}): ${cooldown.reason}. 동일 모델 재시도 대기 중입니다.`);
+      }
+    } catch (error) {
+      if (error instanceof Error &&
+        (error.message.startsWith('Gemini API 오류') || error.message.includes('무료 일일 한도'))) {
+        throw error;
+      }
+      console.warn('[gemini-provider] Could not inspect the selected model cooldown; continuing with the selected model.', error);
+    }
+    return [preferred];
+  }
+
+  // Legacy cycles without a saved preference retain sequential fallback.
   try {
     const cooldowns = await getGeminiModelCooldowns(cycleId);
     const blocked = new Set(cooldowns.map((item) => item.model));
-    orderedModels = orderedModels.filter((model) => !blocked.has(model));
-    if (!orderedModels.length && cooldowns.length) {
-      const next = cooldowns.find((item) => item.cooldownUntil);
-      const when = next?.cooldownUntil ? new Date(next.cooldownUntil).toLocaleString('ko-KR') : 'Google 측 한도 복구 확인 후';
-      throw new Error(`현재 사용 가능한 Gemini 모델이 없습니다. 모델별 대기 상태를 확인하세요. 다음 확인 시각: ${when}`);
-    }
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('현재 사용 가능한 Gemini 모델')) throw error;
-    console.warn('[gemini-provider] Could not inspect model cooldowns; continuing with configured order.', error);
-  }
-
-  // Compatibility check for older runs.
-  try {
-    const sql = getDatabase();
-    const rows = await sql`
-      SELECT COALESCE(provider_error, last_error, '') AS error_message, updated_at
-      FROM ai_research_runs
-      WHERE cycle_id = ${cycleId}
-      LIMIT 1
-    `;
-    const blockedModel = getDailyQuotaBlockedModel(
-      String(rows[0]?.error_message ?? ''),
-      rows[0]?.updated_at,
-    );
-    if (blockedModel) {
-      orderedModels = orderedModels.filter((model) => model !== blockedModel);
-      if (!orderedModels.length) {
-        throw new Error(`Gemini 모델 ${blockedModel}의 무료 일일 한도가 복구될 때까지 사용할 수 있는 대체 모델이 없습니다.`);
+    const available = uniqueModels.filter((model) => !blocked.has(model));
+    if (!available.length && cooldowns.length) {
+      const dailyQuota = cooldowns.some((item) => item.dailyQuota);
+      if (dailyQuota) {
+        throw new Error('Gemini 무료 일일 한도가 소진된 모델만 남아 있습니다. Google 측 한도 복구를 확인해야 합니다.');
       }
+      const next = cooldowns.find((item) => item.cooldownUntil);
+      const when = next?.cooldownUntil ? new Date(next.cooldownUntil).toLocaleString('ko-KR') : '잠시 후';
+      throw new Error(`Gemini API 오류 (HTTP 503): 모든 모델이 일시 대기 중입니다. 다음 재시도 시각: ${when}`);
     }
+    return available;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('무료 일일 한도')) throw error;
-    console.warn('[gemini-provider] Could not inspect model-specific quota state; using configured order.', error);
+    if (error instanceof Error &&
+      (error.message.startsWith('Gemini API 오류') || error.message.includes('무료 일일 한도'))) {
+      throw error;
+    }
+    console.warn('[gemini-provider] Could not inspect model cooldowns; continuing with configured order.', error);
+    return uniqueModels;
   }
-
-  return orderedModels;
 }
 
 function requestPayloadForModel(
@@ -321,7 +320,7 @@ export async function requestGeminiWithFallback(
             cycleId,
             model,
             maxTokens ? '추론 토큰 소진으로 최종 응답 미생성' : '최종 텍스트 응답 미생성',
-            10 * 60_000,
+            60_000,
           );
           errors.push(message);
           continue;

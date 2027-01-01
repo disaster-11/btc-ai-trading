@@ -721,7 +721,7 @@ export default function AIResearchPage() {
           <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite 우선 (권장 · 500회/일)</option>
         </select>
         <p className="mb-3 text-xs text-gray-500">
-          선택한 모델 하나만 호출합니다. 실패·시간 초과·서버 혼잡 시 다른 모델로 자동 전환하거나 자동 재호출하지 않고 연구를 멈춥니다. 다른 모델을 쓰려면 직접 선택한 뒤 재개하세요.
+          선택한 모델만 사용하며 다른 모델로 자동 전환하지 않습니다. 일시적인 Gemini 오류(서버 혼잡·네트워크·시간 초과·요청 제한·잘못된 응답)는 같은 모델로 1분 후 자동 재시도합니다. 무료 일일 한도 초과처럼 복구 시각을 알 수 없는 오류는 안전하게 대기하며, 한도 복구 후 같은 모델로 재개해야 합니다.
           새 모델은 아직 실측 검증 전이며, 선택만으로 호출하지 않습니다. 연구 재개를 눌렀을 때 실제 Gemini 요청이 발생합니다.
         </p>
         <section className="mb-4 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm text-gray-800">

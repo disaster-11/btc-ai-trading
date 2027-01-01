@@ -107,7 +107,7 @@ export async function GET(request: NextRequest) {
       // Older cycles may not have reached their first AI review yet.
     }
 
-    let preferredGeminiModel = 'gemini-helium';
+    let preferredGeminiModel = 'gemini-3.5-flash-lite';
     try {
       const preferenceRows = await sql`
         SELECT preferred_model
@@ -116,11 +116,11 @@ export async function GET(request: NextRequest) {
         LIMIT 1
       `;
       const savedPreference = String(preferenceRows[0]?.preferred_model ?? '');
-      if (['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash'].includes(savedPreference)) {
+      if (['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'].includes(savedPreference)) {
         preferredGeminiModel = savedPreference;
       }
     } catch {
-      // Older cycles use Helium as the default preferred model.
+      // Keep the status default aligned with the research-start UI.
     }
 
     let geminiRequestCount = 0;
