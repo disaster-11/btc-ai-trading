@@ -90,6 +90,30 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: '연구 사이클을 찾을 수 없습니다.' }, { status: 404 });
     }
 
+    // Cycle 22 remains active across generation boundaries until the user cancels.
+    if (cycleId === 22) {
+      await sql`
+        UPDATE ai_research_cycles
+        SET research_config = jsonb_set(
+          COALESCE(research_config, '{}'::jsonb),
+          '{continuousResearch}',
+          'true'::jsonb,
+          true
+        )
+        WHERE id = 22
+      `;
+      await sql`
+        UPDATE ai_research_runs
+        SET research_config = jsonb_set(
+          COALESCE(research_config, '{}'::jsonb),
+          '{continuousResearch}',
+          'true'::jsonb,
+          true
+        )
+        WHERE cycle_id = 22
+      `;
+    }
+
     if (!['CREATED', 'RUNNING', 'PAUSED'].includes(String(cycles[0].status))) {
       return NextResponse.json({
         success: false,
