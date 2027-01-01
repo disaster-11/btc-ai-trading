@@ -15,7 +15,6 @@ export const DEFAULT_GEMINI_RESEARCH_MODELS = [
 const GEMINI_REASONING_TIMEOUT_MS = 155_000;
 const GEMINI_FLASH_TIMEOUT_MS = 75_000;
 const GEMINI_TRANSIENT_COOLDOWN_MS = 30_000;
-const GEMINI_503_COOLDOWN_MS = 120_000;
 const GEMINI_TIMEOUT_COOLDOWN_MS = 60_000;
 
 export type GeminiRequestResult = {
@@ -346,7 +345,7 @@ export async function requestGeminiWithFallback(
         const daily = /free.?tier|generate_content_free_tier_requests|per.?day|daily|requests?.{0,30}per.?day/i.test(detail);
         await setGeminiModelCooldown(cycleId, model, daily ? 'Google 무료 일일 한도 초과' : 'Google 요청 속도 제한', daily ? null : getRetryAfterMs(response, detail), daily);
       } else if (response.status === 503) {
-        await setGeminiModelCooldown(cycleId, model, 'Gemini 서버 일시 장애(HTTP 503)', GEMINI_503_COOLDOWN_MS);
+        await setGeminiModelCooldown(cycleId, model, 'Gemini 서버 일시 장애(HTTP 503)', GEMINI_TRANSIENT_COOLDOWN_MS);
       } else if (response.status === 502 || response.status === 504) {
         await setGeminiModelCooldown(cycleId, model, `Gemini 서버 일시 장애(HTTP ${response.status})`, GEMINI_TRANSIENT_COOLDOWN_MS);
       }
