@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
 const MAX_GENERATIONS = 6;
-const DEFAULT_CANDIDATES_PER_GENERATION = 6;
+const DEFAULT_CANDIDATES_PER_GENERATION = 8;
 const LOCK_MINUTES = 10;
 
 function response(
