@@ -78,7 +78,7 @@ export async function DELETE(request: NextRequest) {
       if (secret) {
         try {
           await fetch(`${request.nextUrl.origin}/api/ai-research/background/pause`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json', 'x-research-internal': secret },
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'x-research-internal': secret, ...(process.env.VERCEL_AUTOMATION_BYPASS_SECRET ? { 'x-vercel-protection-bypass': process.env.VERCEL_AUTOMATION_BYPASS_SECRET } : {}) },
             body: JSON.stringify({ cycleId: currentCycleId }), cache: 'no-store', signal: AbortSignal.timeout(15_000),
           });
         } catch (error) { console.warn('[continuous-research] could not pause active child cycle', error); }
