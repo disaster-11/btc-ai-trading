@@ -81,9 +81,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const requestedCandidateCount = suppliedResearchConfig.candidateCount === undefined
+      ? 8
+      : Number(suppliedResearchConfig.candidateCount);
+
+    if (
+      !Number.isInteger(requestedCandidateCount) ||
+      requestedCandidateCount < 6 ||
+      requestedCandidateCount > 48
+    ) {
+      return NextResponse.json(
+        { success: false, message: '세대별 후보 수는 6~48 사이의 정수여야 합니다.' },
+        { status: 400 },
+      );
+    }
+
     const researchConfig = {
       ...suppliedResearchConfig,
-      candidateCount: 6,
+      candidateCount: requestedCandidateCount,
       researchArchitectureVersion: 7,
       strategyGenerationMethod: 'GEMINI_PRIMARY',
       candidateEvidenceContext: 'ALL_GENERATIONS_TRAIN_AND_VALIDATION',
