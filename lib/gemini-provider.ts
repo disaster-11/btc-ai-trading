@@ -131,7 +131,7 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
       LIMIT 1
     `;
     const saved = String(rows[0]?.preferred_model ?? '');
-    if (uniqueModels.includes(saved)) preferred = saved;
+    if (allowed.has(saved)) preferred = saved;
   } catch (error) {
     console.warn('[gemini-provider] Could not load cycle model preference; using configured order.', error);
   }
