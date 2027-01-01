@@ -754,7 +754,7 @@ export async function POST(request: NextRequest) {
       WHERE cycle_id = ${cycleId}
     `;
 
-    const seenFingerprints = new Set<string>();
+    const seenFingerprints = new Map<string, string>();
     const seenNames = new Set<string>();
 
     for (const row of existingRows) {
@@ -762,11 +762,11 @@ export async function POST(request: NextRequest) {
 
       seenNames.add(String(row.strategy_name).trim().toLowerCase());
 
-      seenFingerprints.add(stableStringify({
+      seenFingerprints.set(stableStringify({
         direction: parameters.direction,
         targetRegime: parameters.targetRegime ?? null,
         entry: normalizeEntryStructure(row.entry_rules),
-      }));
+      }), String(row.strategy_name));
     }
 
     // Across six generations, eight candidates per generation yield eight candidates per regime.
@@ -903,6 +903,30 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const previousRunErrors = await sql`
+      SELECT provider_error
+      FROM ai_research_runs
+      WHERE cycle_id = ${cycleId}
+      LIMIT 1
+    `;
+    const previousGenerationError = String(previousRunErrors[0]?.provider_error ?? '');
+    const duplicateRetryGuidance = previousGenerationError.includes('검증 및 중복 검사를 통과한 전략 후보가 없습니다.')
+      ? `
+
+[필수 재생성 지침]
+직전 Gemini 응답은 후보 생성 API에서는 성공했지만, 신규 후보가 기존 전략과 구조적으로 중복되어 전부 거부되었다.
+아래 직전 거부 진단을 확인하고, 숫자 임계값이나 전략 이름만 바꾸지 말고 진입 가설 자체를 다르게 설계하라.
+- 기존 후보의 진입 조건 구조와 동일한 후보를 다시 제출하지 않는다.
+- 목표 레짐과 방향은 유지하되, 진입 메커니즘을 실질적으로 바꾼다.
+- 기존에 사용한 필드·연산자 조합을 재조합하거나, 다른 독립적인 시장 이벤트를 포착한다.
+- 중복을 피하기 위해 조건을 무작정 추가하지 말고, 간결한 새 가설을 만든다.
+- 중복 검사를 통과하지 못할 것 같으면 억지로 후보를 만들지 말고 실제로 다른 구조를 제안한다.
+
+직전 거부 진단:
+${previousGenerationError.slice(0, 1800)}
+`
+      : '';
+
     const generationPrompt = buildSystemInstruction(
       cycle.timeframe,
       candidateCount,
@@ -913,7 +937,7 @@ export async function POST(request: NextRequest) {
       reviewGuidance,
       marketRegimeDistribution,
       researchHistory,
-    );
+    ) + duplicateRetryGuidance;
 
     const geminiResponse = await requestGeminiWithFallback(
       apiKey,
@@ -1096,14 +1120,29 @@ export async function POST(request: NextRequest) {
 
       const normalizedName = strategy.name.trim().toLowerCase();
 
-      if (seenNames.has(normalizedName)) continue;
+      if (seenNames.has(normalizedName)) {
+        rejectedCandidates.push({
+          index: index + 1,
+          errors: ['전략 이름이 기존 후보와 중복됩니다. 이름만 바꾼 후보는 신규 전략으로 인정하지 않습니다.'],
+        });
+        continue;
+      }
 
       const fingerprint = strategyFingerprint(strategy);
+      const duplicateStrategyName = seenFingerprints.get(fingerprint);
 
-      if (seenFingerprints.has(fingerprint)) continue;
+      if (duplicateStrategyName) {
+        rejectedCandidates.push({
+          index: index + 1,
+          errors: [
+            `진입 구조가 기존 후보 "${duplicateStrategyName}"와 중복됩니다. 숫자 임계값만 다른 후보는 신규 전략으로 인정하지 않습니다.`,
+          ],
+        });
+        continue;
+      }
 
       seenNames.add(normalizedName);
-      seenFingerprints.add(fingerprint);
+      seenFingerprints.set(fingerprint, strategy.name);
 
       const parameters = {
         specVersion: strategy.specVersion,
