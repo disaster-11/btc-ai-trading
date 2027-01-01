@@ -67,7 +67,7 @@ function getProviderRetryDelayMs(errorMessage: string): number | null {
     return 60_000;
   }
 
-  if (/MAX_TOKENS|완전한 JSON 객체|올바른 JSON 형식|candidates 배열|후보 \\d+개를 반환/i.test(errorMessage)) return 60_000;
+  if (/MAX_TOKENS|완전한 JSON 객체|올바른 JSON 형식|candidates 배열|후보 \d+개를 반환/i.test(errorMessage)) return 60_000;
   if (/timed?\s*out|AbortError/i.test(errorMessage)) return 60_000;
   if (/HTTP\s*500|HTTP\s*502|HTTP\s*503|HTTP\s*504|ECONNRESET|fetch failed|overloaded|high demand/i.test(errorMessage)) {
     return 60_000;
