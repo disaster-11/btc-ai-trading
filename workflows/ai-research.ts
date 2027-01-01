@@ -166,9 +166,8 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
   let consecutiveTransportFailures = 0;
   let duplicateGenerationRetryCount = 0;
   let bypassPausedGateOnce = false;
-  const maxDuplicateGenerationRetries = 2;
 
-  for (let iteration = 0; iteration < 1200; iteration += 1) {
+  while (true) {
     let state = await readResearchRunState(cycleId);
 
     if (state?.status === 'COMPLETED') {
@@ -180,6 +179,9 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
     }
 
     if (state?.status === 'PAUSED') {
+      if (state.lastError?.startsWith('사용자가 백그라운드 연구를 일시 중지했습니다')) {
+        return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: state.lastError });
+      }
       const waitSeconds = secondsUntil(state.lockedUntil);
       if (waitSeconds > 0) {
         console.log('[research-workflow] Waiting for provider cooldown', { cycleId, waitSeconds });
@@ -226,8 +228,7 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
       if (state?.status === 'PAUSED') {
         const pauseReason = state.lastError ?? (typeof result.data.error === 'string' ? result.data.error : null);
         if (
-          isDuplicateGenerationExhaustion(pauseReason) &&
-          duplicateGenerationRetryCount < maxDuplicateGenerationRetries
+          isDuplicateGenerationExhaustion(pauseReason)
         ) {
           duplicateGenerationRetryCount += 1;
           bypassPausedGateOnce = true;
@@ -236,15 +237,21 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
             retry: duplicateGenerationRetryCount,
             maxRetries: maxDuplicateGenerationRetries,
           });
-          await sleep('30s');
+          await sleep(duplicateGenerationRetryCount <= 2 ? '30s' : '5m');
           continue;
         }
 
-        return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: pauseReason });
+        console.warn('[research-workflow] Recoverable paused state; retrying until user cancellation.', {
+          cycleId,
+          reason: pauseReason,
+        });
+        await sleep('5m');
+        bypassPausedGateOnce = true;
+        continue;
       }
 
       const retrySeconds = getTransientRetrySeconds(result);
-      if (retrySeconds !== null && consecutiveTransportFailures < 100) {
+      if (retrySeconds !== null) {
         consecutiveTransportFailures += 1;
         const backoffSeconds = 60;
         console.warn('[research-workflow] Temporary orchestration failure; keeping the one-click workflow alive.', {
@@ -291,8 +298,4 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
 
     await sleep('2s');
   }
-
-  const safetyMessage = '안전 제한인 1,200회 단계 호출에 도달했습니다. 상태를 확인한 뒤 이어서 실행해 주세요.';
-  await markResearchPaused(cycleId, safetyMessage);
-  return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: safetyMessage });
 }
