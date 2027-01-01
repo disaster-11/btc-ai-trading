@@ -131,13 +131,31 @@ async function callFinalValidationApi(
 
 async function runFinalValidation(cycleId: number, origin: string): Promise<Record<string, unknown>> {
   'use workflow';
+  const requestFinalValidationApi = async (
+    path: '/api/ai-research/walk-forward' | '/api/ai-research/test',
+  ): Promise<OrchestratorResult> => {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const result = await callFinalValidationApi(cycleId, origin, path);
+      if (result.ok) return result;
+      const retrySeconds = getTransientRetrySeconds(result);
+      if (retrySeconds === null || attempt === 9) {
+        throw new Error(typeof result.data.error === 'string' ? result.data.error : '최종 검증 API 호출이 실패했습니다.');
+      }
+      console.warn('[research-workflow] Retrying transient final-validation failure', {
+        cycleId, path, attempt: attempt + 1, retrySeconds,
+      });
+      await sleep(`${retrySeconds}s`);
+    }
+    throw new Error('최종 검증 재시도 한도에 도달했습니다.');
+  };
+
   let walkForwardEvaluated = 0;
   let walkForwardPassed = 0;
   let walkForwardRejected = 0;
   let walkForwardBatches = 0;
 
   for (let batch = 0; batch < 10; batch += 1) {
-    const result = await callFinalValidationApi(cycleId, origin, '/api/ai-research/walk-forward');
+    const result = await requestFinalValidationApi('/api/ai-research/walk-forward');
     if (!result.ok) {
       throw new Error(typeof result.data.error === 'string' ? result.data.error : 'WALK-FORWARD 검증이 실패했습니다.');
     }
@@ -158,7 +176,7 @@ async function runFinalValidation(cycleId: number, origin: string): Promise<Reco
   let testBatches = 0;
   if (walkForwardPassed > 0) {
     for (let batch = 0; batch < 10; batch += 1) {
-      const result = await callFinalValidationApi(cycleId, origin, '/api/ai-research/test');
+      const result = await requestFinalValidationApi('/api/ai-research/test');
       if (!result.ok) {
         throw new Error(typeof result.data.error === 'string' ? result.data.error : '독립 TEST 검증이 실패했습니다.');
       }
@@ -192,6 +210,31 @@ async function runFinalValidation(cycleId: number, origin: string): Promise<Reco
   };
   console.log('[research-workflow] Final validation completed', { cycleId, ...finalSummary });
   return finalSummary;
+}
+
+async function finishResearchAfterValidation(
+  cycleId: number,
+  origin: string,
+  generation?: number,
+) {
+  'use workflow';
+  try {
+    const finalValidation = await runFinalValidation(cycleId, origin);
+    return await finishWithStatus(cycleId, {
+      status: 'COMPLETED',
+      cycleId,
+      ...(generation === undefined ? {} : { generation }),
+      finalValidation,
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : '최종 검증 중 알 수 없는 오류가 발생했습니다.';
+    console.error('[research-workflow] Final validation failed', { cycleId, reason });
+    return await finishWithStatus(cycleId, {
+      status: 'FAILED',
+      cycleId,
+      error: `최종 검증 실패: ${reason}`,
+    });
+  }
 }
 
 async function markResearchPaused(cycleId: number, reason: string): Promise<void> {
@@ -272,8 +315,7 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
     let state = await readResearchRunState(cycleId);
 
     if (state?.status === 'COMPLETED') {
-      const finalValidation = await runFinalValidation(cycleId, origin);
-      return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId, generation: state.generation, finalValidation });
+      return await finishResearchAfterValidation(cycleId, origin, state.generation);
     }
 
     if (state?.status === 'FAILED') {
@@ -310,8 +352,7 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
     if (!result.ok) {
       state = await readResearchRunState(cycleId);
       if (state?.status === 'COMPLETED') {
-        const finalValidation = await runFinalValidation(cycleId, origin);
-        return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId, generation: state.generation, finalValidation });
+        return await finishResearchAfterValidation(cycleId, origin, state.generation);
       }
 
       const waitSeconds = secondsUntil(state?.lockedUntil ?? null);
@@ -352,8 +393,7 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
     consecutiveTransportFailures = 0;
 
     if (result.data.status === 'COMPLETED') {
-      const finalValidation = await runFinalValidation(cycleId, origin);
-      return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId, finalValidation });
+      return await finishResearchAfterValidation(cycleId, origin);
     }
 
     // A retryable Gemini error is persisted as PAUSED + locked_until by the
