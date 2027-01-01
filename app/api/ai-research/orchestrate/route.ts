@@ -46,31 +46,16 @@ function isGeminiDailyQuotaError(message: string): boolean {
 }
 
 function getProviderRetryDelayMs(errorMessage: string): number | null {
-  // Unattended retries are limited to the manually selected Flash Lite model.
-  if (!/gemini-3\.5-flash-lite/i.test(errorMessage)) return null;
-
-  // Daily free quota exhaustion must wait for Google's reset, not be polled.
-  if (/generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}(quota|limit)|quota.{0,30}resets?|limit.{0,30}per.?day/i.test(errorMessage)) {
+  // Daily free quota exhaustion is not transient and must not be polled every minute.
+  if (/generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}(quota|limit)|quota.{0,30}resets?|limit.{0,30}per.?day|무료 일일 한도/i.test(errorMessage)) {
     return null;
   }
 
-  // Honor an explicit provider retry interval for HTTP 429; otherwise back off.
-  if (/HTTP\s*429/i.test(errorMessage)) {
-    const retry = errorMessage.match(/Please retry in\s*((?:\d+\s*h)?\s*(?:\d+\s*m)?\s*(?:[\d.]+\s*s)?)/i);
-    const parts = retry?.[1]?.match(/([\d.]+)\s*([hms])/gi) ?? [];
-    const parsed = parts.reduce((total, part) => {
-      const match = part.match(/([\d.]+)\s*([hms])/i);
-      if (!match) return total;
-      const unit = match[2].toLowerCase();
-      return total + Number(match[1]) * (unit === 'h' ? 3_600_000 : unit === 'm' ? 60_000 : 1_000);
-    }, 0);
-    return 60_000;
-  }
-
-  if (/MAX_TOKENS|완전한 JSON 객체|올바른 JSON 형식|candidates 배열|후보 \d+개를 반환/i.test(errorMessage)) return 60_000;
-  if (/timed?\s*out|AbortError/i.test(errorMessage)) return 60_000;
-  if (/HTTP\s*503/i.test(errorMessage)) return 60_000;
-  if (/HTTP\s*500|HTTP\s*502|HTTP\s*504|ECONNRESET|fetch failed|overloaded|high demand/i.test(errorMessage)) {
+  // Retry the exact selected model after one minute for temporary provider and
+  // response-format failures. The cycle's saved preference prevents failover.
+  if (/HTTP\\s*429|HTTP\\s*500|HTTP\\s*502|HTTP\\s*503|HTTP\\s*504/i.test(errorMessage)) return 60_000;
+  if (/MAX_TOKENS|JSON|최종 텍스트 응답이 없습니다|candidates 배열|후보 \\d+개를 반환/i.test(errorMessage)) return 60_000;
+  if (/timed?\\s*out|AbortError|ECONNRESET|fetch failed|overloaded|high demand|network|socket hang up/i.test(errorMessage)) {
     return 60_000;
   }
   return null;
@@ -530,17 +515,12 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Gemini review is advisory: provider outages must not block deterministic research.
-    let generationReviewStatus: 'COMPLETED' | 'UNAVAILABLE' = 'COMPLETED';
-    try {
-      await callInternalApi(origin, '/api/ai-research/review', { cycleId, generation });
-    } catch (reviewError) {
-      generationReviewStatus = 'UNAVAILABLE';
-      console.warn(
-        '[ai-research] Optional Gemini review unavailable; continuing research.',
-        reviewError instanceof Error ? reviewError.message : 'Unknown error',
-      );
-    }
+    // A generation cannot advance without its Gemini review: the next
+    // generation must receive the documented failure analysis. Transient
+    // provider/format errors are persisted as a pause and retried on this
+    // cycle's same selected model by the durable workflow.
+    await callInternalApi(origin, '/api/ai-research/review', { cycleId, generation });
+    const generationReviewStatus: 'COMPLETED' = 'COMPLETED';
 
     if (generation < maxGenerations) {
       const nextGeneration = generation + 1;
