@@ -55,6 +55,13 @@ function getProviderRetryDelayMs(errorMessage: string): number | null {
   // response-format failures. The cycle's saved preference prevents failover.
   if (/HTTP\s*429|HTTP\s*500|HTTP\s*502|HTTP\s*503|HTTP\s*504/i.test(errorMessage)) return 60_000;
   if (/MAX_TOKENS|JSON|최종 텍스트 응답이 없습니다|candidates 배열|후보 \d+개를 반환/i.test(errorMessage)) return 60_000;
+  // A syntactically successful Gemini call can still produce a batch whose
+  // candidates all fail the strategy-spec or duplicate checks. This is a
+  // model-output failure, not a terminal research failure: leave the generation
+  // unchanged and ask the same selected model for a fresh batch after cooldown.
+  if (/검증 및 중복 검사를 통과한 전략 후보가 없습니다|전략 후보 형식이 올바르지 않습니다|유효하지 않은 부모 전략 번호입니다/i.test(errorMessage)) {
+    return 60_000;
+  }
   if (/timed?\s*out|AbortError|ECONNRESET|fetch failed|overloaded|high demand|network|socket hang up/i.test(errorMessage)) {
     return 60_000;
   }
