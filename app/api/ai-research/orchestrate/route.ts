@@ -210,7 +210,7 @@ export async function POST(request: NextRequest) {
       Number.isInteger(configuredCandidateCount) &&
       configuredCandidateCount >= 6 &&
       configuredCandidateCount <= 48 &&
-      configuredCandidateCount % 6 === 0
+      configuredCandidateCount >= 6
         ? configuredCandidateCount
         : DEFAULT_CANDIDATES_PER_GENERATION;
 
