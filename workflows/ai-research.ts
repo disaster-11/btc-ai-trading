@@ -245,7 +245,8 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
           cycleId,
           reason: pauseReason,
         });
-        await sleep('5m');
+        const isDailyQuota = /generate_content_free_tier_requests|requests?.{0,30}per.?day|daily.{0,30}(quota|limit)|quota.{0,30}resets?|free.?tier.{0,30}(quota|limit)/i.test(pauseReason ?? '');
+        await sleep(isDailyQuota ? '30m' : '5m');
         bypassPausedGateOnce = true;
         continue;
       }
