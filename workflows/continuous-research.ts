@@ -103,6 +103,20 @@ export async function runContinuousResearchManager(origin: string) {
     previousCycleId = manager.currentCycleId;
 
     let cycleId = previousCycleId;
+    if (cycleId) {
+      const prior = await callApi(origin, `/api/ai-research/status?cycleId=${cycleId}`, 'GET');
+      const priorRun = prior.data.run && typeof prior.data.run === 'object' ? prior.data.run as Record<string, unknown> : {};
+      if (prior.ok && String(priorRun.status ?? '') === 'COMPLETED') {
+        learning = summarizeReviews(prior.data.reviews, cycleId);
+        await saveCycleLearning(cycleId, learning);
+        cycleId = await createNextCycle(origin, manager.timeframe, cycleId, learning);
+      }
+      if (prior.ok && ['FAILED', 'PAUSED'].includes(String(priorRun.status ?? ''))) {
+        const reason = typeof priorRun.last_error === 'string' ? priorRun.last_error : '이전 연구 사이클이 중지 상태입니다.';
+        await setManagerStatus('PAUSED', reason);
+        return { status: 'PAUSED', cycleId, error: reason };
+      }
+    }
     if (!cycleId) {
       cycleId = await createNextCycle(origin, manager.timeframe, null, learning);
     }
