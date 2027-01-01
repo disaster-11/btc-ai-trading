@@ -16,8 +16,8 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
-const MAX_CANDIDATES = 30;
-const MAX_GENERATION = 5;
+const MAX_CANDIDATES = 48;
+const MAX_GENERATION = 6;
 
 type ResearchCycle = {
   id: string;
@@ -551,7 +551,7 @@ export async function POST(request: NextRequest) {
 
     const config =
       isRecord(cycle.research_config) ? cycle.research_config : {};
-    const configuredCandidateCount = Number(config.candidateCount ?? 6);
+    const configuredCandidateCount = Number(config.candidateCount ?? 8);
     const targetCandidatesPerGeneration =
       Number.isInteger(configuredCandidateCount) &&
       configuredCandidateCount >= REGIME_TARGET_SCHEDULE.length &&
@@ -770,7 +770,7 @@ export async function POST(request: NextRequest) {
       }));
     }
 
-    // Each generation targets five candidates in each of the six regimes.
+    // Across six generations, eight candidates per generation yield eight candidates per regime.
     // Preserve already-saved slots, but allow multiple candidates per regime.
     const regimeQuota = targetCandidatesPerGeneration / REGIME_TARGET_SCHEDULE.length;
     const existingRegimeCounts = new Map<string, number>();

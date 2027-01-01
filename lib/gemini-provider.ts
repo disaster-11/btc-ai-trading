@@ -344,7 +344,9 @@ export async function requestGeminiWithFallback(
       if (response.status === 429) {
         const daily = /free.?tier|generate_content_free_tier_requests|per.?day|daily|requests?.{0,30}per.?day/i.test(detail);
         await setGeminiModelCooldown(cycleId, model, daily ? 'Google 무료 일일 한도 초과' : 'Google 요청 속도 제한', daily ? null : getRetryAfterMs(response, detail), daily);
-      } else if (response.status === 503 || response.status === 502 || response.status === 504) {
+      } else if (response.status === 503) {
+        await setGeminiModelCooldown(cycleId, model, 'Gemini 서버 일시 장애(HTTP 503)', GEMINI_TRANSIENT_COOLDOWN_MS);
+      } else if (response.status === 502 || response.status === 504) {
         await setGeminiModelCooldown(cycleId, model, `Gemini 서버 일시 장애(HTTP ${response.status})`, GEMINI_TRANSIENT_COOLDOWN_MS);
       }
       await finishGeminiRequestLog(requestLogId, 'FAILED', requestStartedAt, {

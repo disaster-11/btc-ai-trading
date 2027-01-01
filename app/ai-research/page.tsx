@@ -344,7 +344,7 @@ export default function AIResearchPage() {
           cycleName: '자율 BTC 연구 ' + new Date().toISOString(),
           instrument: 'BTC-USDT',
           timeframe: '1H',
-          researchConfig: { candidateCount: 3, maxGenerations: 5 },
+          researchConfig: { candidateCount: 8, maxGenerations: 6 },
         }),
       });
       const result = await response.json();
@@ -357,7 +357,7 @@ export default function AIResearchPage() {
       setData(null);
       setMonitoring(false);
       setAutoRunning(false);
-      setMessage('새 연구 사이클 #' + createdId + ' 생성 완료. 최신 캔들 ' + refresh.confirmed + '개 확인 · 지표 ' + indicators.savedRecords + '개 갱신 · 레짐 ' + regimes.inserted + '개 갱신 · 레짐 v2 · 후보 3개/세대 · 최대 5세대. Gemini 호출 및 연구 시작은 아직 수행하지 않았습니다.');
+      setMessage('새 연구 사이클 #' + createdId + ' 생성 완료. 최신 캔들 ' + refresh.confirmed + '개 확인 · 지표 ' + indicators.savedRecords + '개 갱신 · 레짐 ' + regimes.inserted + '개 갱신 · 레짐 v2 · 후보 8개/세대 · 최대 6세대. Gemini 호출 및 연구 시작은 아직 수행하지 않았습니다.');
     } catch (err) {
       setError(err instanceof Error ? err.message : '새 연구 사이클 생성에 실패했습니다.');
     } finally {

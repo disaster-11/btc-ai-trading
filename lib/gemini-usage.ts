@@ -224,7 +224,9 @@ async function backfillGeminiModelCooldownsFromLogs(cycleId: string): Promise<vo
             THEN failed_at + INTERVAL '24 hours'
           WHEN error_message ~* '(응답 시간이 초과|timed.?out|AbortError|ECONNRESET|fetch failed)'
             THEN failed_at + INTERVAL '10 minutes'
-          WHEN http_status IN (502, 503, 504)
+          WHEN http_status = 503
+            THEN failed_at + INTERVAL '2 minutes'
+          WHEN http_status IN (502, 504)
             THEN failed_at + INTERVAL '5 minutes'
           ELSE NULL
         END AS cooldown_until,

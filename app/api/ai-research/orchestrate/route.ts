@@ -10,8 +10,8 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
-const MAX_GENERATIONS = 5;
-const DEFAULT_CANDIDATES_PER_GENERATION = 6;
+const MAX_GENERATIONS = 6;
+const DEFAULT_CANDIDATES_PER_GENERATION = 8;
 const LOCK_MINUTES = 10;
 
 function response(
@@ -69,7 +69,8 @@ function getProviderRetryDelayMs(errorMessage: string): number | null {
 
   if (/MAX_TOKENS|완전한 JSON 객체|올바른 JSON 형식|candidates 배열|후보 \d+개를 반환/i.test(errorMessage)) return 60_000;
   if (/timed?\s*out|AbortError/i.test(errorMessage)) return 60_000;
-  if (/HTTP\s*500|HTTP\s*502|HTTP\s*503|HTTP\s*504|ECONNRESET|fetch failed|overloaded|high demand/i.test(errorMessage)) {
+  if (/HTTP\s*503/i.test(errorMessage)) return 60_000;
+  if (/HTTP\s*500|HTTP\s*502|HTTP\s*504|ECONNRESET|fetch failed|overloaded|high demand/i.test(errorMessage)) {
     return 60_000;
   }
   return null;
@@ -208,7 +209,7 @@ export async function POST(request: NextRequest) {
     const targetCandidatesPerGeneration =
       Number.isInteger(configuredCandidateCount) &&
       configuredCandidateCount >= 6 &&
-      configuredCandidateCount <= 30 &&
+      configuredCandidateCount <= 48 &&
       configuredCandidateCount % 6 === 0
         ? configuredCandidateCount
         : DEFAULT_CANDIDATES_PER_GENERATION;
