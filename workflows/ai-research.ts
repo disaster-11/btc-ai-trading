@@ -297,6 +297,6 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
       return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: state.lastError });
     }
 
-    await sleep('2s');
+    await sleep('30s');
   }
 }
