@@ -906,6 +906,32 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Carry the last failed model-output diagnosis into the next attempt.
+    // Retrying the same model is intentional, but repeating an identical prompt
+    // after a malformed or fully rejected batch can create an endless loop.
+    const retryStateRows = await sql`
+      SELECT attempt_count, last_error
+      FROM ai_research_runs
+      WHERE cycle_id = ${cycleId}
+      LIMIT 1
+    `;
+    const previousGenerationError = typeof retryStateRows[0]?.last_error === 'string'
+      ? String(retryStateRows[0].last_error).slice(0, 1600)
+      : '';
+    const retryCorrection = previousGenerationError
+      ? `
+
+[직전 생성 시도 오류에 대한 필수 수정]
+직전 시도는 Gemini 응답 또는 후보 검증 단계에서 실패했다.
+오류 진단: ${previousGenerationError}
+이번 요청에서는 위 오류를 반복하지 말고 반드시 수정하라.
+최상위 JSON 객체의 키는 정확히 "candidates"여야 하며, 값은 정확히 ${candidateCount}개 항목을 가진 배열이어야 한다.
+각 배열 항목은 유효한 StrategySpec 객체이거나 {"strategy": StrategySpec} 형식이어야 한다.
+기존 후보와 이름만 바꾼 중복 전략을 제안하지 말고, 요구된 targetRegime 슬롯과 필수 StrategySpec 필드를 모두 충족하라.
+검증 기준을 낮추거나 필드를 생략하지 말고, 실패 원인을 반영해 새로운 가설을 설계하라.
+`
+      : '';
+
     const generationPrompt = buildSystemInstruction(
       cycle.timeframe,
       candidateCount,
@@ -918,7 +944,7 @@ export async function POST(request: NextRequest) {
       researchHistory,
     ) + (continuousResearchContext
       ? `\n\n[이전 연구 사이클의 학습 결과]\n${JSON.stringify(continuousResearchContext).slice(0, 12000)}\n이 내용은 다음 가설 설계를 위한 과거 관측 정보다. 성과를 보장하는 근거로 해석하지 말고, 실패 원인을 직접 반영하되 목표 레짐 다양성과 독립 검증 원칙을 유지한다.`
-      : '');
+      : '') + retryCorrection;
 
     const geminiResponse = await requestGeminiWithFallback(
       apiKey,
@@ -926,7 +952,8 @@ export async function POST(request: NextRequest) {
         contents: [{ role: 'user', parts: [{ text: generationPrompt }] }],
         generationConfig: {
           responseMimeType: 'application/json',
-          maxOutputTokens: 8192,
+          maxOutputTokens: 12288,
+          temperature: previousGenerationError ? 0.35 : 0.2,
           thinkingConfig: { thinkingLevel: 'MINIMAL' },
         },
       },
