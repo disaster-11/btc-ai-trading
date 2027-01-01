@@ -648,6 +648,7 @@ export default function AIResearchPage() {
     GENERATED: '생성됨',
     GENERATE: '전략 생성',
     EVALUATE: '전략 평가',
+    FINAL_VALIDATION: '최종 검증',
     INITIALIZE: '초기화',
     NOT_STARTED: '시작 전',
   };
