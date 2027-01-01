@@ -55,6 +55,13 @@ function getProviderRetryDelayMs(errorMessage: string): number | null {
   // response-format failures. The cycle's saved preference prevents failover.
   if (/HTTP\s*429|HTTP\s*500|HTTP\s*502|HTTP\s*503|HTTP\s*504/i.test(errorMessage)) return 60_000;
   if (/MAX_TOKENS|JSON|최종 텍스트 응답이 없습니다|candidates 배열|후보 \d+개를 반환/i.test(errorMessage)) return 60_000;
+  // A syntactically successful Gemini call can still produce a batch whose
+  // candidates all fail the strategy-spec or duplicate checks. This is a
+  // model-output failure, not a terminal research failure: leave the generation
+  // unchanged and ask the same selected model for a fresh batch after cooldown.
+  if (/검증 및 중복 검사를 통과한 전략 후보가 없습니다|전략 후보 형식이 올바르지 않습니다|유효하지 않은 부모 전략 번호입니다/i.test(errorMessage)) {
+    return 60_000;
+  }
   if (/timed?\s*out|AbortError|ECONNRESET|fetch failed|overloaded|high demand|network|socket hang up/i.test(errorMessage)) {
     return 60_000;
   }
@@ -646,7 +653,7 @@ export async function POST(request: NextRequest) {
     if (retryDelayMs !== null) {
       return response({
         success: true,
-        message: 'Gemini 제공자 제한 또는 일시 장애가 발생했습니다. 대기 시각을 저장했으며 자동 재시도를 예약했습니다.',
+        message: 'Gemini 일시 장애 또는 생성 후보 검증 실패가 발생했습니다. 선택 모델을 유지한 채 60초 후 자동 재시도를 예약했습니다.',
         status: 'PAUSED',
         error: errorMessage,
         retryAt: new Date(Date.now() + retryDelayMs).toISOString(),
