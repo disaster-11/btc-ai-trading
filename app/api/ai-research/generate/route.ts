@@ -917,8 +917,8 @@ export async function POST(request: NextRequest) {
       marketRegimeDistribution,
       researchHistory,
     ) + (continuousResearchContext
-      ? `\\n\\n[이전 연구 사이클의 학습 결과]\\n${JSON.stringify(continuousResearchContext).slice(0, 12000)}\\n이 내용은 다음 가설 설계를 위한 과거 관측 정보다. 성과를 보장하는 근거로 해석하지 말고, 실패 원인을 직접 반영하되 목표 레짐 다양성과 독립 검증 원칙을 유지한다.`
-      : '');;
+      ? `\n\n[이전 연구 사이클의 학습 결과]\n${JSON.stringify(continuousResearchContext).slice(0, 12000)}\n이 내용은 다음 가설 설계를 위한 과거 관측 정보다. 성과를 보장하는 근거로 해석하지 말고, 실패 원인을 직접 반영하되 목표 레짐 다양성과 독립 검증 원칙을 유지한다.`
+      : '');
 
     const geminiResponse = await requestGeminiWithFallback(
       apiKey,
