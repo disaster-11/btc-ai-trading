@@ -21,6 +21,7 @@ export const maxDuration = 180;
 const BATCH_SIZE = 5000;
 const MAX_CANDLES = 100000;
 const MAX_CANDIDATES = 10;
+const MAX_GENERATIONS = 6;
 
 const BACKTEST_CONFIG = {
   initialCapital: 10000,
@@ -618,7 +619,7 @@ export async function POST(request: NextRequest) {
     if (
       !Number.isInteger(generation) ||
       generation < 1 ||
-      generation > 5
+      generation > MAX_GENERATIONS
     ) {
       return jsonResponse(
         { success: false, error: '현재 연구 세대 정보가 올바르지 않습니다.' },

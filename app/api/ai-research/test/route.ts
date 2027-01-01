@@ -667,7 +667,46 @@ export async function POST(request: NextRequest) {
       if (eligibleTotal === 0) {
         return jsonResponse({ success: false, error: '최종 TEST를 실행할 후보가 없습니다. TRAIN, VALIDATION 및 필요한 WALK-FORWARD 검증을 통과한 전략이 필요합니다.' }, 422);
       }
-      return jsonResponse({ success: true, message: '모든 적격 후보의 독립 TEST 평가가 이미 완료되었습니다.', cycleId, hasMore: false, summary: { evaluated: 0, passed: 0, rejected: 0, newlySaved: 0, reusedExisting: 0 } });
+      const existingTestRows = await sql`
+        SELECT
+          COUNT(*)::int AS evaluated,
+          COUNT(*) FILTER (WHERE t.passed = TRUE)::int AS passed,
+          COUNT(*) FILTER (WHERE t.passed = FALSE)::int AS rejected
+        FROM ai_strategy_candidates c
+        INNER JOIN ai_strategy_evaluations t ON t.candidate_id = c.id
+        WHERE c.cycle_id = ${cycleId}
+          AND c.status = 'PASSED'
+          AND t.dataset_role = 'TEST'
+          AND t.evaluation_stage = 'OUT_OF_SAMPLE'
+          AND EXISTS (
+            SELECT 1 FROM ai_strategy_evaluations e
+            WHERE e.candidate_id = c.id AND e.dataset_role = 'VALIDATION'
+              AND e.evaluation_stage = 'VALIDATION' AND e.passed = TRUE
+          )
+          AND (
+            ${!requiresWalkForward}
+            OR EXISTS (
+              SELECT 1 FROM ai_strategy_evaluations w
+              WHERE w.candidate_id = c.id AND w.dataset_role = 'VALIDATION'
+                AND w.evaluation_stage = 'WALK_FORWARD' AND w.passed = TRUE
+            )
+          )
+      `;
+      const existingSummary = existingTestRows[0] ?? {};
+      const existingEvaluated = Number(existingSummary.evaluated ?? 0);
+      return jsonResponse({
+        success: true,
+        message: '모든 적격 후보의 독립 TEST 평가가 이미 완료되었습니다.',
+        cycleId,
+        hasMore: false,
+        summary: {
+          evaluated: existingEvaluated,
+          passed: Number(existingSummary.passed ?? 0),
+          rejected: Number(existingSummary.rejected ?? 0),
+          newlySaved: 0,
+          reusedExisting: existingEvaluated,
+        },
+      });
     }
 
     const timeframe = String(cycle.timeframe);
@@ -821,6 +860,16 @@ export async function POST(request: NextRequest) {
             AND e.dataset_role = 'VALIDATION'
             AND e.evaluation_stage = 'VALIDATION'
             AND e.passed = TRUE
+        )
+        AND (
+          ${!requiresWalkForward}
+          OR EXISTS (
+            SELECT 1 FROM ai_strategy_evaluations w
+            WHERE w.candidate_id = c.id
+              AND w.dataset_role = 'VALIDATION'
+              AND w.evaluation_stage = 'WALK_FORWARD'
+              AND w.passed = TRUE
+          )
         )
         AND NOT EXISTS (
           SELECT 1 FROM ai_strategy_evaluations t

@@ -462,17 +462,33 @@ export default function AIResearchPage() {
     setError('');
     setMessage('WALK-FORWARD 시간순 구간 검증을 진행하고 있습니다. Gemini는 호출하지 않습니다.');
     try {
-      const response = await fetch('/api/ai-research/walk-forward', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cycleId: id }),
-      });
-      const result = await response.json();
-      if (!response.ok || result.success !== true) {
-        throw new Error(result.error || 'WALK-FORWARD 검증에 실패했습니다.');
+      let batch = 0;
+      let hasMore = true;
+      let evaluated = 0;
+      let passed = 0;
+      let rejected = 0;
+      let warning = '';
+      let message = '';
+      while (hasMore) {
+        batch += 1;
+        const response = await fetch('/api/ai-research/walk-forward', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cycleId: id }),
+        });
+        const result = await response.json();
+        if (!response.ok || result.success !== true) {
+          throw new Error(result.error || 'WALK-FORWARD 검증에 실패했습니다.');
+        }
+        evaluated += Number(result.summary?.evaluated ?? 0);
+        passed += Number(result.summary?.passed ?? 0);
+        rejected += Number(result.summary?.rejected ?? 0);
+        warning = result.warning ?? warning;
+        message = result.message ?? message;
+        hasMore = result.hasMore === true;
+        if (batch >= 10 && hasMore) throw new Error('WALK-FORWARD 배치 안전 한도에 도달했습니다.');
       }
-      const summary = result.summary;
-      setMessage(`${result.message}\n평가 ${summary?.evaluated ?? 0}개 · 통과 ${summary?.passed ?? 0}개 · 탈락 ${summary?.rejected ?? 0}개\n${result.warning ?? ''}`);
+      setMessage(`${message}\n평가 ${evaluated}개 · 통과 ${passed}개 · 탈락 ${rejected}개\n${warning}`);
       await loadStatus(id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'WALK-FORWARD 검증 중 오류가 발생했습니다.');
@@ -488,33 +504,47 @@ export default function AIResearchPage() {
     setError('');
     try {
       setMessage('1/2 WALK-FORWARD 검증을 먼저 실행합니다. Gemini는 호출하지 않습니다.');
-      const walkForwardResponse = await fetch('/api/ai-research/walk-forward', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cycleId: id }),
-      });
-      const walkForward = await walkForwardResponse.json();
-      if (!walkForwardResponse.ok || walkForward.success !== true) {
-        throw new Error(walkForward.error || 'WALK-FORWARD 검증에 실패했습니다.');
+      let walkForwardBatch = 0;
+      let walkForwardHasMore = true;
+      let walkForwardEvaluated = 0;
+      let walkForwardPassed = 0;
+      let walkForwardRejected = 0;
+      let walkForwardWarning = '';
+      let walkForwardMessage = '';
+      while (walkForwardHasMore) {
+        walkForwardBatch += 1;
+        const walkForwardResponse = await fetch('/api/ai-research/walk-forward', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cycleId: id }),
+        });
+        const walkForward = await walkForwardResponse.json();
+        if (!walkForwardResponse.ok || walkForward.success !== true) {
+          throw new Error(walkForward.error || 'WALK-FORWARD 검증에 실패했습니다.');
+        }
+        walkForwardEvaluated += Number(walkForward.summary?.evaluated ?? 0);
+        walkForwardPassed += Number(walkForward.summary?.passed ?? 0);
+        walkForwardRejected += Number(walkForward.summary?.rejected ?? 0);
+        walkForwardWarning = walkForward.warning ?? walkForwardWarning;
+        walkForwardMessage = walkForward.message ?? walkForwardMessage;
+        walkForwardHasMore = walkForward.hasMore === true;
+        if (walkForwardBatch >= 10 && walkForwardHasMore) throw new Error('WALK-FORWARD 배치 안전 한도에 도달했습니다.');
       }
 
-      const walkForwardSummary = walkForward.summary;
-      if (!walkForwardSummary || Number(walkForwardSummary.passed ?? 0) === 0) {
+      if (walkForwardPassed === 0) {
         await loadStatus(id);
         setMessage(
           'WALK-FORWARD 검증이 완료되었지만 통과 후보가 없습니다. 독립 TEST는 실행하지 않았습니다.\n' +
-          `평가 ${walkForwardSummary.evaluated ?? 0}개 · 통과 0개 · 탈락 ${walkForwardSummary.rejected ?? 0}개\n` +
-          (walkForward.warning ?? '기존 검증 기준을 유지합니다.')
+          `평가 ${walkForwardEvaluated}개 · 통과 0개 · 탈락 ${walkForwardRejected}개\n` +
+          (walkForwardWarning || '기존 검증 기준을 유지합니다.')
         );
         return;
       }
 
       setMessage(
         '2/2 WALK-FORWARD 통과 후보의 독립 TEST를 진행합니다.\n' +
-        (walkForward.message ?? '') +
-        (walkForwardSummary
-          ? `\nWALK-FORWARD 평가 ${walkForwardSummary.evaluated ?? 0}개 · 통과 ${walkForwardSummary.passed ?? 0}개 · 탈락 ${walkForwardSummary.rejected ?? 0}개`
-          : '')
+        walkForwardMessage +
+        `\nWALK-FORWARD 평가 ${walkForwardEvaluated}개 · 통과 ${walkForwardPassed}개 · 탈락 ${walkForwardRejected}개`
       );
 
       let batch = 0;
@@ -618,6 +648,7 @@ export default function AIResearchPage() {
     GENERATED: '생성됨',
     GENERATE: '전략 생성',
     EVALUATE: '전략 평가',
+    FINAL_VALIDATION: '최종 검증',
     INITIALIZE: '초기화',
     NOT_STARTED: '시작 전',
   };
