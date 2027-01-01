@@ -822,6 +822,16 @@ export async function POST(request: NextRequest) {
             AND e.evaluation_stage = 'VALIDATION'
             AND e.passed = TRUE
         )
+        AND (
+          ${!requiresWalkForward}
+          OR EXISTS (
+            SELECT 1 FROM ai_strategy_evaluations w
+            WHERE w.candidate_id = c.id
+              AND w.dataset_role = 'VALIDATION'
+              AND w.evaluation_stage = 'WALK_FORWARD'
+              AND w.passed = TRUE
+          )
+        )
         AND NOT EXISTS (
           SELECT 1 FROM ai_strategy_evaluations t
           WHERE t.candidate_id = c.id
