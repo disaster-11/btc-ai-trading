@@ -121,7 +121,7 @@ async function getModelOrder(cycleId: string): Promise<string[]> {
     .filter((model) => allowed.has(model));
   const uniqueModels = [...new Set(models)];
 
-  let preferred: string | null = null;
+  let preferred: string | null = 'gemini-3.5-flash-lite';
   try {
     const sql = getDatabase();
     const rows = await sql`
