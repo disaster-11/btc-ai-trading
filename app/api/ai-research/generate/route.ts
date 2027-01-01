@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
 const MAX_CANDIDATES = 48;
-const MAX_GENERATION = 6;
+const MAX_GENERATION = 2_000_000_000;
 
 type ResearchCycle = {
   id: string;
