@@ -281,13 +281,34 @@ export async function POST(request: NextRequest) {
       results.push({ candidateId, strategyName: candidate.strategy_name, targetRegime: strategy.targetRegime, passed, totalTrades, meanReturnPct, profitFactor, worstDrawdownPct, profitableFolds, adequateFolds, rejectionReason, folds: foldResults });
     }
 
+    const remainingRows = await sql`
+      SELECT COUNT(*)::int AS count
+      FROM ai_strategy_candidates c
+      WHERE c.cycle_id = ${cycleId}
+        AND c.status = 'PASSED'
+        AND EXISTS (
+          SELECT 1 FROM ai_strategy_evaluations v
+          WHERE v.candidate_id = c.id
+            AND v.dataset_role = 'VALIDATION'
+            AND v.evaluation_stage = 'VALIDATION'
+            AND v.passed = TRUE
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ai_strategy_evaluations w
+          WHERE w.candidate_id = c.id
+            AND w.dataset_role = 'VALIDATION'
+            AND w.evaluation_stage = 'WALK_FORWARD'
+        )
+    `;
+    const hasMore = Number(remainingRows[0]?.count ?? 0) > 0;
+
     return NextResponse.json({
       success: true,
-      message: 'WALK-FORWARD 시간순 구간 검증이 완료되었습니다. 마지막 20% 데이터는 독립 TEST용으로 제외했습니다.',
+      message: hasMore ? 'WALK-FORWARD 일부 묶음 평가가 완료되었습니다.' : 'WALK-FORWARD 시간순 구간 검증이 완료되었습니다. 마지막 20% 데이터는 독립 TEST용으로 제외했습니다.',
       cycleId,
       dataInfo: { totalCandles: candles.length, developmentCandles: developmentEnd, reservedHoldoutCandles: candles.length - developmentEnd, foldCount: FOLD_COUNT, foldSize },
       summary: { evaluated: results.length, passed: results.filter((item) => item.passed === true).length, rejected: results.filter((item) => item.passed === false).length },
-      hasMore: false,
+      hasMore,
       results,
       warning: '고정된 전략을 시간순 구간에서 반복 평가하는 안정성 검사입니다. 각 구간별 재최적화를 수행하는 별도 파라미터 학습은 하지 않습니다.',
     });
