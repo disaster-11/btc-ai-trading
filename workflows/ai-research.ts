@@ -154,12 +154,20 @@ function getTransientRetrySeconds(result: OrchestratorResult): number | null {
   return null;
 }
 
+function isDuplicateGenerationExhaustion(message: string | null): boolean {
+  return Boolean(message?.includes('검증 및 중복 검사를 통과한 전략 후보가 없습니다.'));
+}
+
 export async function runAIResearchInBackground(cycleId: number, origin: string) {
   'use workflow';
 
   console.log('[research-workflow] Started durable research', { cycleId });
 
   let consecutiveTransportFailures = 0;
+  let duplicateGenerationRetryCount = 0;
+  let bypassPausedGateOnce = false;
+  const maxDuplicateGenerationRetries = 2;
+
   for (let iteration = 0; iteration < 1200; iteration += 1) {
     let state = await readResearchRunState(cycleId);
 
@@ -183,7 +191,12 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
       // cooldown that is ready to retry. A null lock means manual pause or
       // a non-retryable error and must remain stopped.
       if (!state.lockedUntil) {
-        return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: state.lastError });
+        if (bypassPausedGateOnce) {
+          // The previous iteration already waited and explicitly scheduled a bounded retry.
+          bypassPausedGateOnce = false;
+        } else {
+          return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: state.lastError });
+        }
       }
     }
 
@@ -211,7 +224,23 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
       }
 
       if (state?.status === 'PAUSED') {
-        return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: state.lastError ?? result.data.error });
+        const pauseReason = state.lastError ?? (typeof result.data.error === 'string' ? result.data.error : null);
+        if (
+          isDuplicateGenerationExhaustion(pauseReason) &&
+          duplicateGenerationRetryCount < maxDuplicateGenerationRetries
+        ) {
+          duplicateGenerationRetryCount += 1;
+          bypassPausedGateOnce = true;
+          console.warn('[research-workflow] No novel candidate was accepted; retrying generation with persisted duplicate diagnostics.', {
+            cycleId,
+            retry: duplicateGenerationRetryCount,
+            maxRetries: maxDuplicateGenerationRetries,
+          });
+          await sleep('30s');
+          continue;
+        }
+
+        return await finishWithStatus(cycleId, { status: 'PAUSED', cycleId, error: pauseReason });
       }
 
       const retrySeconds = getTransientRetrySeconds(result);
@@ -240,6 +269,9 @@ export async function runAIResearchInBackground(cycleId: number, origin: string)
     }
 
     consecutiveTransportFailures = 0;
+    // A successful orchestration step proves the candidate-generation retry recovered.
+    duplicateGenerationRetryCount = 0;
+    bypassPausedGateOnce = false;
 
     if (result.data.status === 'COMPLETED') {
       return await finishWithStatus(cycleId, { status: 'COMPLETED', cycleId });
