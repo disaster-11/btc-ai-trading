@@ -555,7 +555,6 @@ export async function POST(request: NextRequest) {
     const targetCandidatesPerGeneration =
       Number.isInteger(configuredCandidateCount) &&
       configuredCandidateCount >= REGIME_TARGET_SCHEDULE.length &&
-      configuredCandidateCount <= MAX_CANDIDATES &&
       configuredCandidateCount <= MAX_CANDIDATES
         ? configuredCandidateCount
         : 8;
