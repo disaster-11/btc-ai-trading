@@ -212,6 +212,7 @@ export async function POST(request: NextRequest) {
       configuredCandidateCount <= 48
         ? configuredCandidateCount
         : DEFAULT_CANDIDATES_PER_GENERATION;
+    const continuousResearch = cycleConfig.continuousResearch === true;
 
     if (
       cycle.instrument !== 'BTC-USDT' ||
@@ -356,7 +357,7 @@ export async function POST(request: NextRequest) {
       !Number.isInteger(maxGenerations) ||
       generation < 1 ||
       maxGenerations < 1 ||
-      maxGenerations > MAX_GENERATIONS ||
+      maxGenerations > 2_000_000_000 ||
       generation > maxGenerations
     ) {
       throw new Error(
@@ -570,6 +571,52 @@ export async function POST(request: NextRequest) {
         nextStep: 'GENERATE',
         generationReviewStatus,
         status: 'RUNNING',
+      });
+    }
+
+    if (continuousResearch) {
+      const nextGeneration = generation + 1;
+      await sql`
+        UPDATE ai_research_runs
+        SET
+          status = 'RUNNING',
+          current_generation = ${nextGeneration},
+          max_generations = ${nextGeneration},
+          current_step = 'GENERATE',
+          completed_at = NULL,
+          last_error = NULL,
+          provider_error = NULL,
+          last_heartbeat_at = NOW(),
+          locked_until = NULL,
+          updated_at = NOW()
+        WHERE cycle_id = ${cycleId}
+      `;
+      await sql`
+        UPDATE ai_research_cycles
+        SET
+          status = 'RUNNING',
+          completed_at = NULL,
+          total_candidates = (
+            SELECT COUNT(*)::int FROM ai_strategy_candidates WHERE cycle_id = ${cycleId}
+          ),
+          completed_candidates = (
+            SELECT COUNT(*)::int FROM ai_strategy_candidates
+            WHERE cycle_id = ${cycleId} AND status IN ('PASSED', 'REJECTED')
+          )
+        WHERE id = ${cycleId}
+      `;
+      lockAcquired = false;
+      return response({
+        success: true,
+        message: `${generation}세대 연구 완료. 지속 연구 모드로 ${nextGeneration}세대를 시작합니다.`,
+        cycleId,
+        completedGeneration: generation,
+        currentGeneration: nextGeneration,
+        maxGenerations: nextGeneration,
+        nextStep: 'GENERATE',
+        status: 'RUNNING',
+        continuousResearch: true,
+        generationReviewStatus,
       });
     }
 
