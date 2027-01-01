@@ -160,7 +160,8 @@ export async function POST(request: NextRequest) {
     const hasActiveCooldown = Boolean(
       persistedRun?.locked_until && new Date(persistedRun.locked_until).getTime() > Date.now()
     );
-    const needsFreshWorkflow = isPersistentlyPaused && !hasActiveCooldown;
+    const userRequestedPause = String(persistedRun?.last_error ?? '')
+      .startsWith('사용자가 백그라운드 연구를 일시 중지했습니다');
 
     const existing = await sql`
       SELECT workflow_run_id, status
@@ -169,12 +170,10 @@ export async function POST(request: NextRequest) {
       LIMIT 1
     `;
 
-    // The durable workflow provider can briefly report an old run as
-    // pending/running after our database run has already reached a terminal
-    // pause. The persisted ai_research_runs row is authoritative: never tell
-    // the UI that research is active when that row is PAUSED without a
-    // future cooldown timestamp.
-    if (existing.length > 0 && !needsFreshWorkflow) {
+    // A live durable workflow now owns recoverable PAUSED states and will
+    // retry them itself. Reuse it instead of spawning a competing worker.
+    // Only an explicit user cancellation should force a fresh workflow.
+    if (existing.length > 0 && !userRequestedPause) {
       try {
         const existingRun = getRun(String(existing[0].workflow_run_id));
         const existingStatus = await existingRun.status;
@@ -193,6 +192,8 @@ export async function POST(request: NextRequest) {
         console.warn('Could not inspect previous workflow run; starting a new run.', error);
       }
     }
+
+    const needsFreshWorkflow = userRequestedPause || (isPersistentlyPaused && !hasActiveCooldown);
 
     // Final server-side safety gate. This reads internal state only and never calls Gemini.
     const preflight = await getGeminiResearchPreflight(cycleId, preferredModel);
