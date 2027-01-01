@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
       `;
       providerErrorColumnReady = true;
     }
-    const [cycleRows, runRows, candidateRows, evaluationRows] =
+    const [cycleRows, runRows, candidateRows, evaluationRows, backgroundRows] =
       await Promise.all([
         sql`
           SELECT
@@ -68,6 +68,13 @@ export async function GET(request: NextRequest) {
           FROM ai_strategy_candidates
           WHERE cycle_id = ${cycleId}
           GROUP BY status
+        `,
+
+        sql`
+          SELECT status, workflow_run_id, updated_at
+          FROM ai_research_background_runs
+          WHERE cycle_id = ${String(cycleId)}
+          LIMIT 1
         `,
 
         sql`
@@ -173,6 +180,7 @@ export async function GET(request: NextRequest) {
     }
 
     const run = runRows[0] ?? null;
+    const backgroundRun = backgroundRows[0] ?? null;
     const requestLimit = await getGeminiRequestLimit(String(cycleId));
     const cooldowns = await getGeminiModelCooldowns(String(cycleId));
     const storedRunError = typeof run?.last_error === 'string' ? run.last_error : '';
@@ -209,6 +217,7 @@ export async function GET(request: NextRequest) {
           : String(cycleRows[0].status),
       },
       run,
+      backgroundRun,
       providerStatus,
       progress: {
         currentGeneration: run?.current_generation ?? 0,
