@@ -549,11 +549,22 @@ export async function POST(request: NextRequest) {
         AND generation = ${generation}
     `;
 
+    const config =
+      isRecord(cycle.research_config) ? cycle.research_config : {};
+    const configuredCandidateCount = Number(config.candidateCount ?? 6);
+    const targetCandidatesPerGeneration =
+      Number.isInteger(configuredCandidateCount) &&
+      configuredCandidateCount >= REGIME_TARGET_SCHEDULE.length &&
+      configuredCandidateCount <= MAX_CANDIDATES &&
+      configuredCandidateCount % REGIME_TARGET_SCHEDULE.length === 0
+        ? configuredCandidateCount
+        : 6;
+
     const existingGenerationCount = existingGenerationRows.length;
-    if (existingGenerationCount >= MAX_CANDIDATES) {
+    if (existingGenerationCount >= targetCandidatesPerGeneration) {
       return jsonResponse({
         success: true,
-        message: `${generation}세대 목표 후보 수가 이미 충족되었습니다.`,
+        message: `${generation}세대 목표 후보 수(${targetCandidatesPerGeneration}개)가 이미 충족되었습니다.`,
         cycleId,
         generation,
         requestedCount: 0,
@@ -562,11 +573,10 @@ export async function POST(request: NextRequest) {
         status: 'RUNNING',
       });
     }
-    const config =
-      isRecord(cycle.research_config) ? cycle.research_config : {};
 
-    // One complete Gemini batch covers all six trend/volatility combinations.
-    const candidateCount = MAX_CANDIDATES - existingGenerationCount;
+    // Respect the candidate count stored when the research cycle was created.
+    // The standard cycle config is six candidates per generation: one per regime.
+    const candidateCount = targetCandidatesPerGeneration - existingGenerationCount;
 
     let parents: ParentCandidate[] = [];
 
@@ -762,7 +772,7 @@ export async function POST(request: NextRequest) {
 
     // Each generation targets five candidates in each of the six regimes.
     // Preserve already-saved slots, but allow multiple candidates per regime.
-    const regimeQuota = MAX_CANDIDATES / REGIME_TARGET_SCHEDULE.length;
+    const regimeQuota = targetCandidatesPerGeneration / REGIME_TARGET_SCHEDULE.length;
     const existingRegimeCounts = new Map<string, number>();
     for (const row of existingGenerationRows) {
       const target = isRecord(row.target_regime) ? row.target_regime : {};
@@ -770,7 +780,7 @@ export async function POST(request: NextRequest) {
       existingRegimeCounts.set(key, (existingRegimeCounts.get(key) ?? 0) + 1);
     }
     const expectedRegimeTargets: Array<{ trend: string; volatility: string }> = [];
-    const scheduledTargets = getGenerationRegimeTargets(generation, MAX_CANDIDATES);
+    const scheduledTargets = getGenerationRegimeTargets(generation, targetCandidatesPerGeneration);
     const scheduledSeen = new Map<string, number>();
     for (const target of scheduledTargets) {
       const key = `${target.trend}|${target.volatility}`;
@@ -928,9 +938,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const finishReasons = extracted.diagnostic.candidates
+      .map((candidate) => candidate.finishReason)
+      .filter((reason): reason is string => Boolean(reason));
+    const wasTruncated = finishReasons.includes('MAX_TOKENS');
     const generatedJson = extractJson(extracted.text);
     if (!generatedJson) {
-      throw new Error('Gemini 전략 생성 결과가 올바른 JSON 형식이 아닙니다.');
+      const reason = wasTruncated
+        ? 'Gemini 출력이 MAX_TOKENS 제한으로 잘렸습니다.'
+        : 'Gemini 응답에 완전한 JSON 객체가 없습니다.';
+      throw new Error(
+        `${reason} 자동 재시도 대상입니다. 모델 응답 진단: ${JSON.stringify(extracted.diagnostic).slice(0, 900)}`,
+      );
     }
 
     const generatedPayload: unknown = JSON.parse(generatedJson);
@@ -1091,7 +1110,7 @@ export async function POST(request: NextRequest) {
         specVersion: strategy.specVersion,
         generationSource: 'GEMINI',
         generationModel: geminiResponse.model,
-        generationPromptVersion: 9,
+        generationPromptVersion: 10,
         description: strategy.description,
         direction: strategy.direction,
         timeframe: strategy.timeframe,
