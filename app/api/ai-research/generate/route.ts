@@ -487,7 +487,7 @@ export async function POST(request: NextRequest) {
       generationValue > MAX_GENERATION
     ) {
       return jsonResponse(
-        { success: false, error: '세대는 1~5 사이의 정수여야 합니다.' },
+        { success: false, error: '세대는 1~6 사이의 정수여야 합니다.' },
         400,
       );
     }
@@ -579,6 +579,11 @@ export async function POST(request: NextRequest) {
     // Respect the candidate count stored when the research cycle was created.
     // The standard cycle config is six candidates per generation: one per regime.
     const candidateCount = targetCandidatesPerGeneration - existingGenerationCount;
+    // Ask for alternatives rather than exactly one model proposal per empty slot.
+    // Initial batches get two alternatives per regime; partial/remainder batches
+    // get three, so duplicate or malformed proposals do not strand the cycle.
+    const proposalMultiplier = candidateCount === targetCandidatesPerGeneration ? 2 : 3;
+    const requestedCandidateCount = Math.min(MAX_CANDIDATES, candidateCount * proposalMultiplier);
 
     let parents: ParentCandidate[] = [];
 
@@ -758,18 +763,24 @@ export async function POST(request: NextRequest) {
     `;
 
     const seenFingerprints = new Set<string>();
+    const fingerprintOwners = new Map<string, string>();
     const seenNames = new Set<string>();
 
     for (const row of existingRows) {
       const parameters = isRecord(row.parameters) ? row.parameters : {};
+      const strategyName = String(row.strategy_name).trim();
 
-      seenNames.add(String(row.strategy_name).trim().toLowerCase());
+      seenNames.add(strategyName.toLowerCase());
 
-      seenFingerprints.add(stableStringify({
+      const fingerprint = stableStringify({
         direction: parameters.direction,
         targetRegime: parameters.targetRegime ?? null,
         entry: normalizeEntryStructure(row.entry_rules),
-      }));
+      });
+      seenFingerprints.add(fingerprint);
+      if (!fingerprintOwners.has(fingerprint)) {
+        fingerprintOwners.set(fingerprint, strategyName);
+      }
     }
 
     // Across six generations, eight candidates per generation yield eight candidates per regime.
@@ -794,6 +805,12 @@ export async function POST(request: NextRequest) {
     }
     if (expectedRegimeTargets.length !== candidateCount) {
       throw new Error('세대별 레짐 후보 슬롯 계산이 일치하지 않습니다. 기존 후보의 targetRegime 분포를 확인해 주세요.');
+    }
+    const proposalRegimeTargets = expectedRegimeTargets.flatMap((target) =>
+      Array.from({ length: proposalMultiplier }, () => target),
+    );
+    if (proposalRegimeTargets.length !== requestedCandidateCount) {
+      throw new Error('대체 후보 요청 수와 목표 레짐 슬롯 수가 일치하지 않습니다.');
     }
     // Preserve evidence from every prior candidate, not only TRAIN-passing parents.
     // This prevents a successful candidate in one regime from hiding failure data
@@ -925,7 +942,7 @@ export async function POST(request: NextRequest) {
 직전 시도는 Gemini 응답 또는 후보 검증 단계에서 실패했다.
 오류 진단: ${previousGenerationError}
 이번 요청에서는 위 오류를 반복하지 말고 반드시 수정하라.
-최상위 JSON 객체의 키는 정확히 "candidates"여야 하며, 값은 정확히 ${candidateCount}개 항목을 가진 배열이어야 한다.
+최상위 JSON 객체의 키는 정확히 "candidates"여야 하며, 값은 정확히 ${requestedCandidateCount}개 항목을 가진 배열이어야 한다.
 각 배열 항목은 유효한 StrategySpec 객체이거나 {"strategy": StrategySpec} 형식이어야 한다.
 기존 후보와 이름만 바꾼 중복 전략을 제안하지 말고, 요구된 targetRegime 슬롯과 필수 StrategySpec 필드를 모두 충족하라.
 검증 기준을 낮추거나 필드를 생략하지 말고, 실패 원인을 반영해 새로운 가설을 설계하라.
@@ -934,9 +951,9 @@ export async function POST(request: NextRequest) {
 
     const generationPrompt = buildSystemInstruction(
       cycle.timeframe,
-      candidateCount,
+      requestedCandidateCount,
       generation,
-      expectedRegimeTargets.map((target) => ({ trend: target.trend, volatility: target.volatility })),
+      proposalRegimeTargets.map((target) => ({ trend: target.trend, volatility: target.volatility })),
       parents,
       existingRows,
       reviewGuidance,
@@ -992,9 +1009,9 @@ export async function POST(request: NextRequest) {
     }
 
     const generatedCandidates = generatedPayload.candidates;
-    if (generatedCandidates.length !== candidateCount) {
+    if (generatedCandidates.length !== requestedCandidateCount) {
       throw new Error(
-        `Gemini가 후보 ${generatedCandidates.length}개를 반환했습니다. 정확히 ${candidateCount}개가 필요합니다.`,
+        `Gemini가 후보 ${generatedCandidates.length}개를 반환했습니다. 정확히 ${requestedCandidateCount}개가 필요합니다.`,
       );
     }
 
@@ -1002,6 +1019,9 @@ export async function POST(request: NextRequest) {
       cycleId,
       generation,
       model: geminiResponse.model,
+      requestedCandidateCount,
+      targetSlotCount: candidateCount,
+      proposalMultiplier,
       candidateCount: generatedCandidates.length,
     });
 
@@ -1025,7 +1045,7 @@ export async function POST(request: NextRequest) {
       index++
     ) {
       attemptedCount += 1;
-      const expectedTargetRegime = expectedRegimeTargets[index];
+      const expectedTargetRegime = proposalRegimeTargets[index];
       const rawItem = generatedCandidates[index];
 
       let rawStrategy: unknown = rawItem;
@@ -1128,20 +1148,36 @@ export async function POST(request: NextRequest) {
 
       const normalizedName = strategy.name.trim().toLowerCase();
 
-      if (seenNames.has(normalizedName)) continue;
+      if (seenNames.has(normalizedName)) {
+        rejectedCandidates.push({
+          index: index + 1,
+          errors: [`전략 이름이 기존 후보와 중복됩니다: "${strategy.name}". 이름만 바꾸지 말고 진입 가설 자체를 바꿔야 합니다.`],
+        });
+        continue;
+      }
 
       const fingerprint = strategyFingerprint(strategy);
+      const duplicateOwner = fingerprintOwners.get(fingerprint);
 
-      if (seenFingerprints.has(fingerprint)) continue;
+      if (seenFingerprints.has(fingerprint)) {
+        rejectedCandidates.push({
+          index: index + 1,
+          errors: [
+            `진입 구조가 기존 전략 "${duplicateOwner ?? '기존 후보'}"와 중복됩니다. targetRegime·direction·entry 구조가 다른 새로운 시장 가설을 설계해야 합니다.`,
+          ],
+        });
+        continue;
+      }
 
       seenNames.add(normalizedName);
       seenFingerprints.add(fingerprint);
+      fingerprintOwners.set(fingerprint, strategy.name);
 
       const parameters = {
         specVersion: strategy.specVersion,
         generationSource: 'GEMINI',
         generationModel: geminiResponse.model,
-        generationPromptVersion: 10,
+        generationPromptVersion: 11,
         description: strategy.description,
         direction: strategy.direction,
         timeframe: strategy.timeframe,
@@ -1213,6 +1249,8 @@ export async function POST(request: NextRequest) {
           error: '검증 및 중복 검사를 통과한 전략 후보가 없습니다.',
           cycleId,
           generation,
+          requestedCount: requestedCandidateCount,
+          targetSlotCount: candidateCount,
           generatedCount: generatedCandidates.length,
           attemptedCount,
           savedCount: 0,
@@ -1227,8 +1265,9 @@ export async function POST(request: NextRequest) {
       message: `${generation}세대 전략 후보 생성 및 저장이 완료되었습니다.`,
       cycleId,
       generation,
-      requestedCount: candidateCount,
-      generatedCount: savedCandidates.length,
+      requestedCount: requestedCandidateCount,
+      targetSlotCount: candidateCount,
+      generatedCount: generatedCandidates.length,
       attemptedCount,
       savedCount: savedCandidates.length,
       rejectedCount: rejectedCandidates.length,
