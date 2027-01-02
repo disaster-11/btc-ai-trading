@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
+import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
+import { REGIME_CLASSIFIER_MARKER, STRATEGY_BACKTEST_CONFIG, STRATEGY_EVALUATION_CONFIG_VERSION, createStrategyEvaluationConfig } from '../../../../lib/strategy-evaluation-config';
+import { verifyResearchDatasetSnapshot } from '../../../../lib/research-data-readiness';
 import { validateStrategySpec, type StrategySpec } from '../../../../lib/strategy-spec';
 import { runStrategyBacktest } from '../../../../lib/strategy-backtest-engine';
 import { parseStrategyCandleRow, type StrategyCandleSnapshot } from '../../../../lib/strategy-market-data';
@@ -14,7 +17,6 @@ const MAX_CANDLES = 100000;
 const FOLD_COUNT = 4;
 const MIN_TRADES_PER_FOLD = 5;
 const MIN_TOTAL_TRADES = 30;
-const BACKTEST_CONFIG = { initialCapital: 10000, feeRatePct: 0.05, slippagePct: 0.02 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -52,6 +54,12 @@ async function loadCandles(sql: ReturnType<typeof getDatabase>, timeframe: strin
       ON i.instrument = c.instrument AND i.timeframe = c.timeframe AND i.candle_time = c.candle_time
     WHERE c.instrument = 'BTC-USDT' AND c.timeframe = ${timeframe} AND c.confirmed = TRUE
       AND (${latestCandleTime ?? null}::bigint IS NULL OR c.candle_time <= ${latestCandleTime ?? null})
+      AND EXISTS (
+        SELECT 1 FROM market_regimes r
+        WHERE r.instrument = c.instrument AND r.timeframe = c.timeframe
+          AND r.candle_time = c.candle_time
+          AND r.reasons @> ${JSON.stringify([REGIME_CLASSIFIER_MARKER])}::jsonb
+      )
   `;
   const total = Number(countRows[0]?.total ?? 0);
   if (!Number.isSafeInteger(total) || total < 400 || total > MAX_CANDLES) {
@@ -102,9 +110,16 @@ export async function POST(request: NextRequest) {
     const researchConfig = isRecord(cycle.research_config) ? cycle.research_config : {};
     const dataSnapshot = isRecord(researchConfig.dataSnapshot) ? researchConfig.dataSnapshot : {};
     const snapshotLatestCandleTime = Number(dataSnapshot.latestCandleTime);
-    const requiresSnapshot = Number(researchConfig.researchArchitectureVersion ?? 1) >= 2;
-    if (requiresSnapshot && (!Number.isSafeInteger(snapshotLatestCandleTime) || snapshotLatestCandleTime <= 0)) {
+    const architectureVersion = Number(researchConfig.researchArchitectureVersion ?? 1);
+    if (architectureVersion < 8 || researchConfig.regimeClassifierVersion !== REGIME_CLASSIFIER_VERSION) {
+      return NextResponse.json({ success: false, error: '이전 연구 아키텍처 또는 레짐 분류기 버전의 사이클은 현재 WALK-FORWARD 파이프라인에서 사용할 수 없습니다. 새 데이터 스냅샷으로 연구 사이클을 생성하세요.' }, { status: 409 });
+    }
+    if (!Number.isSafeInteger(snapshotLatestCandleTime) || snapshotLatestCandleTime <= 0) {
       return NextResponse.json({ success: false, error: '연구 데이터 스냅샷이 없어 WALK-FORWARD를 실행할 수 없습니다.' }, { status: 422 });
+    }
+    const snapshotCheck = await verifyResearchDatasetSnapshot(sql, String(cycle.instrument), String(cycle.timeframe), dataSnapshot);
+    if (!snapshotCheck.valid) {
+      return NextResponse.json({ success: false, error: snapshotCheck.reason ?? '연구 데이터 스냅샷 검증에 실패했습니다.' }, { status: 409 });
     }
     if (cycle.instrument !== 'BTC-USDT' || !['1H', '4H', '1D'].includes(String(cycle.timeframe))) {
       return NextResponse.json({ success: false, error: '지원하지 않는 연구 대상입니다.' }, { status: 400 });
@@ -116,30 +131,56 @@ export async function POST(request: NextRequest) {
     const candidates = await sql`
       SELECT c.id, c.strategy_name, c.strategy_type, c.hypothesis, c.parameters, c.entry_rules, c.exit_rules
       FROM ai_strategy_candidates c
-      WHERE c.cycle_id = ${cycleId} AND c.status = 'PASSED'
+      WHERE c.cycle_id = ${cycleId} AND c.status = 'TESTING'
         AND EXISTS (
           SELECT 1 FROM ai_strategy_evaluations e
           WHERE e.candidate_id = c.id AND e.dataset_role = 'VALIDATION'
-            AND e.evaluation_stage = 'VALIDATION' AND e.passed = TRUE
+            AND e.evaluation_stage = 'VALIDATION'
+             AND e.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+             AND e.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
+             AND e.passed = TRUE
         )
         AND NOT EXISTS (
           SELECT 1 FROM ai_strategy_evaluations w
           WHERE w.candidate_id = c.id AND w.dataset_role = 'VALIDATION'
             AND w.evaluation_stage = 'WALK_FORWARD'
+            AND w.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+            AND w.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
         )
       ORDER BY c.id ASC LIMIT 10
     ` as Array<Record<string, unknown>>;
     if (candidates.length === 0) {
+      await sql`
+        UPDATE ai_strategy_candidates c
+        SET status = 'REJECTED', rejection_reason = w.rejection_reason, updated_at = NOW()
+        FROM ai_strategy_evaluations w
+        WHERE c.cycle_id = ${cycleId} AND c.status = 'TESTING'
+          AND w.candidate_id = c.id
+          AND w.evaluation_stage = 'WALK_FORWARD' AND w.dataset_role = 'VALIDATION'
+          AND w.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+          AND w.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
+          AND w.passed = FALSE
+      `;
       const eligibilityRows = await sql`
         SELECT
-          COUNT(*) FILTER (WHERE c.status = 'PASSED')::int AS trainPassedCandidates,
           COUNT(*) FILTER (
-            WHERE c.status = 'PASSED'
-              AND EXISTS (
+            WHERE EXISTS (
+              SELECT 1 FROM ai_strategy_evaluations t
+              WHERE t.candidate_id = c.id AND t.dataset_role = 'TRAIN'
+                AND t.evaluation_stage = 'TRAINING'
+                AND t.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+                AND t.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
+                AND t.passed = TRUE
+            )
+          )::int AS trainPassedCandidates,
+          COUNT(*) FILTER (
+            WHERE EXISTS (
                 SELECT 1 FROM ai_strategy_evaluations v
                 WHERE v.candidate_id = c.id
                   AND v.evaluation_stage = 'VALIDATION'
                   AND v.dataset_role = 'VALIDATION'
+                  AND v.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+                  AND v.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
                   AND v.passed = TRUE
               )
           )::int AS validationPassedCandidates,
@@ -149,6 +190,8 @@ export async function POST(request: NextRequest) {
               WHERE w.candidate_id = c.id
                 AND w.evaluation_stage = 'WALK_FORWARD'
                 AND w.dataset_role = 'VALIDATION'
+                AND w.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+                AND w.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
             )
           )::int AS alreadyWalkForwardEvaluated
         FROM ai_strategy_candidates c
@@ -156,21 +199,40 @@ export async function POST(request: NextRequest) {
       `;
       const existingRows = await sql`
         SELECT
-          e.candidate_id AS "candidateId",
+          c.id AS "candidateId",
           c.strategy_name AS "strategyName",
           e.total_return_pct AS "totalReturnPct",
           e.max_drawdown_pct AS "worstDrawdownPct",
           e.profit_factor AS "profitFactor",
           e.total_trades AS "totalTrades",
-          e.passed,
-          e.rejection_reason AS "rejectionReason",
+          COALESCE(e.passed, FALSE) AS passed,
+          COALESCE(e.rejection_reason, c.rejection_reason) AS "rejectionReason",
           e.metrics
-        FROM ai_strategy_evaluations e
-        JOIN ai_strategy_candidates c ON c.id = e.candidate_id
+        FROM ai_strategy_candidates c
+        LEFT JOIN LATERAL (
+          SELECT id, total_return_pct, max_drawdown_pct, profit_factor,
+            total_trades, passed, rejection_reason, metrics
+          FROM ai_strategy_evaluations
+          WHERE candidate_id = c.id
+            AND evaluation_stage = 'WALK_FORWARD'
+            AND dataset_role = 'VALIDATION'
+            AND evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+            AND evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
+          ORDER BY created_at DESC, id DESC
+          LIMIT 1
+        ) e ON TRUE
         WHERE c.cycle_id = ${cycleId}
-          AND e.evaluation_stage = 'WALK_FORWARD'
-          AND e.dataset_role = 'VALIDATION'
-        ORDER BY e.candidate_id ASC
+          AND EXISTS (
+            SELECT 1 FROM ai_strategy_evaluations v
+            WHERE v.candidate_id = c.id
+              AND v.evaluation_stage = 'VALIDATION'
+              AND v.dataset_role = 'VALIDATION'
+              AND v.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+              AND v.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
+              AND v.passed = TRUE
+          )
+          AND (e.id IS NOT NULL OR c.status = 'REJECTED')
+        ORDER BY c.id ASC
       ` as Array<Record<string, unknown>>;
       const eligibility = eligibilityRows[0] ?? {};
       const validationPassed = Number(eligibility.validationPassedCandidates ?? 0);
@@ -185,6 +247,7 @@ export async function POST(request: NextRequest) {
         cycleId,
         hasMore: false,
         summary: { evaluated: existingRows.length, passed: existingPassed, rejected: existingRejected },
+        reusedExistingResults: true,
         eligibility: {
           trainPassedCandidates: Number(eligibility.trainPassedCandidates ?? 0),
           validationPassedCandidates: validationPassed,
@@ -194,7 +257,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const candles = await loadCandles(sql, String(cycle.timeframe), requiresSnapshot ? snapshotLatestCandleTime : undefined);
+    const candles = await loadCandles(sql, String(cycle.timeframe), snapshotLatestCandleTime);
     const developmentEnd = Math.floor(candles.length * 0.8);
     const foldSize = Math.floor(developmentEnd / FOLD_COUNT);
     if (foldSize < 50) return NextResponse.json({ success: false, error: '각 WALK-FORWARD 구간에 사용할 데이터가 부족합니다.' }, { status: 422 });
@@ -209,12 +272,14 @@ export async function POST(request: NextRequest) {
       const candidateId = String(candidate.id);
       const validation = validateStrategySpec(reconstructStrategy(candidate, String(cycle.timeframe)));
       if (!validation.valid || !validation.strategy || !validation.strategy.targetRegime) {
-        results.push({ candidateId, strategyName: candidate.strategy_name, passed: false, error: validation.errors.join(' ') || '목표 레짐이 없습니다.' });
+        const reason = validation.errors.join(' ') || '목표 레짐이 없습니다.';
+        await sql`UPDATE ai_strategy_candidates SET status = 'REJECTED', rejection_reason = ${reason}, updated_at = NOW() WHERE id = ${candidateId} AND status = 'TESTING'`;
+        results.push({ candidateId, strategyName: candidate.strategy_name, passed: false, error: reason });
         continue;
       }
       const strategy: StrategySpec = validation.strategy;
       const foldResults = folds.map((fold) => {
-        const result = runStrategyBacktest(strategy, fold.candles, BACKTEST_CONFIG);
+        const result = runStrategyBacktest(strategy, fold.candles, STRATEGY_BACKTEST_CONFIG);
         const grossProfit = result.trades.reduce((sum, trade) => sum + Math.max(0, trade.netPnl), 0);
         const grossLoss = result.trades.reduce((sum, trade) => sum + Math.max(0, -trade.netPnl), 0);
         return {
@@ -274,10 +339,13 @@ export async function POST(request: NextRequest) {
           ${meanReturnPct}, ${worstDrawdownPct}, ${totalTrades > 0 ? (totalWins / totalTrades) * 100 : 0},
           ${profitFactor}, ${totalTrades}, ${totalFees}, ${slippageCost}, ${passed}, ${rejectionReason},
           ${JSON.stringify({ foldCount: FOLD_COUNT, profitableFolds, adequateFolds, totalWins, totalLosses, meanReturnPct, worstDrawdownPct, foldResults })}::jsonb,
-          ${JSON.stringify({ ...BACKTEST_CONFIG, method: 'FIXED_STRATEGY_CHRONOLOGICAL_FOLDS_V1', reservedFinalHoldoutPct: 20, minimumTradesPerFold: MIN_TRADES_PER_FOLD, minimumTotalTrades: MIN_TOTAL_TRADES, regimeFilterApplied: true, targetRegime: strategy.targetRegime })}::jsonb,
+          ${JSON.stringify(createStrategyEvaluationConfig({ method: 'FIXED_STRATEGY_CHRONOLOGICAL_FOLDS_V2', reservedFinalHoldoutPct: 20, minimumTradesPerFold: MIN_TRADES_PER_FOLD, minimumTotalTrades: MIN_TOTAL_TRADES, regimeFilterApplied: true, targetRegime: strategy.targetRegime }))}::jsonb,
           NOW()
         )
       `;
+      if (!passed) {
+        await sql`UPDATE ai_strategy_candidates SET status = 'REJECTED', rejection_reason = ${rejectionReason}, updated_at = NOW() WHERE id = ${candidateId} AND status = 'TESTING'`;
+      }
       results.push({ candidateId, strategyName: candidate.strategy_name, targetRegime: strategy.targetRegime, passed, totalTrades, meanReturnPct, profitFactor, worstDrawdownPct, profitableFolds, adequateFolds, rejectionReason, folds: foldResults });
     }
 
@@ -285,12 +353,14 @@ export async function POST(request: NextRequest) {
       SELECT COUNT(*)::int AS count
       FROM ai_strategy_candidates c
       WHERE c.cycle_id = ${cycleId}
-        AND c.status = 'PASSED'
+        AND c.status = 'TESTING'
         AND EXISTS (
           SELECT 1 FROM ai_strategy_evaluations v
           WHERE v.candidate_id = c.id
             AND v.dataset_role = 'VALIDATION'
             AND v.evaluation_stage = 'VALIDATION'
+            AND v.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+            AND v.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
             AND v.passed = TRUE
         )
         AND NOT EXISTS (
@@ -298,6 +368,8 @@ export async function POST(request: NextRequest) {
           WHERE w.candidate_id = c.id
             AND w.dataset_role = 'VALIDATION'
             AND w.evaluation_stage = 'WALK_FORWARD'
+             AND w.evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+             AND w.evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
         )
     `;
     const hasMore = Number(remainingRows[0]?.count ?? 0) > 0;

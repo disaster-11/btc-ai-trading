@@ -178,6 +178,8 @@ function classifyRegimes(
       reasons.push('ATR 데이터 또는 과거 비교 데이터 부족');
     }
 
+    reasons.push(`classifier-version:${REGIME_CLASSIFIER_VERSION}`);
+
     records.push({
       instrument: 'BTC-USDT',
       timeframe,

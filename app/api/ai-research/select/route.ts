@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '@/lib/db';
+import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
+import { STRATEGY_EVALUATION_CONFIG_VERSION, isCurrentStrategyEvaluationConfig } from '../../../../lib/strategy-evaluation-config';
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
 export const dynamic = 'force-dynamic';
@@ -23,6 +25,7 @@ type TestEvaluation = {
   passed: boolean | null;
   rejection_reason: string | null;
   metrics: Record<string, unknown> | null;
+  evaluation_config: unknown;
 };
 
 function toNullableNumber(value: unknown): number | null {
@@ -37,7 +40,7 @@ function qualifies(row: TestEvaluation): boolean {
   const drawdown = toNullableNumber(row.max_drawdown_pct);
   const totalReturn = toNullableNumber(row.total_return_pct);
 
-  return row.candidate_status === 'PASSED' && row.passed === true &&
+  return row.candidate_status === 'PASSED' && row.passed === true && isCurrentStrategyEvaluationConfig(row.evaluation_config) &&
     trades !== null && trades >= MIN_TRADES &&
     profitFactor !== null && profitFactor >= MIN_PROFIT_FACTOR &&
     drawdown !== null && drawdown <= MAX_DRAWDOWN_PCT &&
@@ -45,7 +48,7 @@ function qualifies(row: TestEvaluation): boolean {
 }
 
 function presentResult(row: TestEvaluation) {
-  const hasTest = row.test_evaluation_id !== null;
+  const hasTest = row.test_evaluation_id !== null && isCurrentStrategyEvaluationConfig(row.evaluation_config);
   return {
     candidateId: row.candidate_id,
     strategyName: row.strategy_name,
@@ -54,13 +57,13 @@ function presentResult(row: TestEvaluation) {
     targetRegime: row.parameters && typeof row.parameters.targetRegime === 'object' ? row.parameters.targetRegime : null,
     allMarketMetrics: row.metrics && typeof row.metrics.allMarketMetrics === 'object' ? row.metrics.allMarketMetrics : null,
     testStatus: !hasTest ? 'NOT_TESTED' : qualifies(row) ? 'PASSED' : 'REJECTED',
-    totalReturnPct: toNullableNumber(row.total_return_pct),
-    maxDrawdownPct: toNullableNumber(row.max_drawdown_pct),
-    profitFactor: toNullableNumber(row.profit_factor),
-    totalTrades: toNullableNumber(row.total_trades),
-    passed: row.passed,
-    rejectionReason: row.rejection_reason,
-    metrics: row.metrics,
+    totalReturnPct: hasTest ? toNullableNumber(row.total_return_pct) : null,
+    maxDrawdownPct: hasTest ? toNullableNumber(row.max_drawdown_pct) : null,
+    profitFactor: hasTest ? toNullableNumber(row.profit_factor) : null,
+    totalTrades: hasTest ? toNullableNumber(row.total_trades) : null,
+    passed: hasTest ? row.passed : null,
+    rejectionReason: hasTest ? row.rejection_reason : null,
+    metrics: hasTest ? row.metrics : null,
   };
 }
 
@@ -103,11 +106,14 @@ export async function GET(request: NextRequest) {
           total_trades,
           passed,
           rejection_reason,
-          metrics
+          metrics,
+          evaluation_config
         FROM ai_strategy_evaluations
         WHERE candidate_id = c.id
           AND evaluation_stage = 'OUT_OF_SAMPLE'
           AND dataset_role = 'TEST'
+          AND evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+          AND evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
         ORDER BY created_at DESC, id DESC
         LIMIT 1
       ) e ON TRUE
@@ -115,7 +121,7 @@ export async function GET(request: NextRequest) {
       ORDER BY c.id ASC
     ` as TestEvaluation[];
 
-    const tested = rows.filter((row) => row.test_evaluation_id !== null);
+    const tested = rows.filter((row) => row.test_evaluation_id !== null && isCurrentStrategyEvaluationConfig(row.evaluation_config));
     const qualified = tested.filter(qualifies).sort((a, b) => {
       const pfDifference = (toNullableNumber(b.profit_factor) ?? -1) -
         (toNullableNumber(a.profit_factor) ?? -1);

@@ -91,7 +91,12 @@ async function analyzeCompletedCycle(cycleId: number, statusData: Record<string,
     return !/TEST/i.test(String(row.dataset_role ?? ''));
   });
   const reviews = Array.isArray(statusData.reviews) ? statusData.reviews.slice(-12) : [];
-  const candidates = statusData.candidates && typeof statusData.candidates === 'object' ? statusData.candidates : {};
+  const candidateStatus = statusData.candidates && typeof statusData.candidates === 'object'
+    ? statusData.candidates as Record<string, unknown>
+    : {};
+  // Candidate status is updated by final TEST, so only expose the total count to learning.
+  // TRAIN/VALIDATION evidence is supplied separately; TEST-derived PASSED/REJECTED counts stay hidden.
+  const candidates = { total: Number(candidateStatus.total ?? 0) };
   const cycle = statusData.cycle && typeof statusData.cycle === 'object' ? statusData.cycle : {};
   const run = statusData.run && typeof statusData.run === 'object' ? statusData.run : {};
 

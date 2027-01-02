@@ -2,6 +2,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
 import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
+import { REGIME_CLASSIFIER_MARKER, STRATEGY_BACKTEST_CONFIG, STRATEGY_EVALUATION_CONFIG_VERSION, STRATEGY_EVALUATION_THRESHOLDS, createStrategyEvaluationConfig, isCurrentStrategyEvaluationConfig } from '../../../../lib/strategy-evaluation-config';
+import { verifyResearchDatasetSnapshot } from '../../../../lib/research-data-readiness';
 import {
   validateStrategySpec,
   type StrategySpec,
@@ -22,15 +24,6 @@ const BATCH_SIZE = 5000;
 const MAX_CANDLES = 100000;
 const MAX_CANDIDATES = 10;
 const MAX_GENERATIONS = 6;
-
-const BACKTEST_CONFIG = {
-  initialCapital: 10000,
-  feeRatePct: 0.05,
-  slippagePct: 0.02,
-  // Four-bar cooldown reduces repeated entries and fee drag on 1H strategies.
-  entryCooldownBars: 4,
-  applyTargetRegimeFilter: true,
-};
 
 type CandidateRow = {
   id: string | number;
@@ -232,27 +225,27 @@ function evaluateMetrics(
     failures.push('Profit Factor를 확인할 수 없습니다.');
   }
 
-  if (totalTrades === null || totalTrades < 30) {
+  if (totalTrades === null || totalTrades < STRATEGY_EVALUATION_THRESHOLDS.minimumTrades) {
     failures.push('거래 표본이 30회 미만입니다.');
   }
 
   if (
     maxDrawdownPct !== null &&
-    Math.abs(maxDrawdownPct) > 25
+    Math.abs(maxDrawdownPct) > STRATEGY_EVALUATION_THRESHOLDS.maximumDrawdownPct
   ) {
     failures.push('최대 낙폭이 25%를 초과했습니다.');
   }
 
   if (
     profitFactor !== null &&
-    profitFactor < 1.2
+    profitFactor < STRATEGY_EVALUATION_THRESHOLDS.minimumProfitFactor
   ) {
     failures.push('Profit Factor가 1.2 미만입니다.');
   }
 
   if (
     totalReturnPct !== null &&
-    totalReturnPct <= 0
+    totalReturnPct <= STRATEGY_EVALUATION_THRESHOLDS.minimumReturnPctExclusive
   ) {
     failures.push('총수익률이 0 이하입니다.');
   }
@@ -271,7 +264,7 @@ function attachAllMarketMetrics(
   candles: StrategyCandleSnapshot[],
 ): void {
   const baseline = runStrategyBacktest(strategy, candles, {
-    ...BACKTEST_CONFIG,
+    ...STRATEGY_BACKTEST_CONFIG,
     applyTargetRegimeFilter: false,
   });
   if (!baseline.success) return;
@@ -305,6 +298,12 @@ async function loadCandles(
       AND c.timeframe = ${timeframe}
       AND c.confirmed = TRUE
       AND c.candle_time <= ${cutoff}
+      AND EXISTS (
+        SELECT 1 FROM market_regimes r
+        WHERE r.instrument = c.instrument AND r.timeframe = c.timeframe
+          AND r.candle_time = c.candle_time
+          AND r.reasons @> ${JSON.stringify([REGIME_CLASSIFIER_MARKER])}::jsonb
+      )
   `;
 
   const totalRecords = Number(countResult[0]?.total ?? 0);
@@ -351,10 +350,11 @@ async function loadCandles(
         ON c.instrument = i.instrument
         AND c.timeframe = i.timeframe
         AND c.candle_time = i.candle_time
-      LEFT JOIN market_regimes r
+      INNER JOIN market_regimes r
         ON r.instrument = c.instrument
         AND r.timeframe = c.timeframe
         AND r.candle_time = c.candle_time
+        AND r.reasons @> ${JSON.stringify([REGIME_CLASSIFIER_MARKER])}::jsonb
       WHERE c.instrument = ${instrument}
         AND c.timeframe = ${timeframe}
         AND c.confirmed = TRUE
@@ -411,15 +411,19 @@ async function loadExistingEvaluation(
       total_fees,
       slippage_cost,
       passed,
-      rejection_reason
+      rejection_reason,
+      evaluation_config
     FROM ai_strategy_evaluations
     WHERE candidate_id = ${candidateId}
       AND evaluation_stage = ${stage}
+      AND dataset_role = ${stage === 'TRAINING' ? 'TRAIN' : 'VALIDATION'}
+      AND evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
+      AND evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
     ORDER BY created_at DESC
     LIMIT 1
   `;
 
-  if (rows.length === 0) {
+  if (rows.length === 0 || !isCurrentStrategyEvaluationConfig(rows[0].evaluation_config)) {
     return null;
   }
 
@@ -488,12 +492,14 @@ async function saveEvaluation(
       ${outcome.passed},
       ${outcome.rejectionReason},
       ${JSON.stringify(outcome.metrics)}::jsonb,
-      ${JSON.stringify({
-        ...BACKTEST_CONFIG,
+      ${JSON.stringify(createStrategyEvaluationConfig({
         targetRegime: strategy.targetRegime ?? null,
         regimeFilterApplied: Boolean(strategy.targetRegime),
-        regimeClassifierVersion: REGIME_CLASSIFIER_VERSION,
-      })}::jsonb,
+        purpose: stage,
+        minimumTrades: STRATEGY_EVALUATION_THRESHOLDS.minimumTrades,
+        maximumDrawdownPct: STRATEGY_EVALUATION_THRESHOLDS.maximumDrawdownPct,
+        minimumProfitFactor: STRATEGY_EVALUATION_THRESHOLDS.minimumProfitFactor,
+      }))}::jsonb,
       NOW()
     )
   `;
@@ -569,9 +575,16 @@ export async function POST(request: NextRequest) {
     const researchConfig = isRecord(cycle.research_config) ? cycle.research_config : {};
     const dataSnapshot = isRecord(researchConfig.dataSnapshot) ? researchConfig.dataSnapshot : {};
     const snapshotLatestCandleTime = Number(dataSnapshot.latestCandleTime);
-    const requiresSnapshot = Number(researchConfig.researchArchitectureVersion ?? 1) >= 2;
-    if (requiresSnapshot && (!Number.isSafeInteger(snapshotLatestCandleTime) || snapshotLatestCandleTime <= 0)) {
+    const architectureVersion = Number(researchConfig.researchArchitectureVersion ?? 1);
+    if (architectureVersion < 8 || researchConfig.regimeClassifierVersion !== REGIME_CLASSIFIER_VERSION) {
+      return jsonResponse({ success: false, error: '이전 연구 아키텍처 또는 레짐 분류기 버전의 사이클은 새 평가 파이프라인에서 재사용할 수 없습니다. 현재 분류기로 데이터 준비를 완료하고 새 사이클을 생성하세요.' }, 409);
+    }
+    if (!Number.isSafeInteger(snapshotLatestCandleTime) || snapshotLatestCandleTime <= 0) {
       return jsonResponse({ success: false, error: '연구 데이터 스냅샷이 없어 평가를 시작할 수 없습니다.' }, 422);
+    }
+    const snapshotCheck = await verifyResearchDatasetSnapshot(sql, String(cycle.instrument), String(cycle.timeframe), dataSnapshot);
+    if (!snapshotCheck.valid) {
+      return jsonResponse({ success: false, error: snapshotCheck.reason ?? '연구 데이터 스냅샷 검증에 실패했습니다.' }, 409);
     }
 
     if (
@@ -663,7 +676,7 @@ export async function POST(request: NextRequest) {
       sql,
       'BTC-USDT',
       timeframe,
-      requiresSnapshot ? snapshotLatestCandleTime : undefined,
+      snapshotLatestCandleTime,
     );
 
     const totalCandles = dataset.candles.length;
@@ -741,7 +754,7 @@ export async function POST(request: NextRequest) {
         const trainResult = runStrategyBacktest(
           strategy,
           trainCandles,
-          BACKTEST_CONFIG,
+          STRATEGY_BACKTEST_CONFIG,
         );
 
         if (!trainResult.success) {
@@ -811,7 +824,7 @@ export async function POST(request: NextRequest) {
         const validationResult = runStrategyBacktest(
           strategy,
           validationCandles,
-          BACKTEST_CONFIG,
+          STRATEGY_BACKTEST_CONFIG,
         );
 
         if (!validationResult.success) {
@@ -872,7 +885,7 @@ export async function POST(request: NextRequest) {
       await sql`
         UPDATE ai_strategy_candidates
         SET
-          status = 'PASSED',
+          status = 'TESTING',
           rejection_reason = NULL,
           updated_at = NOW()
         WHERE id = ${candidateId}
@@ -900,7 +913,7 @@ export async function POST(request: NextRequest) {
       SELECT COUNT(*)::int AS count
       FROM ai_strategy_candidates
       WHERE cycle_id = ${cycleId}
-        AND status IN ('PASSED', 'REJECTED')
+        AND status IN ('TESTING', 'PASSED', 'REJECTED')
     `;
 
     const completedCount = Number(
@@ -933,10 +946,10 @@ export async function POST(request: NextRequest) {
         feeRatePct: 0.05,
         slippagePct: 0.02,
         dataSplitPct: { train: 55, validation: 25, independentTest: 20 },
-        minimumTrades: 30,
-        maximumDrawdownPct: 25,
-        minimumProfitFactor: 1.2,
-        entryCooldownBars: BACKTEST_CONFIG.entryCooldownBars,
+        minimumTrades: STRATEGY_EVALUATION_THRESHOLDS.minimumTrades,
+        maximumDrawdownPct: STRATEGY_EVALUATION_THRESHOLDS.maximumDrawdownPct,
+        minimumProfitFactor: STRATEGY_EVALUATION_THRESHOLDS.minimumProfitFactor,
+        entryCooldownBars: STRATEGY_BACKTEST_CONFIG.entryCooldownBars,
         applyTargetRegimeFilter: true,
       },
       summary: {
