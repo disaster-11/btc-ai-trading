@@ -869,13 +869,7 @@ export default function AIResearchPage() {
             WALK-FORWARD 검증
           </button>
 
-          <button
-            onClick={runFinalTest}
-            disabled={loading || autoRunning}
-            className="rounded-lg border border-purple-600 px-4 py-2 text-purple-700 disabled:opacity-50"
-          >
-            WALK-FORWARD → 독립 TEST 실행
-          </button>
+          <p className="self-center text-sm text-violet-800">미래 독립 TEST는 상단 Lockbox에서만 동결·실행합니다.</p>
 
           <button
             onClick={selectStrategy}
