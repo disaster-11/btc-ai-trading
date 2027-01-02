@@ -952,11 +952,31 @@ export async function POST(request: NextRequest) {
       LIMIT 120
     `;
 
+    // Keep the full completed-cycle hypothesis archive for hard deduplication.
+    // Prompt context remains limited to recent cycles below to avoid unbounded token growth.
+    const historicalFingerprintRows = await sql`
+      SELECT
+        c.cycle_id,
+        c.strategy_name,
+        c.strategy_type,
+        c.parameters,
+        c.entry_rules
+      FROM ai_strategy_candidates c
+      INNER JOIN ai_research_cycles r ON r.id = c.cycle_id
+      WHERE r.status = 'COMPLETED'
+        AND c.cycle_id < ${cycleId}
+      ORDER BY c.id DESC
+      LIMIT 5000
+    `;
+
     const seenFingerprints = new Set<string>();
     const fingerprintOwners = new Map<string, string>();
     const seenNames = new Set<string>();
 
-    for (const row of existingRows) {
+    // Recent/current rows are processed first so duplicate messages identify the
+    // most relevant prior example; the archive then prevents older hypotheses
+    // from silently reappearing after they leave the recent prompt window.
+    for (const row of [...existingRows, ...historicalFingerprintRows]) {
       const parameters = isRecord(row.parameters) ? row.parameters : {};
       const strategyName = String(row.strategy_name).trim();
 
@@ -971,6 +991,59 @@ export async function POST(request: NextRequest) {
       if (!fingerprintOwners.has(fingerprint)) {
         fingerprintOwners.set(fingerprint, strategyName);
       }
+    }
+
+    // Give Gemini a bounded, regime-balanced sample of older mechanisms.
+    // This is candidate-structure history only: no TEST/Lockbox outcomes are read.
+    const recentFingerprints = new Set<string>();
+    for (const row of existingRows) {
+      const parameters = isRecord(row.parameters) ? row.parameters : {};
+      recentFingerprints.add(strategyFingerprint({
+        direction: parameters.direction,
+        targetRegime: parameters.targetRegime,
+        entry: row.entry_rules,
+      }));
+    }
+
+    const archivedStrategyProfiles: Array<Record<string, unknown>> = [];
+    const archivedFingerprints = new Set<string>();
+    const archivedRegimeCounts = new Map<string, number>();
+
+    for (const row of historicalFingerprintRows) {
+      const parameters = isRecord(row.parameters) ? row.parameters : {};
+      const targetRegime = isRecord(parameters.targetRegime)
+        ? parameters.targetRegime
+        : null;
+      if (!targetRegime) continue;
+
+      const fingerprint = strategyFingerprint({
+        direction: parameters.direction,
+        targetRegime,
+        entry: row.entry_rules,
+      });
+      if (
+        recentFingerprints.has(fingerprint) ||
+        archivedFingerprints.has(fingerprint)
+      ) {
+        continue;
+      }
+
+      const regimeKey = `${String(targetRegime.trend ?? '')}|${String(targetRegime.volatility ?? '')}`;
+      const regimeCount = archivedRegimeCounts.get(regimeKey) ?? 0;
+      if (regimeCount >= 8) continue;
+
+      archivedStrategyProfiles.push({
+        cycleId: Number(row.cycle_id),
+        strategyName: String(row.strategy_name ?? ''),
+        strategyType: String(row.strategy_type ?? ''),
+        direction: String(parameters.direction ?? ''),
+        targetRegime,
+        entry: normalizeEntryStructure(row.entry_rules),
+      });
+      archivedFingerprints.add(fingerprint);
+      archivedRegimeCounts.set(regimeKey, regimeCount + 1);
+
+      if (archivedStrategyProfiles.length >= 48) break;
     }
 
     // Across six generations, eight candidates per generation yield eight candidates per regime.
@@ -1176,6 +1249,13 @@ export async function POST(request: NextRequest) {
       marketRegimeDistribution,
       researchHistory,
     ) + `
+
+[장기 연구 아카이브 — 이전 완료 사이클의 진입 가설]
+${JSON.stringify(archivedStrategyProfiles)}
+위 목록은 최근 사이클 프롬프트에 포함되지 않은 과거 진입 메커니즘이다.
+이 목록과 동일하거나 숫자 임계값만 바꾼 구조를 다시 제안하지 말고, 완전히 다른 시장 가설을 설계한다.
+이 아카이브는 후보 구조만 포함하며 독립 TEST/Lockbox 성과는 포함하지 않는다.
+` + `
 
 [레짐별 실패 진단 — TRAIN/VALIDATION 전용]
 ${JSON.stringify(regimeFailureDiagnostics)}
