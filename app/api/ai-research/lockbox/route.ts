@@ -174,7 +174,7 @@ export async function POST(request: NextRequest) {
               'name',c.strategy_name,
               'description',c.parameters->'description',
               'instrument','BTC-USDT',
-              'timeframe',${String(cycle.timeframe)},
+              'timeframe',${String(cycle.timeframe)}::text,
               'direction',c.parameters->'direction',
               'strategyType',c.strategy_type,
               'hypothesis',c.hypothesis,
