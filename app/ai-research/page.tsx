@@ -106,7 +106,9 @@ type ResearchStatus = {
 
 
 export default function AIResearchPage() {
-  const [cycleId, setCycleId] = useState('1');
+  const [cycleId, setCycleId] = useState('');
+  const [latestCycleLoading, setLatestCycleLoading] = useState(false);
+  const [latestCycleReady, setLatestCycleReady] = useState(false);
   const [creatingCycle, setCreatingCycle] = useState(false);
   const [preferredGeminiModel, setPreferredGeminiModel] = useState('gemini-3.5-flash-lite');
   const [data, setData] = useState<ResearchStatus | null>(null);
@@ -134,6 +136,15 @@ export default function AIResearchPage() {
   }, []);
 
   useEffect(() => {
+    if (!authenticated) {
+      setCycleId('');
+      setLatestCycleReady(false);
+      return;
+    }
+    void loadLatestCycle();
+  }, [authenticated]);
+
+  useEffect(() => {
     const saved = data?.preferredGeminiModel;
     if (saved && ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'].includes(saved)) {
       setPreferredGeminiModel(saved);
@@ -141,7 +152,7 @@ export default function AIResearchPage() {
   }, [data?.preferredGeminiModel]);
 
   useEffect(() => {
-    if (!authenticated) return;
+    if (!authenticated || !latestCycleReady) return;
 
     let active = true;
     const id = Number(cycleId);
@@ -198,7 +209,37 @@ export default function AIResearchPage() {
     return () => {
       active = false;
     };
-  }, [authenticated, cycleId, monitoring]);
+  }, [authenticated, latestCycleReady, cycleId, monitoring]);
+
+  async function loadLatestCycle() {
+    setLatestCycleLoading(true);
+    setError('');
+    try {
+      const response = await fetch('/api/ai-research/cycles', { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || '최신 연구번호를 불러오지 못했습니다.');
+      }
+      const latestId = Number(result.cycle?.id);
+      if (Number.isSafeInteger(latestId) && latestId > 0) {
+        setCycleId(String(latestId));
+        setLatestCycleReady(true);
+        setPreflight(null);
+        setData(null);
+        setMonitoring(false);
+        setMessage('최신 연구 사이클 #' + latestId + '를 자동 선택했습니다.');
+      } else {
+        setCycleId('');
+        setLatestCycleReady(true);
+        setMessage('아직 생성된 연구 사이클이 없습니다. 새 연구 사이클을 생성하세요.');
+      }
+    } catch (err) {
+      setLatestCycleReady(false);
+      setError(err instanceof Error ? err.message : '최신 연구번호 조회에 실패했습니다.');
+    } finally {
+      setLatestCycleLoading(false);
+    }
+  }
 
   async function login() {
     setAuthLoading(true);
@@ -220,7 +261,7 @@ export default function AIResearchPage() {
 
   async function logout() {
     await fetch('/api/ai-research/auth', { method: 'DELETE' });
-    setAuthenticated(false); setData(null); setMessage('로그아웃했습니다.');
+    setAuthenticated(false); setCycleId(''); setLatestCycleReady(false); setData(null); setMessage('로그아웃했습니다.');
   }
 
   async function loadStatus(id = Number(cycleId)) {
@@ -409,6 +450,7 @@ export default function AIResearchPage() {
       }
       const createdId = Number(result.cycle.id);
       setCycleId(String(createdId));
+      setLatestCycleReady(true);
       setPreflight(null);
       setData(null);
       setMonitoring(false);
@@ -743,21 +785,30 @@ export default function AIResearchPage() {
       {authenticated && <section className="rounded-xl border p-5">
         <h2 className="mb-3 text-lg font-semibold">연구 제어</h2>
 
-        <label className="mb-2 block text-sm text-gray-600">
-          연구 번호
-        </label>
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <label className="block text-sm text-gray-600">
+            연구 번호
+          </label>
+          <button
+            onClick={() => void loadLatestCycle()}
+            disabled={latestCycleLoading || autoRunning}
+            className="text-xs font-medium text-blue-700 underline disabled:opacity-50"
+          >
+            {latestCycleLoading ? '최신 번호 확인 중...' : '최신 번호 불러오기'}
+          </button>
+        </div>
 
         <input
           type="number"
           min="1"
           value={cycleId}
-          disabled={autoRunning}
+          disabled={autoRunning || !latestCycleReady || latestCycleLoading}
           onChange={(event) => setCycleId(event.target.value)}
           className="mb-2 w-full rounded-lg border px-3 py-2"
         />
         <button
           onClick={createResearchCycle}
-          disabled={creatingCycle || loading || autoRunning}
+          disabled={creatingCycle || loading || autoRunning || !latestCycleReady || latestCycleLoading}
           className="mb-4 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50"
         >
           {creatingCycle ? '새 연구 사이클 생성 중...' : '새 연구 사이클 생성'}
