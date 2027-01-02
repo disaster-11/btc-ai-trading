@@ -103,6 +103,9 @@ async function loadFutureDataset(sql: ReturnType<typeof getDatabase>, lockbox: R
   const sequence = validateStrategyCandleSequence(candles);
   if (!sequence.valid) return { ready: false, reason: sequence.errors.join(' '), candles: [] as StrategyCandleSnapshot[] };
   const interval = INTERVAL_MS[timeframe];
+  if (candles[0].candleTime - freezeTime !== interval) {
+    return { ready: false, reason: '동결 기준 캔들과 첫 독립 TEST 캔들 사이에 시간 누락이 있습니다.', candles: [] as StrategyCandleSnapshot[] };
+  }
   for (let i = 1; i < candles.length; i++) {
     if (candles[i].candleTime - candles[i - 1].candleTime !== interval) {
       return { ready: false, reason: `동결 이후 캔들 시간 간격 누락/불일치가 발견되었습니다(index ${i}).`, candles: [] as StrategyCandleSnapshot[] };
@@ -203,7 +206,7 @@ export async function POST(request: NextRequest) {
     const lockbox = boxes[0] as RecordValue;
 
     if (body.action === 'refresh') {
-      if (['RUNNING','COMPLETED'].includes(String(lockbox.status))) return json({ success:false,error:'실행 중이거나 완료된 Lockbox는 갱신할 수 없습니다.' },409);
+      if (!['FROZEN','WAITING_FOR_DATA','FAILED'].includes(String(lockbox.status))) return json({ success:false,error:'READY 이후 데이터셋은 변경할 수 없습니다. 실행 전 데이터셋 동결이 유지됩니다.' },409);
       const dataset = await loadFutureDataset(sql,lockbox);
       if (!dataset.ready) {
         await sql`UPDATE ai_research_lockboxes SET status='WAITING_FOR_DATA',last_error=${dataset.reason},updated_at=NOW() WHERE id=${lockboxId} AND status NOT IN ('RUNNING','COMPLETED')`;
