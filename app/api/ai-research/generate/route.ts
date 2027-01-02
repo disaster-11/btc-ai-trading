@@ -8,7 +8,10 @@ import {
   type StrategySpec,
 } from '../../../../lib/strategy-spec';
 import { GENERATION_PROMPT_VERSION } from '../../../../lib/research-protocol';
-import { REGIME_CLASSIFIER_MARKER } from '../../../../lib/strategy-evaluation-config';
+import {
+  REGIME_CLASSIFIER_MARKER,
+  STRATEGY_EVALUATION_THRESHOLDS,
+} from '../../../../lib/strategy-evaluation-config';
 import {
   isResearchAuthorized,
   unauthorizedResearchResponse,
@@ -196,18 +199,15 @@ function strategyFingerprint(strategy: {
   direction: unknown;
   targetRegime?: unknown;
   entry: unknown;
-  exit?: unknown;
-  risk?: unknown;
 }): string {
-  // Normalize equivalent entry syntax (including MACD histogram aliases),
-  // but retain exit and risk details: identical entries with materially
-  // different exit/risk policies are distinct research candidates.
+  // A research hypothesis is defined by its market regime, trade direction,
+  // and entry mechanism. Numeric thresholds are already normalized away by
+  // normalizeEntryStructure; exit/risk parameter changes must not disguise an
+  // otherwise identical entry hypothesis as a new strategy.
   return stableStringify({
     direction: strategy.direction,
     targetRegime: strategy.targetRegime ?? null,
     entry: normalizeEntryStructure(strategy.entry),
-    exit: strategy.exit ?? null,
-    risk: strategy.risk ?? null,
   });
 }
 
@@ -230,6 +230,105 @@ function compactMetrics(metrics: Record<string, unknown>): Record<string, unknow
     }
   }
   return compact;
+}
+
+function buildRegimeFailureDiagnostics(
+  existingRows: Array<Record<string, unknown>>,
+  researchHistory: Array<Record<string, unknown>>,
+): Array<Record<string, unknown>> {
+  const profilesByName = new Map<string, Record<string, unknown>>();
+  for (const row of existingRows) {
+    profilesByName.set(String(row.strategy_name ?? ''), row);
+  }
+
+  const regimes = [
+    ['UPTREND', 'HIGH'],
+    ['UPTREND', 'NORMAL'],
+    ['DOWNTREND', 'HIGH'],
+    ['DOWNTREND', 'NORMAL'],
+    ['SIDEWAYS', 'HIGH'],
+    ['SIDEWAYS', 'NORMAL'],
+  ] as const;
+
+  return regimes.map(([trend, volatility]) => {
+    const rows = researchHistory.filter((item) => {
+      const target = isRecord(item.targetRegime) ? item.targetRegime : {};
+      return target.trend === trend && target.volatility === volatility;
+    });
+
+    const categories: Record<string, number> = {};
+    const evaluated = rows.map((item) => {
+      const train = isRecord(item.trainMetrics) ? item.trainMetrics : {};
+      const validation = isRecord(item.validationMetrics) ? item.validationMetrics : {};
+      const pf = Number(train.profitFactor);
+      const result = Number(train.totalReturnPct);
+      const trades = Number(train.totalTrades);
+      const drawdown = Number(train.maxDrawdownPct);
+      const trainPassed = item.trainPassed === true;
+      const validationPassed = item.validationPassed === true;
+      let category = 'TRAIN_REJECTION_UNCLASSIFIED';
+
+      if (trainPassed && validationPassed) {
+        category = 'PASSED_TRAIN_AND_VALIDATION';
+      } else if (trainPassed && item.validationPassed === false) {
+        category = 'VALIDATION_GENERALIZATION_FAILURE';
+      } else if (!trainPassed && Number.isFinite(trades) && trades < STRATEGY_EVALUATION_THRESHOLDS.minimumTrades) {
+        category = 'INSUFFICIENT_TRADE_SAMPLE';
+      } else if (!trainPassed && Number.isFinite(pf) && pf < 1) {
+        category = 'NEGATIVE_EXPECTANCY';
+      } else if (!trainPassed && Number.isFinite(pf) && pf < STRATEGY_EVALUATION_THRESHOLDS.minimumProfitFactor) {
+        category = 'PROFIT_FACTOR_BELOW_THRESHOLD';
+      } else if (!trainPassed && Number.isFinite(result) && result <= STRATEGY_EVALUATION_THRESHOLDS.minimumReturnPctExclusive) {
+        category = 'NON_POSITIVE_RETURN';
+      } else if (!trainPassed && Number.isFinite(drawdown) && drawdown > STRATEGY_EVALUATION_THRESHOLDS.maximumDrawdownPct) {
+        category = 'DRAWDOWN_ABOVE_THRESHOLD';
+      }
+
+      categories[category] = (categories[category] ?? 0) + 1;
+      const profile = profilesByName.get(String(item.strategyName ?? ''));
+      return {
+        strategyName: String(item.strategyName ?? ''),
+        strategyType: String(item.strategyType ?? ''),
+        category,
+        trainMetrics: {
+          profitFactor: Number.isFinite(pf) ? pf : null,
+          totalReturnPct: Number.isFinite(result) ? result : null,
+          totalTrades: Number.isFinite(trades) ? trades : null,
+          maxDrawdownPct: Number.isFinite(drawdown) ? drawdown : null,
+        },
+        validationPassed: typeof item.validationPassed === 'boolean' ? item.validationPassed : null,
+        trainRejectionReason: typeof item.trainRejectionReason === 'string'
+          ? item.trainRejectionReason.slice(0, 180)
+          : null,
+        validationRejectionReason: typeof item.validationRejectionReason === 'string'
+          ? item.validationRejectionReason.slice(0, 180)
+          : null,
+        entryMechanism: profile && isRecord(profile.entry_rules)
+          ? normalizeEntryStructure(profile.entry_rules)
+          : null,
+      };
+    });
+
+    const failedExamples = evaluated
+      .filter((item) => item.category !== 'PASSED_TRAIN_AND_VALIDATION')
+      .sort((a, b) => {
+        const aPf = Number(a.trainMetrics.profitFactor);
+        const bPf = Number(b.trainMetrics.profitFactor);
+        return (Number.isFinite(bPf) ? bPf : -Infinity) - (Number.isFinite(aPf) ? aPf : -Infinity);
+      })
+      .slice(0, 4);
+
+    return {
+      targetRegime: { trend, volatility },
+      evaluatedCandidateCount: rows.length,
+      trainPassedCount: rows.filter((item) => item.trainPassed === true).length,
+      validationPassedCount: rows.filter((item) =>
+        item.trainPassed === true && item.validationPassed === true
+      ).length,
+      failureCategories: categories,
+      failedExamples,
+    };
+  });
 }
 
 const REGIME_TARGET_SCHEDULE = [
@@ -270,9 +369,10 @@ function buildSystemInstruction(
     return {
       strategyName: String(row.strategy_name ?? ''),
       strategyType: String(row.strategy_type ?? ''),
+      hypothesis: typeof row.hypothesis === 'string' ? row.hypothesis.slice(0, 300) : null,
       direction: String(parameters.direction ?? ''),
       targetRegime,
-      entry: isRecord(row.entry_rules) ? row.entry_rules : {},
+      entry: isRecord(row.entry_rules) ? normalizeEntryStructure(row.entry_rules) : {},
     };
   });
 
@@ -328,10 +428,10 @@ function buildSystemInstruction(
 ${JSON.stringify(marketRegimeDistribution)}
 이 분포는 시장 구조를 설명하는 정보이며, 개별 전략의 수익성 증거로 해석하지 않는다.
 
-이전 세대까지 사용된 목표 레짐:
+최근 연구 사이클에서 사용된 목표 레짐:
 ${JSON.stringify(existingRegimeTargets)}
 
-이전 세대까지 생성된 전략의 유형·방향·진입 구조:
+최근 연구 사이클에서 생성된 전략의 유형·방향·진입 메커니즘(숫자 임계값은 정규화됨):
 ${JSON.stringify(existingStrategyProfiles)}
 
 이전 세대 Gemini 리뷰 지침:
@@ -832,13 +932,24 @@ export async function POST(request: NextRequest) {
 
     const existingRows = await sql`
       SELECT
-        strategy_name,
-        strategy_type,
-        parameters,
-        entry_rules,
-        exit_rules
-      FROM ai_strategy_candidates
-      WHERE cycle_id = ${cycleId}
+        c.strategy_name,
+        c.strategy_type,
+        c.hypothesis,
+        c.parameters,
+        c.entry_rules,
+        c.exit_rules
+      FROM ai_strategy_candidates c
+      WHERE c.cycle_id = ${cycleId}
+         OR c.cycle_id IN (
+           SELECT id
+           FROM ai_research_cycles
+           WHERE status = 'COMPLETED'
+             AND id < ${cycleId}
+           ORDER BY id DESC
+           LIMIT 2
+         )
+      ORDER BY c.cycle_id DESC, c.generation DESC, c.id DESC
+      LIMIT 120
     `;
 
     const seenFingerprints = new Set<string>();
@@ -1055,6 +1166,7 @@ export async function POST(request: NextRequest) {
 `
       : '';
 
+    const regimeFailureDiagnostics = buildRegimeFailureDiagnostics(existingRows, researchHistory);
     const generationPrompt = buildSystemInstruction(
       cycle.timeframe,
       requestedCandidateCount,
@@ -1065,7 +1177,19 @@ export async function POST(request: NextRequest) {
       reviewGuidance,
       marketRegimeDistribution,
       researchHistory,
-    ) + (continuousResearchContext
+    ) + `
+
+[레짐별 실패 진단 — TRAIN/VALIDATION 전용]
+${JSON.stringify(regimeFailureDiagnostics)}
+위 진단은 TRAIN 및 VALIDATION 평가 기록만으로 작성되었다. 독립 TEST/Lockbox 기록은 조회하거나 추론하지 않았다.
+필수 적용 규칙:
+- 후보별로 동일 레짐의 실패 카테고리와 실패 진입 메커니즘을 먼저 확인하고, 같은 메커니즘의 임계값·손절·익절·보유시간만 바꾸어 재제출하지 않는다.
+- 거래 수가 최소 기준 미만인 표본 부족과, 거래 수는 충분하지만 PF/수익률이 기준 미달인 수익성 실패를 명확히 구분한다.
+- PF가 1 미만인 메커니즘은 음의 기대값 관측으로 분류하고, PF가 1 이상 1.2 미만이면 기준 미달의 약한 우위로 분류한다. 어느 경우에도 기준을 낮추지 않는다.
+- 횡보 레짐의 반복 RSI 과매수/과매도 신호, 하락 레짐의 단순 EMA 하향 돌파+거래량 증가, 상승·일반변동의 단순 EMA 정배열/회복 신호가 실패 사례에 있으면 그 진입 원리를 반복하지 않는다.
+- 새 후보의 hypothesis에는 이전 실패 원인과 무엇이 실질적으로 다른지, 그 가설이 틀렸다고 판단할 무효화 조건을 구체적으로 적는다.
+- 성공 후보가 없는 레짐을 공백으로 유지하며, UPTREND/HIGH의 성공을 다른 레짐에 일반화하지 않는다.
+` + (continuousResearchContext
       ? `\n\n[이전 연구 사이클의 학습 결과]\n${JSON.stringify(continuousResearchContext).slice(0, 12000)}\n이 내용은 다음 가설 설계를 위한 과거 관측 정보다. 성과를 보장하는 근거로 해석하지 말고, 실패 원인을 직접 반영하되 목표 레짐 다양성과 독립 검증 원칙을 유지한다.`
       : '') + retryCorrection;
 
@@ -1272,7 +1396,7 @@ export async function POST(request: NextRequest) {
         rejectedCandidates.push({
           index: index + 1,
           errors: [
-            `진입·청산·위험관리 구조가 기존 전략 "${duplicateOwner ?? '기존 후보'}"와 중복됩니다. MACD 등 의미상 동등한 진입 표현을 바꾸는 데 그치지 말고, 실제 시장 가설이나 청산·위험관리 정책을 바꿔야 합니다.`,
+            `목표 레짐·방향·진입 메커니즘이 기존 전략 "${duplicateOwner ?? '기존 후보'}"와 중복됩니다. 숫자 임계값, 손절·익절, 보유시간, 위험관리 또는 strategyType만 바꾸는 것은 새로운 연구 가설이 아닙니다. MACD 등 의미상 동등한 표현도 동일하게 취급됩니다.`,
           ],
         });
         continue;
