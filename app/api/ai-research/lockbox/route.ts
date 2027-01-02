@@ -23,7 +23,7 @@ function isRecord(value: unknown): value is RecordValue {
 }
 function parseId(value: unknown): string | null {
   if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
-  if (typeof value === 'string' && /^[1-9]\\d*$/.test(value) && Number.isSafeInteger(Number(value))) return value;
+  if (typeof value === 'string' && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value))) return value;
   return null;
 }
 function json(data: RecordValue, status = 200) { return NextResponse.json(data, { status }); }
