@@ -153,8 +153,8 @@ function normalizeEntryStructure(value: unknown): unknown {
     return Object.fromEntries(
       Object.entries({
         ...value,
-        left: { type: 'FIELD', value: 'macd_signal' },
-        right: { type: 'FIELD', value: 'macd' },
+        left: { type: 'FIELD', value: 'macd' },
+        right: { type: 'FIELD', value: 'macd_signal' },
         operator: reverseOperator[String(value.operator)],
       })
         .sort(([a], [b]) => a.localeCompare(b))
