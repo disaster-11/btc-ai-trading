@@ -7,6 +7,7 @@ import {
   validateStrategySpec,
   type StrategySpec,
 } from '../../../../lib/strategy-spec';
+import { GENERATION_PROMPT_VERSION } from '../../../../lib/research-protocol';
 import {
   isResearchAuthorized,
   unauthorizedResearchResponse,
