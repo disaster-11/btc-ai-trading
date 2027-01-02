@@ -792,19 +792,42 @@ export async function POST(request: NextRequest) {
       const key = `${String(target.trend ?? '')}|${String(target.volatility ?? '')}`;
       existingRegimeCounts.set(key, (existingRegimeCounts.get(key) ?? 0) + 1);
     }
-    const expectedRegimeTargets: Array<{ trend: string; volatility: string }> = [];
     const scheduledTargets = getGenerationRegimeTargets(generation, targetCandidatesPerGeneration);
     const scheduledSeen = new Map<string, number>();
+    const availableRegimeTargets: Array<{ trend: string; volatility: string }> = [];
     for (const target of scheduledTargets) {
       const key = `${target.trend}|${target.volatility}`;
       const slot = scheduledSeen.get(key) ?? 0;
       scheduledSeen.set(key, slot + 1);
       if (slot >= (existingRegimeCounts.get(key) ?? 0) && slot < regimeQuota) {
-        expectedRegimeTargets.push(target);
+        availableRegimeTargets.push(target);
       }
     }
+
+    // Existing rows can be regime-skewed when earlier model batches were only
+    // partially accepted. In that case, the number of under-filled regime slots
+    // can exceed the remaining total candidate slots (e.g. 4 saved candidates,
+    // including a duplicate regime, with only 2 total slots left). Never abort
+    // the whole research cycle for this recoverable imbalance: preserve the
+    // exact per-generation candidate cap and prioritize the first scheduled
+    // under-represented regimes.
+    const expectedRegimeTargets = availableRegimeTargets.slice(0, candidateCount);
+    if (availableRegimeTargets.length > candidateCount) {
+      console.warn('[ai-research-generate] Regime slot imbalance; limiting proposals to remaining candidate capacity.', {
+        cycleId,
+        generation,
+        targetCandidatesPerGeneration,
+        existingGenerationCount,
+        candidateCount,
+        availableRegimeSlotCount: availableRegimeTargets.length,
+        existingRegimeCounts: Object.fromEntries(existingRegimeCounts),
+        selectedRegimeTargets: expectedRegimeTargets,
+      });
+    }
     if (expectedRegimeTargets.length !== candidateCount) {
-      throw new Error('세대별 레짐 후보 슬롯 계산이 일치하지 않습니다. 기존 후보의 targetRegime 분포를 확인해 주세요.');
+      throw new Error(
+        `세대별 레짐 후보 슬롯을 복구할 수 없습니다. 목표 후보 ${targetCandidatesPerGeneration}개, 기존 후보 ${existingGenerationCount}개, 남은 후보 ${candidateCount}개, 사용 가능한 레짐 슬롯 ${availableRegimeTargets.length}개입니다. targetRegime 분포를 확인해 주세요.`,
+      );
     }
     const proposalRegimeTargets = expectedRegimeTargets.flatMap((target) =>
       Array.from({ length: proposalMultiplier }, () => target),
