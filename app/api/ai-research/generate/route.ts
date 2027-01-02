@@ -191,14 +191,22 @@ function normalizeEntryStructure(value: unknown): unknown {
   return normalized;
 }
 
-function strategyFingerprint(strategy: StrategySpec): string {
-  // A new name, strategy label, numeric threshold, stop/target, or holding
-  // period does not create a new entry hypothesis. Keep the structural
-  // identity focused on regime, direction and the actual entry logic.
+function strategyFingerprint(strategy: {
+  direction: unknown;
+  targetRegime?: unknown;
+  entry: unknown;
+  exit?: unknown;
+  risk?: unknown;
+}): string {
+  // Normalize equivalent entry syntax (including MACD histogram aliases),
+  // but retain exit and risk details: identical entries with materially
+  // different exit/risk policies are distinct research candidates.
   return stableStringify({
     direction: strategy.direction,
     targetRegime: strategy.targetRegime ?? null,
     entry: normalizeEntryStructure(strategy.entry),
+    exit: strategy.exit ?? null,
+    risk: strategy.risk ?? null,
   });
 }
 
@@ -842,10 +850,12 @@ export async function POST(request: NextRequest) {
 
       seenNames.add(strategyName.toLowerCase());
 
-      const fingerprint = stableStringify({
+      const fingerprint = strategyFingerprint({
         direction: parameters.direction,
-        targetRegime: parameters.targetRegime ?? null,
-        entry: normalizeEntryStructure(row.entry_rules),
+        targetRegime: parameters.targetRegime,
+        entry: row.entry_rules,
+        exit: row.exit_rules,
+        risk: parameters.risk,
       });
       seenFingerprints.add(fingerprint);
       if (!fingerprintOwners.has(fingerprint)) {
@@ -1256,7 +1266,7 @@ export async function POST(request: NextRequest) {
         rejectedCandidates.push({
           index: index + 1,
           errors: [
-            `진입 구조가 기존 전략 "${duplicateOwner ?? '기존 후보'}"와 중복됩니다. targetRegime·direction·entry 구조가 다른 새로운 시장 가설을 설계해야 합니다.`,
+            `진입·청산·위험관리 구조가 기존 전략 "${duplicateOwner ?? '기존 후보'}"와 중복됩니다. MACD 등 의미상 동등한 진입 표현을 바꾸는 데 그치지 말고, 실제 시장 가설이나 청산·위험관리 정책을 바꿔야 합니다.`,
           ],
         });
         continue;
