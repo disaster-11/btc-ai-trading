@@ -370,12 +370,12 @@ export async function POST(request: NextRequest) {
       message: '시장 국면 계산 및 저장이 완료되었습니다.',
       instrument: 'BTC-USDT',
       timeframe,
-      totalRecords: allRecords.length,
+      totalRecords: totalRecords,
       startIndex,
       processed,
       inserted: result.length,
       nextIndex,
-      completed: nextIndex >= allRecords.length,
+      completed: nextIndex >= totalRecords,
       summary: {
         uptrend: selectedRecords.filter(
           (r) => r.trend_regime === 'UPTREND'
