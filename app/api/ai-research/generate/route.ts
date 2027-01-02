@@ -162,11 +162,32 @@ function normalizeEntryStructure(value: unknown): unknown {
     );
   }
 
-  return Object.fromEntries(
+  const normalized = Object.fromEntries(
     Object.entries(value)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, child]) => [key, normalizeEntryStructure(child)]),
   );
+
+  // Comparison direction is syntactic, not semantic: A > B is equivalent
+  // to B < A, and CROSS_ABOVE reverses to CROSS_BELOW when operands swap.
+  if (isRecord(normalized.left) && isRecord(normalized.right)) {
+    const operator = String(normalized.operator);
+    const symmetric = operator === 'EQ';
+    const reversible = Object.prototype.hasOwnProperty.call(reverseOperator, operator);
+    const shouldSwap = stableStringify(normalized.left)
+      .localeCompare(stableStringify(normalized.right)) > 0;
+
+    if (shouldSwap && (symmetric || reversible)) {
+      return {
+        ...normalized,
+        left: normalized.right,
+        right: normalized.left,
+        ...(symmetric ? {} : { operator: reverseOperator[operator] }),
+      };
+    }
+  }
+
+  return normalized;
 }
 
 function strategyFingerprint(strategy: StrategySpec): string {
