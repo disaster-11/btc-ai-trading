@@ -21,7 +21,7 @@ type Props = { cycleId: number };
 
 export default function ResearchLockboxPanel({ cycleId }: Props) {
   const [lockbox, setLockbox] = useState<Lockbox | null>(null);
-  const [schemaReady, setSchemaReady] = useState(true);
+  const [schemaReady, setSchemaReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
