@@ -249,7 +249,41 @@ export async function POST(request: NextRequest) {
 
     const sql = getDatabase();
 
-    // 캔들과 지표 데이터 조회
+    // 확정 캔들과 지표가 모두 존재하는 데이터만 계산 대상으로 삼는다.
+    // 전체 이력을 매 배치마다 메모리에 올리지 않고, 대상 배치 + 과거 100개만 조회한다.
+    const countRows = (await sql`
+      SELECT COUNT(*)::int AS total
+      FROM market_candles c
+      INNER JOIN candle_indicators i
+        ON c.instrument = i.instrument
+        AND c.timeframe = i.timeframe
+        AND c.candle_time = i.candle_time
+      WHERE c.instrument = 'BTC-USDT'
+        AND c.timeframe = ${timeframe}
+        AND c.confirmed = TRUE
+    `) as Array<{ total: number | string }>;
+
+    const totalRecords = Number(countRows[0]?.total ?? 0);
+    if (totalRecords === 0) {
+      return NextResponse.json(
+        { success: false, message: '계산할 확정 캔들 및 지표 데이터가 없습니다.' },
+        { status: 404 }
+      );
+    }
+
+    const startIndex = recentCount === null
+      ? requestedStartIndex
+      : Math.max(0, totalRecords - recentCount);
+
+    if (startIndex > totalRecords) {
+      return NextResponse.json(
+        { success: false, message: '시작 위치가 전체 데이터 범위를 벗어났습니다.' },
+        { status: 400 }
+      );
+    }
+
+    const contextStartIndex = Math.max(0, startIndex - 100);
+    const contextRowCount = startIndex - contextStartIndex;
     const rows = (await sql`
       SELECT
         c.candle_time,
@@ -266,29 +300,14 @@ export async function POST(request: NextRequest) {
         AND c.candle_time = i.candle_time
       WHERE c.instrument = 'BTC-USDT'
         AND c.timeframe = ${timeframe}
+        AND c.confirmed = TRUE
       ORDER BY c.candle_time ASC
+      LIMIT ${batchSize + contextRowCount}
+      OFFSET ${contextStartIndex}
     `) as CandleRow[];
 
-    if (rows.length === 0) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: '계산할 캔들 데이터가 없습니다.',
-        },
-        { status: 404 }
-      );
-    }
-
-    // 전체 데이터 기준으로 시장 국면 계산
-    const allRecords = classifyRegimes(rows, timeframe);
-    const startIndex = recentCount === null
-      ? requestedStartIndex
-      : Math.max(0, allRecords.length - recentCount);
-
-    const selectedRecords = allRecords.slice(
-      startIndex,
-      startIndex + batchSize
-    );
+    const batchRecords = classifyRegimes(rows, timeframe);
+    const selectedRecords = batchRecords.slice(contextRowCount);
 
     if (selectedRecords.length === 0) {
       return NextResponse.json({
