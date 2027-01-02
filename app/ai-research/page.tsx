@@ -700,6 +700,7 @@ export default function AIResearchPage() {
     FAILED: '실패',
     PASSED: '통과',
     TESTING: '최종 검증 대기',
+    AWAITING_FUTURE_TEST: '미래 독립 TEST 대기',
     REJECTED: '탈락',
     GENERATED: '생성됨',
     GENERATE: '전략 생성',
