@@ -259,6 +259,81 @@ export default function AIResearchPage() {
   }
 
 
+  async function recalculateAllResearchRegimes(timeframe: '1H' | '4H' | '1D' = '1H') {
+    let startIndex = 0;
+    let totalRecords = 0;
+    let updatedRecords = 0;
+    let batches = 0;
+
+    while (true) {
+      let batch: any = null;
+      let lastError = '시장 레짐 배치 계산에 실패했습니다.';
+
+      for (let attempt = 0; attempt < 6; attempt++) {
+        try {
+          const response = await fetch('/api/regimes/calculate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ timeframe, startIndex, batchSize: 5000 }),
+          });
+          const result = await response.json().catch(() => ({}));
+          if (response.ok && result.success === true) {
+            batch = result;
+            break;
+          }
+          lastError = result.message || result.error || `레짐 계산 실패 (HTTP ${response.status})`;
+          const retryable = response.status === 408 || response.status === 425 ||
+            response.status === 429 || response.status >= 500;
+          if (!retryable || attempt === 5) throw new Error(lastError);
+        } catch (error) {
+          lastError = error instanceof Error ? error.message : '레짐 계산 요청에 실패했습니다.';
+          if (/HTTP 4\d\d/.test(lastError) && !/HTTP (408|425|429)/.test(lastError)) throw error;
+          if (attempt === 5) throw new Error(`레짐 배치 6회 재시도 후 실패: ${lastError}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, Math.min(15000, 1000 * 2 ** attempt)));
+      }
+
+      if (!batch) throw new Error(lastError);
+      const reportedTotal = Number(batch.totalRecords ?? 0);
+      const processed = Number(batch.processed ?? 0);
+      const nextIndex = Number(batch.nextIndex ?? -1);
+      if (!Number.isSafeInteger(reportedTotal) || reportedTotal <= 0 ||
+          !Number.isSafeInteger(processed) || processed <= 0 ||
+          !Number.isSafeInteger(nextIndex) || nextIndex !== startIndex + processed) {
+        throw new Error('레짐 계산 배치 진행 위치가 올바르지 않습니다. 데이터 일부만 갱신됐을 수 있습니다.');
+      }
+      if (batches > 0 && reportedTotal !== totalRecords) {
+        throw new Error('계산 도중 전체 캔들 수가 변경됐습니다. 데이터 준비 상태를 다시 확인해야 합니다.');
+      }
+      totalRecords = reportedTotal;
+      updatedRecords += Number(batch.inserted ?? 0);
+      startIndex = nextIndex;
+      batches += 1;
+      setMessage(`3/4 전체 과거 시장 레짐 재계산 중... ${startIndex.toLocaleString()} / ${totalRecords.toLocaleString()}개 (${(startIndex / totalRecords * 100).toFixed(1)}%)`);
+      if (batch.completed === true || startIndex >= totalRecords) break;
+      if (batches > Math.ceil(totalRecords / 5000) + 1) {
+        throw new Error('레짐 계산 배치 수가 예상 범위를 초과했습니다. 중단하고 DB 커버리지를 확인해야 합니다.');
+      }
+    }
+    if (startIndex !== totalRecords) {
+      throw new Error(`레짐 전체 재계산 미완료: ${startIndex} / ${totalRecords}`);
+    }
+    return { totalRecords, processed: startIndex, inserted: updatedRecords, batches };
+  }
+
+  async function verifyResearchDataReadiness() {
+    const response = await fetch('/api/ai-research/data-readiness?timeframe=1H', { cache: 'no-store' });
+    const result = await response.json();
+    if (!response.ok || result.success !== true) {
+      throw new Error(result.message || '데이터 준비 상태 조회에 실패했습니다.');
+    }
+    setDataReadiness(result.readiness as DataReadinessResult);
+    if (!result.readiness?.ready) {
+      throw new Error((result.readiness?.blockers ?? ['연구 데이터 준비가 완료되지 않았습니다.']).join('\\n'));
+    }
+    return result.readiness as DataReadinessResult;
+  }
+
   async function syncResearchData() {
     if (syncingData || loading || autoRunning) return;
     setSyncingData(true);
@@ -273,13 +348,10 @@ export default function AIResearchPage() {
       const indicatorResponse = await fetch('/api/indicators/calculate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ timeframe: '1H', startIndex, batchSize: 5000 }) });
       const indicators = await indicatorResponse.json();
       if (!indicatorResponse.ok || indicators.success !== true) throw new Error(indicators.message || '지표 재계산에 실패했습니다.');
-      setMessage('3/4 최신 구간의 시장 레짐을 재계산하고 있습니다.');
-      const regimeResponse = await fetch('/api/regimes/calculate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ timeframe: '1H', recentCount: 300, batchSize: 5000 }) });
-      const regimes = await regimeResponse.json();
-      if (!regimeResponse.ok || regimes.success !== true) throw new Error(regimes.message || '시장 레짐 재계산에 실패했습니다.');
-      setMessage('4/4 데이터 준비 상태를 최종 확인하고 있습니다.');
-      await checkDataReadiness();
-      setMessage('최신 데이터 동기화 완료\n확정 캔들 ' + refresh.confirmed + '개 수신 · DB 전체 ' + refresh.databaseTotal + '개\n지표 ' + indicators.savedRecords + '개 갱신 · 레짐 ' + regimes.inserted + '개 갱신\nGemini 호출 및 연구 시작은 수행하지 않았습니다.');
+      const regimes = await recalculateAllResearchRegimes('1H');
+      setMessage('4/4 전체 데이터 준비 상태를 최종 검증하고 있습니다.');
+      const readiness = await verifyResearchDataReadiness();
+      setMessage('전체 데이터 갱신 및 검증 완료\\n확정 캔들 ' + refresh.confirmed + '개 수신 · DB 전체 ' + refresh.databaseTotal + '개\\n지표 ' + indicators.savedRecords + '개 갱신 · 레짐 ' + regimes.processed.toLocaleString() + '/' + regimes.totalRecords.toLocaleString() + '개 재계산\\n레짐 커버리지 ' + readiness.regimeCoveragePct.toFixed(2) + '% · 배치 ' + regimes.batches + '회\\nGemini 호출 및 연구 시작은 수행하지 않았습니다.');
     } catch (err) {
       setError(err instanceof Error ? err.message : '데이터 동기화 중 오류가 발생했습니다.');
     } finally {
@@ -315,27 +387,9 @@ export default function AIResearchPage() {
         throw new Error(indicators.message || '지표 재계산에 실패했습니다.');
       }
 
-      setMessage('3/4 최신 구간의 레짐을 재계산하고 있습니다.');
-      const regimeResponse = await fetch('/api/regimes/calculate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ timeframe: '1H', recentCount: 300, batchSize: 5000 }),
-      });
-      const regimes = await regimeResponse.json();
-      if (!regimeResponse.ok || regimes.success !== true) {
-        throw new Error(regimes.message || '시장 레짐 재계산에 실패했습니다.');
-      }
-
-      setMessage('4/4 데이터 준비 상태를 최종 확인하고 있습니다.');
-      const readinessResponse = await fetch('/api/ai-research/data-readiness?timeframe=1H', { cache: 'no-store' });
-      const readinessResult = await readinessResponse.json();
-      if (!readinessResponse.ok || readinessResult.success !== true) {
-        throw new Error(readinessResult.message || '데이터 준비 상태 조회에 실패했습니다.');
-      }
-      setDataReadiness(readinessResult.readiness as DataReadinessResult);
-      if (!readinessResult.readiness?.ready) {
-        throw new Error((readinessResult.readiness?.blockers ?? ['연구 데이터 준비가 완료되지 않았습니다.']).join('\\n'));
-      }
+      const regimes = await recalculateAllResearchRegimes('1H');
+      setMessage('4/4 전체 데이터 준비 상태를 최종 검증하고 있습니다.');
+      const readiness = await verifyResearchDataReadiness();
 
       const response = await fetch('/api/ai-research/cycles', {
         method: 'POST',
@@ -357,7 +411,7 @@ export default function AIResearchPage() {
       setData(null);
       setMonitoring(false);
       setAutoRunning(false);
-      setMessage('새 연구 사이클 #' + createdId + ' 생성 완료. 최신 캔들 ' + refresh.confirmed + '개 확인 · 지표 ' + indicators.savedRecords + '개 갱신 · 레짐 ' + regimes.inserted + '개 갱신 · 레짐 v2 · 후보 8개/세대 · 최대 6세대. Gemini 호출 및 연구 시작은 아직 수행하지 않았습니다.');
+      setMessage('새 연구 사이클 #' + createdId + ' 생성 완료. 최신 캔들 ' + refresh.confirmed + '개 확인 · 지표 ' + indicators.savedRecords + '개 갱신 · 레짐 ' + regimes.processed.toLocaleString() + '/' + regimes.totalRecords.toLocaleString() + '개 재계산 · 커버리지 ' + readiness.regimeCoveragePct.toFixed(2) + '% · 레짐 v2 · 후보 8개/세대 · 최대 6세대. Gemini 호출 및 연구 시작은 아직 수행하지 않았습니다.');
     } catch (err) {
       setError(err instanceof Error ? err.message : '새 연구 사이클 생성에 실패했습니다.');
     } finally {
