@@ -88,6 +88,29 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, message: '연구 데이터 스냅샷 지문을 생성하지 못했습니다. 데이터를 확인한 뒤 다시 시도하세요.' }, { status: 422 });
     }
 
+    // Re-read the lockbox boundary immediately before persisting the cycle.
+    // This closes the race where a lockbox is frozen after readiness captured
+    // its boundary but before the cycle snapshot is inserted.
+    const finalBoundaryRows = await sql`
+      SELECT MIN(freeze_candle_time)::text AS research_data_end_time
+      FROM ai_research_lockboxes
+      WHERE instrument = ${instrument} AND timeframe = ${timeframe}
+    `;
+    const finalResearchDataEndTime = finalBoundaryRows[0]?.research_data_end_time == null
+      ? null
+      : Number(finalBoundaryRows[0].research_data_end_time);
+    if (
+      finalResearchDataEndTime !== null &&
+      (readiness.latestCandleTime === null || readiness.latestCandleTime > finalResearchDataEndTime)
+    ) {
+      return NextResponse.json({
+        success: false,
+        message: '연구 데이터 준비 중 독립 TEST Lockbox 경계가 변경되었습니다. 최신 동결 경계를 다시 적용해 새 사이클을 생성하세요.',
+        researchDataEndTime: finalResearchDataEndTime,
+        attemptedLatestCandleTime: readiness.latestCandleTime,
+      }, { status: 409 });
+    }
+
     const researchConfig = {
       ...suppliedResearchConfig,
       candidateCount: RESEARCH_CANDIDATES_PER_GENERATION,
