@@ -69,25 +69,75 @@ export default function RegimesPage() {
           `${timeframe} 데이터 계산 중... (${startIndex.toLocaleString()}개 처리 완료)`
         );
 
-        const response = await fetch('/api/regimes/calculate', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            secret,
-            timeframe,
-            startIndex,
-            batchSize: size,
-          }),
-        });
+        let data: any = null;
+        let lastError = '계산 요청에 실패했습니다.';
 
-        const data = await response.json();
+        // 네트워크 단절, 일시적 서버 오류, 레이트 리밋은 같은 배치를 재시도한다.
+        // 저장 작업은 동일 candle_time에 대한 UPSERT이므로 응답 유실 후 재시도해도 안전하다.
+        for (let attempt = 0; attempt < 6; attempt++) {
+          try {
+            const response = await fetch('/api/regimes/calculate', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                secret,
+                timeframe,
+                startIndex,
+                batchSize: size,
+              }),
+            });
 
-        if (!response.ok || !data.success) {
-          throw new Error(
-            data.message || data.error || '계산 요청에 실패했습니다.'
+            const responseData = await response.json().catch(() => ({}));
+
+            if (response.ok && responseData.success) {
+              data = responseData;
+              break;
+            }
+
+            lastError =
+              responseData.message ||
+              responseData.error ||
+              `계산 요청 실패 (HTTP ${response.status})`;
+
+            const retryable =
+              response.status === 408 ||
+              response.status === 425 ||
+              response.status === 429 ||
+              response.status >= 500;
+
+            if (!retryable || attempt === 5) {
+              throw new Error(lastError);
+            }
+          } catch (requestError) {
+            lastError =
+              requestError instanceof Error
+                ? requestError.message
+                : '네트워크 요청에 실패했습니다.';
+
+            if (
+              requestError instanceof Error &&
+              /HTTP 4\d\d/.test(requestError.message) &&
+              !/HTTP (408|425|429)/.test(requestError.message)
+            ) {
+              throw requestError;
+            }
+
+            if (attempt === 5) {
+              throw new Error(`6회 재시도 후 실패: ${lastError}`);
+            }
+          }
+
+          const delayMs = Math.min(15000, 1000 * 2 ** attempt);
+          setMessage(
+            `일시적 오류 발생. ${attempt + 1}/5 재시도 대기 중... (${Math.ceil(delayMs / 1000)}초)`
           );
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+
+        if (!data) {
+          throw new Error(`배치 처리 실패: ${lastError}`);
         }
 
         totalRecords = Number(data.totalRecords || 0);
