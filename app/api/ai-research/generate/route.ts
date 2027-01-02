@@ -136,7 +136,7 @@ function normalizeEntryStructure(value: unknown): unknown {
   };
 
   if (isHistogram(left) && isZero(right) &&
-      ['GT', 'GTE', 'LT', 'LTE', 'CROSS_ABOVE', 'CROSS_BELOW'].includes(String(value.operator))) {
+      ['GT', 'GTE', 'LT', 'LTE', 'EQ', 'CROSS_ABOVE', 'CROSS_BELOW'].includes(String(value.operator))) {
     return Object.fromEntries(
       Object.entries({
         ...value,
@@ -149,13 +149,13 @@ function normalizeEntryStructure(value: unknown): unknown {
   }
 
   if (isZero(left) && isHistogram(right) &&
-      Object.prototype.hasOwnProperty.call(reverseOperator, String(value.operator))) {
+      (String(value.operator) === 'EQ' || Object.prototype.hasOwnProperty.call(reverseOperator, String(value.operator)))) {
     return Object.fromEntries(
       Object.entries({
         ...value,
         left: { type: 'FIELD', value: 'macd' },
         right: { type: 'FIELD', value: 'macd_signal' },
-        operator: reverseOperator[String(value.operator)],
+        operator: String(value.operator) === 'EQ' ? 'EQ' : reverseOperator[String(value.operator)],
       })
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([key, child]) => [key, normalizeEntryStructure(child)]),
