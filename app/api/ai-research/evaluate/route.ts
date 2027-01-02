@@ -4,6 +4,7 @@ import { getDatabase } from '../../../../lib/db';
 import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
 import { REGIME_CLASSIFIER_MARKER, STRATEGY_BACKTEST_CONFIG, STRATEGY_EVALUATION_CONFIG_VERSION, STRATEGY_EVALUATION_THRESHOLDS, createStrategyEvaluationConfig, isCurrentStrategyEvaluationConfig } from '../../../../lib/strategy-evaluation-config';
 import { verifyResearchDatasetSnapshot } from '../../../../lib/research-data-readiness';
+import { getChronologicalSplitBoundaries } from '../../../../lib/research-protocol';
 import {
   validateStrategySpec,
   type StrategySpec,
@@ -683,15 +684,19 @@ export async function POST(request: NextRequest) {
 
     // Chronological split: 55% TRAIN, 25% VALIDATION, 20% untouched TEST.
     // A larger validation window gives regime-specific candidates more out-of-sample trades.
-    const trainEnd = Math.floor(totalCandles * 0.55);
-    const validationEnd = Math.floor(totalCandles * 0.8);
+    const split = getChronologicalSplitBoundaries(totalCandles);
+    const trainEnd = split.trainEnd;
+    const validationEnd = split.validationEnd;
 
-    const trainCandles = dataset.candles.slice(0, trainEnd);
+    const trainCandles = dataset.candles.slice(split.trainStart, split.trainEnd);
     const validationCandles = dataset.candles.slice(
-      trainEnd,
-      validationEnd,
+      split.validationStart,
+      split.validationEnd,
     );
-    const testCandles = dataset.candles.slice(validationEnd);
+    const testCandles = dataset.candles.slice(
+      split.historicalHoldoutStart,
+      split.historicalHoldoutEnd,
+    );
 
     if (
       trainCandles.length < 100 ||
