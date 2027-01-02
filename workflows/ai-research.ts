@@ -129,6 +129,27 @@ async function callFinalValidationApi(
   return { ok: response.ok && data.success === true, httpStatus: response.status, data };
 }
 
+async function readIndependentTestEligibility(cycleId: number): Promise<{ eligible: boolean; reason: string }> {
+  'use step';
+  const sql = getDatabase();
+  const rows = await sql`SELECT research_config FROM ai_research_cycles WHERE id = ${cycleId} LIMIT 1`;
+  const config = rows[0]?.research_config && typeof rows[0].research_config === 'object' && !Array.isArray(rows[0].research_config)
+    ? rows[0].research_config as Record<string, unknown>
+    : {};
+  const protocol = config.researchProtocol && typeof config.researchProtocol === 'object' && !Array.isArray(config.researchProtocol)
+    ? config.researchProtocol as Record<string, unknown>
+    : null;
+
+  // Legacy cycles retain their original behavior. New protocol cycles are
+  // denied access to the repeatedly observed historical holdout by default.
+  if (!protocol) return { eligible: true, reason: 'legacy_cycle_compatibility' };
+  if (protocol.independentTestEligible === true) return { eligible: true, reason: 'explicitly_authorized_lockbox' };
+  return {
+    eligible: false,
+    reason: '과거 홀드아웃은 회고용으로만 보존합니다. 새 미래 데이터 lockbox를 동결·승인해야 독립 TEST를 실행할 수 있습니다.',
+  };
+}
+
 async function runFinalValidation(cycleId: number, origin: string): Promise<Record<string, unknown>> {
   'use workflow';
   const requestFinalValidationApi = async (
@@ -180,7 +201,8 @@ async function runFinalValidation(cycleId: number, origin: string): Promise<Reco
   let testPassed = 0;
   let testRejected = 0;
   let testBatches = 0;
-  if (walkForwardPassed > 0) {
+  const testEligibility = await readIndependentTestEligibility(cycleId);
+  if (walkForwardPassed > 0 && testEligibility.eligible) {
     for (let batch = 0; batch < 10; batch += 1) {
       const result = await requestFinalValidationApi('/api/ai-research/test');
       if (!result.ok) {
@@ -217,7 +239,10 @@ async function runFinalValidation(cycleId: number, origin: string): Promise<Reco
       passed: testPassed,
       rejected: testRejected,
       batches: testBatches,
-      skippedReason: walkForwardPassed === 0 ? 'WALK-FORWARD 통과 후보가 없어 독립 TEST 대상이 없습니다.' : null,
+      skippedReason: walkForwardPassed === 0
+        ? 'WALK-FORWARD 통과 후보가 없어 독립 TEST 대상이 없습니다.'
+        : testEligibility.eligible ? null : testEligibility.reason,
+      eligible: testEligibility.eligible,
     },
   };
   console.log('[research-workflow] Final validation completed', { cycleId, ...finalSummary });
