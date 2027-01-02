@@ -69,6 +69,7 @@ async function loadFutureDataset(sql: ReturnType<typeof getDatabase>, lockbox: R
       ON r.instrument=c.instrument AND r.timeframe=c.timeframe AND r.candle_time=c.candle_time
     WHERE c.instrument=${instrument} AND c.timeframe=${timeframe}
       AND c.candle_time > ${freezeTime}
+      AND (${datasetEndTime}::bigint IS NULL OR c.candle_time <= ${datasetEndTime})
   `;
   const rawCount = Number(counts[0]?.raw_count ?? 0);
   const readyCount = Number(counts[0]?.ready_count ?? 0);
@@ -92,6 +93,7 @@ async function loadFutureDataset(sql: ReturnType<typeof getDatabase>, lockbox: R
       AND r.reasons @> ${JSON.stringify([REGIME_CLASSIFIER_MARKER])}::jsonb
     WHERE c.instrument=${instrument} AND c.timeframe=${timeframe}
       AND c.confirmed=TRUE AND c.candle_time > ${freezeTime}
+      AND (${datasetEndTime}::bigint IS NULL OR c.candle_time <= ${datasetEndTime})
     ORDER BY c.candle_time ASC
   ` as RecordValue[];
   const candles: StrategyCandleSnapshot[] = [];
