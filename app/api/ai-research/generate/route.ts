@@ -1269,7 +1269,7 @@ export async function POST(request: NextRequest) {
         specVersion: strategy.specVersion,
         generationSource: 'GEMINI',
         generationModel: geminiResponse.model,
-        generationPromptVersion: 12,
+        generationPromptVersion: GENERATION_PROMPT_VERSION,
         description: strategy.description,
         direction: strategy.direction,
         timeframe: strategy.timeframe,
