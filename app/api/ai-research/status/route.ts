@@ -165,7 +165,7 @@ export async function GET(request: NextRequest) {
 
     if (cycleRows.length === 0) {
       return NextResponse.json(
-        { error: '해당 연구 사이클을 찾을 수 없습니다.' },
+        { error: `연구번호 #${cycleId}는 아직 연구되지 않았습니다. 존재하는 연구번호를 선택해 주세요.`, code: 'RESEARCH_NOT_FOUND', cycleId },
         { status: 404 }
       );
     }

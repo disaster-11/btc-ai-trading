@@ -106,7 +106,8 @@ type ResearchStatus = {
 
 
 export default function AIResearchPage() {
-  const [cycleId, setCycleId] = useState('1');
+  const [cycleId, setCycleId] = useState('');
+  const [latestCycleId, setLatestCycleId] = useState<number | null>(null);
   const [creatingCycle, setCreatingCycle] = useState(false);
   const [preferredGeminiModel, setPreferredGeminiModel] = useState('gemini-3.5-flash-lite');
   const [data, setData] = useState<ResearchStatus | null>(null);
@@ -134,6 +135,30 @@ export default function AIResearchPage() {
   }, []);
 
   useEffect(() => {
+    if (!authenticated) return;
+    let active = true;
+    fetch('/api/ai-research/cycles', { cache: 'no-store' })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok || result.success !== true) throw new Error(result.message || '최신 연구번호를 불러오지 못했습니다.');
+        if (!active) return;
+        const latestId = result.latestCycleId == null ? null : Number(result.latestCycleId);
+        setLatestCycleId(latestId);
+        if (latestId !== null) {
+          setCycleId(String(latestId));
+          setMessage(`최신 연구번호 #${latestId}를 자동으로 선택했습니다.`);
+        } else {
+          setCycleId('');
+          setMessage('아직 생성된 연구가 없습니다. 새 연구 사이클을 생성해 주세요.');
+        }
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : '최신 연구번호를 불러오지 못했습니다.');
+      });
+    return () => { active = false; };
+  }, [authenticated]);
+
+  useEffect(() => {
     const saved = data?.preferredGeminiModel;
     if (saved && ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'].includes(saved)) {
       setPreferredGeminiModel(saved);
@@ -156,6 +181,13 @@ export default function AIResearchPage() {
           );
           const status = await response.json();
           if (!response.ok) {
+            if (response.status === 404) {
+              if (active) {
+                setData(null);
+                setMessage(`연구번호 #${id}는 아직 연구되지 않았습니다. 존재하는 연구번호를 선택하거나 새 연구를 생성해 주세요.`);
+              }
+              break;
+            }
             // A temporary status API/network failure must not detach the UI
             // from an already-running durable server workflow.
             if ([408, 425, 429, 500, 502, 503, 504].includes(response.status)) {
@@ -231,10 +263,16 @@ export default function AIResearchPage() {
 
     const result = await response.json();
 
+    if (response.status === 404) {
+      setData(null);
+      setMessage(`연구번호 #${id}는 아직 연구되지 않았습니다. 존재하는 연구번호를 선택하거나 새 연구를 생성해 주세요.`);
+      return null as unknown as ResearchStatus;
+    }
     if (!response.ok) {
       throw new Error(result.error || '상태 조회에 실패했습니다.');
     }
 
+    setMessage('');
     setData(result);
     return result as ResearchStatus;
   }
@@ -409,6 +447,7 @@ export default function AIResearchPage() {
       }
       const createdId = Number(result.cycle.id);
       setCycleId(String(createdId));
+      setLatestCycleId(createdId);
       setPreflight(null);
       setData(null);
       setMonitoring(false);
@@ -752,9 +791,12 @@ export default function AIResearchPage() {
           min="1"
           value={cycleId}
           disabled={autoRunning}
-          onChange={(event) => setCycleId(event.target.value)}
+          onChange={(event) => { setCycleId(event.target.value); setMessage(''); setData(null); }}
           className="mb-2 w-full rounded-lg border px-3 py-2"
         />
+        <p className="mb-2 text-xs text-gray-500">
+          {latestCycleId === null ? '등록된 연구 없음' : `최신 연구번호: #${latestCycleId} · 기본값으로 자동 선택됩니다.`}
+        </p>
         <button
           onClick={createResearchCycle}
           disabled={creatingCycle || loading || autoRunning}
