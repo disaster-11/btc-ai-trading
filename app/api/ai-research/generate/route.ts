@@ -115,6 +115,53 @@ function normalizeEntryStructure(value: unknown): unknown {
   }
   if (!isRecord(value)) return value;
   if (value.type === 'NUMBER') return { type: 'NUMBER' };
+
+  // The indicator pipeline defines macd_histogram as macd - macd_signal.
+  // Treat comparisons against numeric zero as the equivalent MACD relation,
+  // so a model cannot bypass duplicate detection by switching between these
+  // two representations (e.g. macd_histogram > 0 vs macd > macd_signal).
+  const left = isRecord(value.left) ? value.left : null;
+  const right = isRecord(value.right) ? value.right : null;
+  const isHistogram = (operand: Record<string, unknown> | null) =>
+    operand?.type === 'FIELD' && operand.value === 'macd_histogram';
+  const isZero = (operand: Record<string, unknown> | null) =>
+    operand?.type === 'NUMBER' && operand.value === 0;
+  const reverseOperator: Record<string, string> = {
+    GT: 'LT',
+    GTE: 'LTE',
+    LT: 'GT',
+    LTE: 'GTE',
+    CROSS_ABOVE: 'CROSS_BELOW',
+    CROSS_BELOW: 'CROSS_ABOVE',
+  };
+
+  if (isHistogram(left) && isZero(right) &&
+      ['GT', 'GTE', 'LT', 'LTE', 'CROSS_ABOVE', 'CROSS_BELOW'].includes(String(value.operator))) {
+    return Object.fromEntries(
+      Object.entries({
+        ...value,
+        left: { type: 'FIELD', value: 'macd' },
+        right: { type: 'FIELD', value: 'macd_signal' },
+      })
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, child]) => [key, normalizeEntryStructure(child)]),
+    );
+  }
+
+  if (isZero(left) && isHistogram(right) &&
+      Object.prototype.hasOwnProperty.call(reverseOperator, String(value.operator))) {
+    return Object.fromEntries(
+      Object.entries({
+        ...value,
+        left: { type: 'FIELD', value: 'macd_signal' },
+        right: { type: 'FIELD', value: 'macd' },
+        operator: reverseOperator[String(value.operator)],
+      })
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, child]) => [key, normalizeEntryStructure(child)]),
+    );
+  }
+
   return Object.fromEntries(
     Object.entries(value)
       .sort(([a], [b]) => a.localeCompare(b))
@@ -1200,7 +1247,7 @@ export async function POST(request: NextRequest) {
         specVersion: strategy.specVersion,
         generationSource: 'GEMINI',
         generationModel: geminiResponse.model,
-        generationPromptVersion: 11,
+        generationPromptVersion: 12,
         description: strategy.description,
         direction: strategy.direction,
         timeframe: strategy.timeframe,
