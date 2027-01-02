@@ -565,6 +565,17 @@ export async function POST(request: NextRequest) {
 
     const cycle = cycles[0];
     const researchConfig = isRecord(cycle.research_config) ? cycle.research_config : {};
+    const researchProtocol = isRecord(researchConfig.researchProtocol)
+      ? researchConfig.researchProtocol
+      : null;
+    if (researchProtocol && researchProtocol.independentTestEligible !== true) {
+      return jsonResponse({
+        success: false,
+        error: '이 사이클의 과거 20% 홀드아웃은 독립 TEST로 사용할 수 없습니다. 연구 프로토콜을 동결하고 새 미래 데이터로 별도 lockbox를 구성한 뒤 명시적으로 승인해야 합니다.',
+        testPolicy: researchProtocol.independentTest ?? null,
+        independentTestExecuted: false,
+      }, 409);
+    }
     const dataSnapshot = isRecord(researchConfig.dataSnapshot) ? researchConfig.dataSnapshot : {};
     const snapshotLatestCandleTime = Number(dataSnapshot.latestCandleTime);
     const architectureVersion = Number(researchConfig.researchArchitectureVersion ?? 1);
