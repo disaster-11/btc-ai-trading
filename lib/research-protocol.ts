@@ -50,6 +50,7 @@ export function createResearchProtocolManifest(input: {
     },
     dataSplit: RESEARCH_DATA_SPLIT,
     walkForward: RESEARCH_WALK_FORWARD,
+    independentTestEligible: RESEARCH_TEST_POLICY.eligibleAtCycleCreation,
     independentTest: RESEARCH_TEST_POLICY,
     invariant: {
       testResultsMayEnterGenerationContext: false,
