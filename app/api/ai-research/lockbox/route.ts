@@ -152,51 +152,60 @@ export async function POST(request: NextRequest) {
       const protocol = isRecord(config.researchProtocol) ? config.researchProtocol : null;
       if (!protocol || protocol.version !== 'btc-research-protocol-v1') return json({ success:false,error:'새 연구 프로토콜로 생성된 사이클만 미래 독립 TEST 대상으로 동결할 수 있습니다.' },409);
       if (cycle.status !== 'COMPLETED' || cycle.instrument !== 'BTC-USDT' || !INTERVAL_MS[String(cycle.timeframe)]) return json({ success:false,error:'완료된 BTC-USDT 1H/4H/1D 연구 사이클만 동결할 수 있습니다.' },409);
-      const candidates = await sql`
-        SELECT c.id,c.strategy_name,c.strategy_type,c.hypothesis,c.parameters,c.entry_rules,c.exit_rules
-        FROM ai_strategy_candidates c
-        WHERE c.cycle_id=${cycleId} AND c.status='AWAITING_FUTURE_TEST'
-          AND EXISTS (
-            SELECT 1 FROM ai_strategy_evaluations w
-            WHERE w.candidate_id=c.id AND w.dataset_role='VALIDATION'
-              AND w.evaluation_stage='WALK_FORWARD' AND w.passed=TRUE
-              AND w.evaluation_config->>'evaluationConfigVersion'=${STRATEGY_EVALUATION_CONFIG_VERSION}
-              AND w.evaluation_config->>'regimeClassifierVersion'=${REGIME_CLASSIFIER_VERSION}
-          )
-        ORDER BY c.id
-      `;
-      if (!candidates.length) return json({ success:false,error:'WALK-FORWARD까지 통과하고 AWAITING_FUTURE_TEST 상태인 후보가 없습니다. 동결할 수 없습니다.' },409);
       const latest = await sql`SELECT MAX(candle_time)::bigint AS latest FROM market_candles WHERE instrument=${String(cycle.instrument)} AND timeframe=${String(cycle.timeframe)} AND confirmed=TRUE`;
       const freezeTime = Number(latest[0]?.latest ?? 0);
       if (!Number.isSafeInteger(freezeTime) || freezeTime <= 0) return json({ success:false,error:'동결 기준이 될 최신 확정 캔들이 없습니다.' },422);
       const lockboxes = await sql`
-        INSERT INTO ai_research_lockboxes
-          (cycle_id,instrument,timeframe,protocol_version,code_revision,status,freeze_candle_time,candidate_count)
-        VALUES
-          (${cycleId},${String(cycle.instrument)},${String(cycle.timeframe)},
-           ${String(protocol.version)},${protocol.codeRevision ? String(protocol.codeRevision) : null},
-           'WAITING_FOR_DATA',${freezeTime},${candidates.length})
-        RETURNING id,cycle_id,status,frozen_at,freeze_candle_time,candidate_count
-      `;
-      const lockboxId = String(lockboxes[0].id);
-      for (const candidate of candidates as RecordValue[]) {
-        const p = isRecord(candidate.parameters) ? candidate.parameters : {};
-        const snapshot = {
-          specVersion:p.specVersion,name:candidate.strategy_name,description:p.description,
-          instrument:'BTC-USDT',timeframe:String(cycle.timeframe),direction:p.direction,
-          strategyType:candidate.strategy_type,hypothesis:candidate.hypothesis,
-          targetRegime:p.targetRegime,entry:candidate.entry_rules,exit:candidate.exit_rules,risk:p.risk,
-        };
-        await sql`
+        WITH eligible AS MATERIALIZED (
+          SELECT c.id AS candidate_id,
+            jsonb_build_object(
+              'specVersion',c.parameters->'specVersion',
+              'name',c.strategy_name,
+              'description',c.parameters->'description',
+              'instrument','BTC-USDT',
+              'timeframe',${String(cycle.timeframe)},
+              'direction',c.parameters->'direction',
+              'strategyType',c.strategy_type,
+              'hypothesis',c.hypothesis,
+              'targetRegime',c.parameters->'targetRegime',
+              'entry',c.entry_rules,
+              'exit',c.exit_rules,
+              'risk',c.parameters->'risk'
+            ) AS strategy_snapshot
+          FROM ai_strategy_candidates c
+          WHERE c.cycle_id=${cycleId} AND c.status='AWAITING_FUTURE_TEST'
+            AND EXISTS (
+              SELECT 1 FROM ai_strategy_evaluations w
+              WHERE w.candidate_id=c.id AND w.dataset_role='VALIDATION'
+                AND w.evaluation_stage='WALK_FORWARD' AND w.passed=TRUE
+                AND w.evaluation_config->>'evaluationConfigVersion'=${STRATEGY_EVALUATION_CONFIG_VERSION}
+                AND w.evaluation_config->>'regimeClassifierVersion'=${REGIME_CLASSIFIER_VERSION}
+            )
+          ORDER BY c.id
+          FOR UPDATE OF c
+        ),
+        new_lockbox AS (
+          INSERT INTO ai_research_lockboxes
+            (cycle_id,instrument,timeframe,protocol_version,code_revision,status,freeze_candle_time,candidate_count)
+          SELECT ${cycleId},${String(cycle.instrument)},${String(cycle.timeframe)},
+            ${String(protocol.version)},${protocol.codeRevision ? String(protocol.codeRevision) : null},
+            'WAITING_FOR_DATA',${freezeTime},COUNT(*)::int
+          FROM eligible
+          HAVING COUNT(*) > 0
+          RETURNING id,cycle_id,status,frozen_at,freeze_candle_time,candidate_count
+        ),
+        inserted_candidates AS (
           INSERT INTO ai_research_lockbox_candidates(lockbox_id,candidate_id,strategy_snapshot,strategy_fingerprint)
-          VALUES(${lockboxId},${String(candidate.id)},${JSON.stringify(snapshot)}::jsonb,
-            md5(${JSON.stringify(snapshot)}::text))
-          ON CONFLICT(candidate_id) DO NOTHING
-        `;
-      }
-      const saved = await sql`SELECT COUNT(*)::int AS total FROM ai_research_lockbox_candidates WHERE lockbox_id=${lockboxId}`;
-      if (Number(saved[0]?.total) !== candidates.length) throw new Error('후보 스냅샷 동결 수가 일치하지 않습니다.');
-      return json({ success:true, lockbox:lockboxes[0], frozenCandidateCount:candidates.length, nextAction:'동결 이후 새 캔들이 쌓인 뒤 refresh를 실행합니다.' });
+          SELECT l.id,e.candidate_id,e.strategy_snapshot,md5(e.strategy_snapshot::text)
+          FROM eligible e CROSS JOIN new_lockbox l
+          RETURNING id
+        )
+        SELECT l.id,l.cycle_id,l.status,l.frozen_at,l.freeze_candle_time,l.candidate_count,
+          (SELECT COUNT(*)::int FROM inserted_candidates) AS frozen_candidate_count
+        FROM new_lockbox l
+      `;
+      if (!lockboxes.length) return json({ success:false,error:'WALK-FORWARD까지 통과하고 AWAITING_FUTURE_TEST 상태인 후보가 없습니다. 동결할 수 없습니다.' },409);
+      return json({ success:true, lockbox:lockboxes[0], frozenCandidateCount:Number(lockboxes[0].frozen_candidate_count), nextAction:'동결 이후 새 캔들이 쌓인 뒤 refresh를 실행합니다.' });
     }
 
     const lockboxId = parseId(body.lockboxId);
@@ -206,7 +215,7 @@ export async function POST(request: NextRequest) {
     const lockbox = boxes[0] as RecordValue;
 
     if (body.action === 'refresh') {
-      if (!['FROZEN','WAITING_FOR_DATA','FAILED'].includes(String(lockbox.status))) return json({ success:false,error:'READY 이후 데이터셋은 변경할 수 없습니다. 실행 전 데이터셋 동결이 유지됩니다.' },409);
+      if (!['FROZEN','WAITING_FOR_DATA'].includes(String(lockbox.status))) return json({ success:false,error:'READY 이후 데이터셋은 변경할 수 없습니다. 실행 전 데이터셋 동결이 유지됩니다.' },409);
       const dataset = await loadFutureDataset(sql,lockbox);
       if (!dataset.ready) {
         await sql`UPDATE ai_research_lockboxes SET status='WAITING_FOR_DATA',last_error=${dataset.reason},updated_at=NOW() WHERE id=${lockboxId} AND status NOT IN ('RUNNING','COMPLETED')`;
