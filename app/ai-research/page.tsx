@@ -284,7 +284,8 @@ export default function AIResearchPage() {
           lastError = result.message || result.error || `레짐 계산 실패 (HTTP ${response.status})`;
           const retryable = response.status === 408 || response.status === 425 ||
             response.status === 429 || response.status >= 500;
-          if (!retryable || attempt === 5) throw new Error(lastError);
+          if (!retryable) throw new Error(`HTTP ${response.status}: ${lastError}`);
+          if (attempt === 5) throw new Error(lastError);
         } catch (error) {
           lastError = error instanceof Error ? error.message : '레짐 계산 요청에 실패했습니다.';
           if (/HTTP 4\d\d/.test(lastError) && !/HTTP (408|425|429)/.test(lastError)) throw error;
