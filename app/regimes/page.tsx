@@ -75,6 +75,7 @@ export default function RegimesPage() {
         // 네트워크 단절, 일시적 서버 오류, 레이트 리밋은 같은 배치를 재시도한다.
         // 저장 작업은 동일 candle_time에 대한 UPSERT이므로 응답 유실 후 재시도해도 안전하다.
         for (let attempt = 0; attempt < 6; attempt++) {
+          let stopRetrying = false;
           try {
             const response = await fetch('/api/regimes/calculate', {
               method: 'POST',
@@ -107,7 +108,11 @@ export default function RegimesPage() {
               response.status === 429 ||
               response.status >= 500;
 
-            if (!retryable || attempt === 5) {
+            if (!retryable) {
+              stopRetrying = true;
+              throw new Error(lastError);
+            }
+            if (attempt === 5) {
               throw new Error(lastError);
             }
           } catch (requestError) {
