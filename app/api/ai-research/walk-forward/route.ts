@@ -108,6 +108,7 @@ export async function POST(request: NextRequest) {
     if (cycles.length === 0) return NextResponse.json({ success: false, error: '연구 사이클을 찾을 수 없습니다.' }, { status: 404 });
     const cycle = cycles[0];
     const researchConfig = isRecord(cycle.research_config) ? cycle.research_config : {};
+    const isFutureLockboxProtocol = isRecord(researchConfig.researchProtocol);
     const dataSnapshot = isRecord(researchConfig.dataSnapshot) ? researchConfig.dataSnapshot : {};
     const snapshotLatestCandleTime = Number(dataSnapshot.latestCandleTime);
     const architectureVersion = Number(researchConfig.researchArchitectureVersion ?? 1);
@@ -345,6 +346,13 @@ export async function POST(request: NextRequest) {
       `;
       if (!passed) {
         await sql`UPDATE ai_strategy_candidates SET status = 'REJECTED', rejection_reason = ${rejectionReason}, updated_at = NOW() WHERE id = ${candidateId} AND status = 'TESTING'`;
+      } else if (isFutureLockboxProtocol) {
+        // A successful stability check is not an independent TEST pass.
+        // Keep it explicitly eligible for a future, frozen lockbox instead
+        // of leaving it in the ambiguous generic TESTING state.
+        await sql`UPDATE ai_strategy_candidates
+          SET status = 'AWAITING_FUTURE_TEST', rejection_reason = NULL, updated_at = NOW()
+          WHERE id = ${candidateId} AND status = 'TESTING'`;
       }
       results.push({ candidateId, strategyName: candidate.strategy_name, targetRegime: strategy.targetRegime, passed, totalTrades, meanReturnPct, profitFactor, worstDrawdownPct, profitableFolds, adequateFolds, rejectionReason, folds: foldResults });
     }
