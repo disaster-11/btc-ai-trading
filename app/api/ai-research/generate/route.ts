@@ -238,7 +238,8 @@ function buildRegimeFailureDiagnostics(
 ): Array<Record<string, unknown>> {
   const profilesByName = new Map<string, Record<string, unknown>>();
   for (const row of existingRows) {
-    profilesByName.set(String(row.strategy_name ?? ''), row);
+    const name = String(row.strategy_name ?? '');
+    if (!profilesByName.has(name)) profilesByName.set(name, row);
   }
 
   const regimes = [
@@ -259,7 +260,6 @@ function buildRegimeFailureDiagnostics(
     const categories: Record<string, number> = {};
     const evaluated = rows.map((item) => {
       const train = isRecord(item.trainMetrics) ? item.trainMetrics : {};
-      const validation = isRecord(item.validationMetrics) ? item.validationMetrics : {};
       const pf = Number(train.profitFactor);
       const result = Number(train.totalReturnPct);
       const trades = Number(train.totalTrades);
@@ -966,8 +966,6 @@ export async function POST(request: NextRequest) {
         direction: parameters.direction,
         targetRegime: parameters.targetRegime,
         entry: row.entry_rules,
-        exit: row.exit_rules,
-        risk: parameters.risk,
       });
       seenFingerprints.add(fingerprint);
       if (!fingerprintOwners.has(fingerprint)) {
