@@ -795,9 +795,8 @@ export async function POST(request: NextRequest) {
         totalCandles,
         trainCandles: trainCandles.length,
         validationCandles: validationCandles.length,
-        testCandles: testCandles.length,
-        testUsage: '최종 테스트 구간은 평가에 사용하지 않음',
-        splitPct: { train: 55, validation: 25, independentTest: 20 },
+        historicalHoldoutExcluded: true,
+        splitPct: { train: 55, validation: 25, historicalHoldoutExcluded: 20 },
       },
       config: {
         initialCapital: 10000,
