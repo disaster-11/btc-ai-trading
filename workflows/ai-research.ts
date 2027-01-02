@@ -143,10 +143,9 @@ async function readIndependentTestEligibility(cycleId: number): Promise<{ eligib
   // Legacy cycles retain their original behavior. New protocol cycles are
   // denied access to the repeatedly observed historical holdout by default.
   if (!protocol) return { eligible: true, reason: 'legacy_cycle_compatibility' };
-  if (protocol.independentTestEligible === true) return { eligible: true, reason: 'explicitly_authorized_lockbox' };
   return {
     eligible: false,
-    reason: '과거 홀드아웃은 회고용으로만 보존합니다. 새 미래 데이터 lockbox를 동결·승인해야 독립 TEST를 실행할 수 있습니다.',
+    reason: '새 연구 프로토콜의 미래 데이터 lockbox 승인·실행 경로가 구현될 때까지 과거 홀드아웃 TEST는 실행하지 않습니다.',
   };
 }
 
