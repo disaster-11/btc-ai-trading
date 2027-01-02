@@ -27,6 +27,24 @@ export const RESEARCH_WALK_FORWARD = {
   reoptimizesParametersPerFold: false,
 } as const;
 
+export function getChronologicalSplitBoundaries(totalCandles: number) {
+  if (!Number.isSafeInteger(totalCandles) || totalCandles < 1) {
+    throw new Error('총 캔들 수는 양의 정수여야 합니다.');
+  }
+  const trainEnd = Math.floor(totalCandles * RESEARCH_DATA_SPLIT.trainingRatio);
+  const validationEnd = Math.floor(
+    totalCandles * (RESEARCH_DATA_SPLIT.trainingRatio + RESEARCH_DATA_SPLIT.validationRatio),
+  );
+  return {
+    trainStart: 0,
+    trainEnd,
+    validationStart: trainEnd,
+    validationEnd,
+    historicalHoldoutStart: validationEnd,
+    historicalHoldoutEnd: totalCandles,
+  };
+}
+
 export const RESEARCH_TEST_POLICY = {
   mode: 'FUTURE_LOCKBOX_ONLY',
   eligibleAtCycleCreation: false,
