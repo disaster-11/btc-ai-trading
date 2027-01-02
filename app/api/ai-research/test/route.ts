@@ -4,6 +4,7 @@ import { getDatabase } from '../../../../lib/db';
 import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
 import { REGIME_CLASSIFIER_MARKER, STRATEGY_BACKTEST_CONFIG, STRATEGY_EVALUATION_CONFIG_VERSION, STRATEGY_EVALUATION_THRESHOLDS, createStrategyEvaluationConfig, isCurrentStrategyEvaluationConfig } from '../../../../lib/strategy-evaluation-config';
 import { verifyResearchDatasetSnapshot } from '../../../../lib/research-data-readiness';
+import { getChronologicalSplitBoundaries } from '../../../../lib/research-protocol';
 import {
   validateStrategySpec,
   type StrategySpec,
@@ -568,10 +569,10 @@ export async function POST(request: NextRequest) {
     const researchProtocol = isRecord(researchConfig.researchProtocol)
       ? researchConfig.researchProtocol
       : null;
-    if (researchProtocol && researchProtocol.independentTestEligible !== true) {
+    if (researchProtocol) {
       return jsonResponse({
         success: false,
-        error: '이 사이클의 과거 20% 홀드아웃은 독립 TEST로 사용할 수 없습니다. 연구 프로토콜을 동결하고 새 미래 데이터로 별도 lockbox를 구성한 뒤 명시적으로 승인해야 합니다.',
+        error: '새 연구 프로토콜에서는 과거 20% 홀드아웃을 독립 TEST로 실행하지 않습니다. 미래 데이터 lockbox를 별도 구성하고 동결하는 전용 승인 절차가 구현될 때까지 TEST 실행은 차단됩니다.',
         testPolicy: researchProtocol.independentTest ?? null,
         independentTestExecuted: false,
       }, 409);
@@ -778,10 +779,14 @@ export async function POST(request: NextRequest) {
     const totalCandles = dataset.candles.length;
 
     // TRAINING API와 동일한 시간순 55/25/20 분할
-    const trainEnd = Math.floor(totalCandles * 0.55);
-    const validationEnd = Math.floor(totalCandles * 0.8);
+    const split = getChronologicalSplitBoundaries(totalCandles);
+    const trainEnd = split.trainEnd;
+    const validationEnd = split.validationEnd;
 
-    const testCandles = dataset.candles.slice(validationEnd);
+    const testCandles = dataset.candles.slice(
+      split.historicalHoldoutStart,
+      split.historicalHoldoutEnd,
+    );
 
     if (testCandles.length < 50) {
       return jsonResponse(
