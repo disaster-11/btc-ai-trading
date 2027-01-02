@@ -53,6 +53,7 @@ async function loadFutureDataset(sql: ReturnType<typeof getDatabase>, lockbox: R
   const instrument = String(lockbox.instrument);
   const timeframe = String(lockbox.timeframe);
   const freezeTime = Number(lockbox.freeze_candle_time);
+  const datasetEndTime = lockbox.dataset_end_time == null ? null : Number(lockbox.dataset_end_time);
   const counts = await sql`
     SELECT
       COUNT(*) FILTER (WHERE c.confirmed = TRUE)::int AS raw_count,
