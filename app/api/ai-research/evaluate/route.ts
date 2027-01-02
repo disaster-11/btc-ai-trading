@@ -4,6 +4,8 @@ import { getDatabase } from '../../../../lib/db';
 import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
 import { REGIME_CLASSIFIER_MARKER, STRATEGY_BACKTEST_CONFIG, STRATEGY_EVALUATION_CONFIG_VERSION, STRATEGY_EVALUATION_THRESHOLDS, createStrategyEvaluationConfig, isCurrentStrategyEvaluationConfig } from '../../../../lib/strategy-evaluation-config';
 import { verifyResearchDatasetSnapshot } from '../../../../lib/research-data-readiness';
+import { getChronologicalSplitBoundaries } from '../../../../lib/research-protocol';
+import { evaluateStrategyMetrics, type StrategyEvaluationMetrics, type StrategyEvaluationOutcome } from '../../../../lib/strategy-evaluation';
 import {
   validateStrategySpec,
   type StrategySpec,
@@ -35,29 +37,8 @@ type CandidateRow = {
   exit_rules: Record<string, unknown>;
 };
 
-type EvaluationMetrics = {
-  totalReturnPct: number | null;
-  maxDrawdownPct: number | null;
-  winRate: number | null;
-  profitFactor: number | null;
-  totalTrades: number | null;
-  totalFees: number | null;
-  slippageCost: number | null;
-  rawResult?: Record<string, unknown>;
-  allMarketMetrics?: {
-    totalReturnPct: number;
-    maxDrawdownPct: number;
-    totalTrades: number;
-    profitFactor: number | null;
-    entryRegimeBreakdown: Array<Record<string, unknown>>;
-  };
-};
-
-type EvaluationOutcome = {
-  passed: boolean;
-  rejectionReason: string | null;
-  metrics: EvaluationMetrics;
-};
+type EvaluationMetrics = StrategyEvaluationMetrics;
+type EvaluationOutcome = StrategyEvaluationOutcome;
 
 type EvaluationSummary = {
   candidateId: string;
@@ -128,24 +109,6 @@ function reconstructStrategy(
   };
 }
 
-function getMetric(
-  result: Record<string, unknown>,
-  keys: string[],
-): number | null {
-  for (const key of keys) {
-    const value = result[key];
-
-    if (
-      typeof value === 'number' &&
-      Number.isFinite(value)
-    ) {
-      return value;
-    }
-  }
-
-  return null;
-}
-
 function toNullableNumber(value: unknown): number | null {
   if (value === null || value === undefined) {
     return null;
@@ -158,105 +121,7 @@ function toNullableNumber(value: unknown): number | null {
     : null;
 }
 
-function evaluateMetrics(
-  result: Record<string, unknown>,
-): EvaluationOutcome {
-  const totalReturnPct = getMetric(result, [
-    'totalReturnPct',
-    'total_return_pct',
-  ]);
-
-  const maxDrawdownPct = getMetric(result, [
-    'maxDrawdownPct',
-    'max_drawdown_pct',
-  ]);
-
-  const winRate = getMetric(result, [
-    'winRate',
-    'winRatePct',
-    'win_rate',
-  ]);
-
-  const profitFactor = getMetric(result, [
-    'profitFactor',
-    'profit_factor',
-  ]);
-
-  const totalTrades = getMetric(result, [
-    'totalTrades',
-    'tradeCount',
-    'total_trades',
-  ]);
-
-  const totalFees = getMetric(result, [
-    'totalFees',
-    'total_fees',
-  ]);
-
-  const slippageCost = getMetric(result, [
-    'slippageCost',
-    'totalSlippageCost',
-    'slippage_cost',
-    'total_slippage_cost',
-  ]);
-
-  const metrics: EvaluationMetrics = {
-    totalReturnPct,
-    maxDrawdownPct,
-    winRate,
-    profitFactor,
-    totalTrades,
-    totalFees,
-    slippageCost,
-    rawResult: result,
-  };
-
-  const failures: string[] = [];
-
-  if (totalReturnPct === null) {
-    failures.push('총수익률을 확인할 수 없습니다.');
-  }
-
-  if (maxDrawdownPct === null) {
-    failures.push('최대 낙폭을 확인할 수 없습니다.');
-  }
-
-  if (profitFactor === null) {
-    failures.push('Profit Factor를 확인할 수 없습니다.');
-  }
-
-  if (totalTrades === null || totalTrades < STRATEGY_EVALUATION_THRESHOLDS.minimumTrades) {
-    failures.push('거래 표본이 30회 미만입니다.');
-  }
-
-  if (
-    maxDrawdownPct !== null &&
-    Math.abs(maxDrawdownPct) > STRATEGY_EVALUATION_THRESHOLDS.maximumDrawdownPct
-  ) {
-    failures.push('최대 낙폭이 25%를 초과했습니다.');
-  }
-
-  if (
-    profitFactor !== null &&
-    profitFactor < STRATEGY_EVALUATION_THRESHOLDS.minimumProfitFactor
-  ) {
-    failures.push('Profit Factor가 1.2 미만입니다.');
-  }
-
-  if (
-    totalReturnPct !== null &&
-    totalReturnPct <= STRATEGY_EVALUATION_THRESHOLDS.minimumReturnPctExclusive
-  ) {
-    failures.push('총수익률이 0 이하입니다.');
-  }
-
-  return {
-    passed: failures.length === 0,
-    rejectionReason:
-      failures.length > 0 ? failures.join(' ') : null,
-    metrics,
-  };
-}
+const evaluateMetrics = evaluateStrategyMetrics;
 
 function attachAllMarketMetrics(
   outcome: EvaluationOutcome,
@@ -681,32 +546,25 @@ export async function POST(request: NextRequest) {
 
     const totalCandles = dataset.candles.length;
 
-    // Chronological split: 55% TRAIN, 25% VALIDATION, 20% untouched TEST.
-    // A larger validation window gives regime-specific candidates more out-of-sample trades.
-    const trainEnd = Math.floor(totalCandles * 0.55);
-    const validationEnd = Math.floor(totalCandles * 0.8);
-
-    const trainCandles = dataset.candles.slice(0, trainEnd);
+    // The generation/evaluation phase only consumes TRAIN and VALIDATION.
+    // The historical final 20% is deliberately not sliced or inspected here;
+    // it is not a pristine independent TEST after repeated historical use.
+    const split = getChronologicalSplitBoundaries(totalCandles);
+    const trainCandles = dataset.candles.slice(split.trainStart, split.trainEnd);
     const validationCandles = dataset.candles.slice(
-      trainEnd,
-      validationEnd,
+      split.validationStart,
+      split.validationEnd,
     );
-    const testCandles = dataset.candles.slice(validationEnd);
 
-    if (
-      trainCandles.length < 100 ||
-      validationCandles.length < 50 ||
-      testCandles.length < 50
-    ) {
+    if (trainCandles.length < 100 || validationCandles.length < 50) {
       return jsonResponse(
         {
           success: false,
-          error: '학습, 검증, 테스트 데이터가 충분하지 않습니다.',
+          error: '학습 및 검증 데이터가 충분하지 않습니다.',
           dataInfo: {
             totalCandles,
             train: trainCandles.length,
             validation: validationCandles.length,
-            test: testCandles.length,
           },
         },
         422,
@@ -913,7 +771,7 @@ export async function POST(request: NextRequest) {
       SELECT COUNT(*)::int AS count
       FROM ai_strategy_candidates
       WHERE cycle_id = ${cycleId}
-        AND status IN ('TESTING', 'PASSED', 'REJECTED')
+        AND status IN ('TESTING', 'AWAITING_FUTURE_TEST', 'PASSED', 'REJECTED')
     `;
 
     const completedCount = Number(
@@ -937,9 +795,8 @@ export async function POST(request: NextRequest) {
         totalCandles,
         trainCandles: trainCandles.length,
         validationCandles: validationCandles.length,
-        testCandles: testCandles.length,
-        testUsage: '최종 테스트 구간은 평가에 사용하지 않음',
-        splitPct: { train: 55, validation: 25, independentTest: 20 },
+        historicalHoldoutExcluded: true,
+        splitPct: { train: 55, validation: 25, historicalHoldoutExcluded: 20 },
       },
       config: {
         initialCapital: 10000,

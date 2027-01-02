@@ -2,6 +2,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import ResearchLockboxPanel from './lockbox-panel';
 
 const GEMINI_FALLBACK_MODELS = [
   'gemini-helium',
@@ -700,6 +701,7 @@ export default function AIResearchPage() {
     FAILED: '실패',
     PASSED: '통과',
     TESTING: '최종 검증 대기',
+    AWAITING_FUTURE_TEST: '미래 독립 TEST 대기',
     REJECTED: '탈락',
     GENERATED: '생성됨',
     GENERATE: '전략 생성',
@@ -867,13 +869,7 @@ export default function AIResearchPage() {
             WALK-FORWARD 검증
           </button>
 
-          <button
-            onClick={runFinalTest}
-            disabled={loading || autoRunning}
-            className="rounded-lg border border-purple-600 px-4 py-2 text-purple-700 disabled:opacity-50"
-          >
-            WALK-FORWARD → 독립 TEST 실행
-          </button>
+          <p className="self-center text-sm text-violet-800">미래 독립 TEST는 상단 Lockbox에서만 동결·실행합니다.</p>
 
           <button
             onClick={selectStrategy}
@@ -956,6 +952,8 @@ export default function AIResearchPage() {
           </p>
         )}
       </section>}
+
+      {authenticated && <ResearchLockboxPanel cycleId={Number(cycleId)} />}
 
       {authenticated && data && (
         <>

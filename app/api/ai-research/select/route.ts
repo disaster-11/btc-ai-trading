@@ -40,7 +40,7 @@ function qualifies(row: TestEvaluation): boolean {
   const drawdown = toNullableNumber(row.max_drawdown_pct);
   const totalReturn = toNullableNumber(row.total_return_pct);
 
-  return row.candidate_status === 'PASSED' && row.passed === true && isCurrentStrategyEvaluationConfig(row.evaluation_config) &&
+  return (row.candidate_status === 'PASSED' || row.candidate_status === 'AWAITING_FUTURE_TEST') && row.passed === true && isCurrentStrategyEvaluationConfig(row.evaluation_config) &&
     trades !== null && trades >= MIN_TRADES &&
     profitFactor !== null && profitFactor >= MIN_PROFIT_FACTOR &&
     drawdown !== null && drawdown <= MAX_DRAWDOWN_PCT &&
@@ -110,8 +110,21 @@ export async function GET(request: NextRequest) {
           evaluation_config
         FROM ai_strategy_evaluations
         WHERE candidate_id = c.id
-          AND evaluation_stage = 'OUT_OF_SAMPLE'
           AND dataset_role = 'TEST'
+          AND (
+            evaluation_stage = 'OUT_OF_SAMPLE'
+            OR (
+              evaluation_stage = 'FUTURE_LOCKBOX_TEST'
+              AND EXISTS (
+                SELECT 1
+                FROM ai_research_lockbox_candidates lc
+                INNER JOIN ai_research_lockboxes lb ON lb.id = lc.lockbox_id
+                WHERE lc.evaluation_id = ai_strategy_evaluations.id
+                  AND lc.status = 'COMPLETED'
+                  AND lb.status = 'COMPLETED'
+              )
+            )
+          )
           AND evaluation_config->>'evaluationConfigVersion' = ${STRATEGY_EVALUATION_CONFIG_VERSION}
           AND evaluation_config->>'regimeClassifierVersion' = ${REGIME_CLASSIFIER_VERSION}
         ORDER BY created_at DESC, id DESC

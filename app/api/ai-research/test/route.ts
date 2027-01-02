@@ -4,6 +4,8 @@ import { getDatabase } from '../../../../lib/db';
 import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
 import { REGIME_CLASSIFIER_MARKER, STRATEGY_BACKTEST_CONFIG, STRATEGY_EVALUATION_CONFIG_VERSION, STRATEGY_EVALUATION_THRESHOLDS, createStrategyEvaluationConfig, isCurrentStrategyEvaluationConfig } from '../../../../lib/strategy-evaluation-config';
 import { verifyResearchDatasetSnapshot } from '../../../../lib/research-data-readiness';
+import { getChronologicalSplitBoundaries } from '../../../../lib/research-protocol';
+import { evaluateStrategyMetrics, type StrategyEvaluationMetrics, type StrategyEvaluationOutcome } from '../../../../lib/strategy-evaluation';
 import {
   validateStrategySpec,
   type StrategySpec,
@@ -34,29 +36,8 @@ type CandidateRow = {
   exit_rules: Record<string, unknown>;
 };
 
-type Metrics = {
-  totalReturnPct: number | null;
-  maxDrawdownPct: number | null;
-  winRate: number | null;
-  profitFactor: number | null;
-  totalTrades: number | null;
-  totalFees: number | null;
-  slippageCost: number | null;
-  rawResult?: Record<string, unknown>;
-  allMarketMetrics?: {
-    totalReturnPct: number;
-    maxDrawdownPct: number;
-    totalTrades: number;
-    profitFactor: number | null;
-    entryRegimeBreakdown: Array<Record<string, unknown>>;
-  };
-};
-
-type Evaluation = {
-  passed: boolean;
-  rejectionReason: string | null;
-  metrics: Metrics;
-};
+type Metrics = StrategyEvaluationMetrics;
+type Evaluation = StrategyEvaluationOutcome;
 
 type EvaluationSummary = {
   candidateId: string;
@@ -128,24 +109,6 @@ function reconstructStrategy(
   };
 }
 
-function getMetric(
-  result: Record<string, unknown>,
-  keys: string[],
-): number | null {
-  for (const key of keys) {
-    const value = result[key];
-
-    if (
-      typeof value === 'number' &&
-      Number.isFinite(value)
-    ) {
-      return value;
-    }
-  }
-
-  return null;
-}
-
 function toNullableNumber(value: unknown): number | null {
   if (value === null || value === undefined) {
     return null;
@@ -158,104 +121,7 @@ function toNullableNumber(value: unknown): number | null {
     : null;
 }
 
-function evaluateMetrics(
-  result: Record<string, unknown>,
-): Evaluation {
-  const totalReturnPct = getMetric(result, [
-    'totalReturnPct',
-    'total_return_pct',
-  ]);
-
-  const maxDrawdownPct = getMetric(result, [
-    'maxDrawdownPct',
-    'max_drawdown_pct',
-  ]);
-
-  const winRate = getMetric(result, [
-    'winRate',
-    'winRatePct',
-    'win_rate',
-  ]);
-
-  const profitFactor = getMetric(result, [
-    'profitFactor',
-    'profit_factor',
-  ]);
-
-  const totalTrades = getMetric(result, [
-    'totalTrades',
-    'tradeCount',
-    'total_trades',
-  ]);
-
-  const totalFees = getMetric(result, [
-    'totalFees',
-    'total_fees',
-  ]);
-
-  const slippageCost = getMetric(result, [
-    'totalSlippageCost',
-    'slippageCost',
-    'slippage_cost',
-  ]);
-
-  const metrics: Metrics = {
-    totalReturnPct,
-    maxDrawdownPct,
-    winRate,
-    profitFactor,
-    totalTrades,
-    totalFees,
-    slippageCost,
-    rawResult: result,
-  };
-
-  const failures: string[] = [];
-
-  if (totalReturnPct === null) {
-    failures.push('총수익률을 확인할 수 없습니다.');
-  }
-
-  if (maxDrawdownPct === null) {
-    failures.push('최대 낙폭을 확인할 수 없습니다.');
-  }
-
-  if (profitFactor === null) {
-    failures.push('Profit Factor를 확인할 수 없습니다.');
-  }
-
-  if (totalTrades === null || totalTrades < STRATEGY_EVALUATION_THRESHOLDS.minimumTrades) {
-    failures.push('거래 표본이 30회 미만입니다.');
-  }
-
-  if (
-    maxDrawdownPct !== null &&
-    Math.abs(maxDrawdownPct) > STRATEGY_EVALUATION_THRESHOLDS.maximumDrawdownPct
-  ) {
-    failures.push('최대 낙폭이 25%를 초과했습니다.');
-  }
-
-  if (
-    profitFactor !== null &&
-    profitFactor < STRATEGY_EVALUATION_THRESHOLDS.minimumProfitFactor
-  ) {
-    failures.push('Profit Factor가 1.2 미만입니다.');
-  }
-
-  if (
-    totalReturnPct !== null &&
-    totalReturnPct <= STRATEGY_EVALUATION_THRESHOLDS.minimumReturnPctExclusive
-  ) {
-    failures.push('총수익률이 0 이하입니다.');
-  }
-
-  return {
-    passed: failures.length === 0,
-    rejectionReason:
-      failures.length > 0 ? failures.join(' ') : null,
-    metrics,
-  };
-}
+const evaluateMetrics = evaluateStrategyMetrics;
 
 function attachAllMarketMetrics(
   outcome: Evaluation,
@@ -565,6 +431,17 @@ export async function POST(request: NextRequest) {
 
     const cycle = cycles[0];
     const researchConfig = isRecord(cycle.research_config) ? cycle.research_config : {};
+    const researchProtocol = isRecord(researchConfig.researchProtocol)
+      ? researchConfig.researchProtocol
+      : null;
+    if (researchProtocol) {
+      return jsonResponse({
+        success: false,
+        error: '새 연구 프로토콜에서는 과거 20% 홀드아웃을 독립 TEST로 실행하지 않습니다. 미래 데이터 lockbox를 별도 구성하고 동결하는 전용 승인 절차가 구현될 때까지 TEST 실행은 차단됩니다.',
+        testPolicy: researchProtocol.independentTest ?? null,
+        independentTestExecuted: false,
+      }, 409);
+    }
     const dataSnapshot = isRecord(researchConfig.dataSnapshot) ? researchConfig.dataSnapshot : {};
     const snapshotLatestCandleTime = Number(dataSnapshot.latestCandleTime);
     const architectureVersion = Number(researchConfig.researchArchitectureVersion ?? 1);
@@ -767,10 +644,14 @@ export async function POST(request: NextRequest) {
     const totalCandles = dataset.candles.length;
 
     // TRAINING API와 동일한 시간순 55/25/20 분할
-    const trainEnd = Math.floor(totalCandles * 0.55);
-    const validationEnd = Math.floor(totalCandles * 0.8);
+    const split = getChronologicalSplitBoundaries(totalCandles);
+    const trainEnd = split.trainEnd;
+    const validationEnd = split.validationEnd;
 
-    const testCandles = dataset.candles.slice(validationEnd);
+    const testCandles = dataset.candles.slice(
+      split.historicalHoldoutStart,
+      split.historicalHoldoutEnd,
+    );
 
     if (testCandles.length < 50) {
       return jsonResponse(

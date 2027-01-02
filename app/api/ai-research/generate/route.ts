@@ -7,6 +7,7 @@ import {
   validateStrategySpec,
   type StrategySpec,
 } from '../../../../lib/strategy-spec';
+import { GENERATION_PROMPT_VERSION } from '../../../../lib/research-protocol';
 import {
   isResearchAuthorized,
   unauthorizedResearchResponse,
@@ -115,21 +116,97 @@ function normalizeEntryStructure(value: unknown): unknown {
   }
   if (!isRecord(value)) return value;
   if (value.type === 'NUMBER') return { type: 'NUMBER' };
-  return Object.fromEntries(
+
+  // The indicator pipeline defines macd_histogram as macd - macd_signal.
+  // Treat comparisons against numeric zero as the equivalent MACD relation,
+  // so a model cannot bypass duplicate detection by switching between these
+  // two representations (e.g. macd_histogram > 0 vs macd > macd_signal).
+  const left = isRecord(value.left) ? value.left : null;
+  const right = isRecord(value.right) ? value.right : null;
+  const isHistogram = (operand: Record<string, unknown> | null) =>
+    operand?.type === 'FIELD' && operand.value === 'macd_histogram';
+  const isZero = (operand: Record<string, unknown> | null) =>
+    operand?.type === 'NUMBER' && operand.value === 0;
+  const reverseOperator: Record<string, string> = {
+    GT: 'LT',
+    GTE: 'LTE',
+    LT: 'GT',
+    LTE: 'GTE',
+    CROSS_ABOVE: 'CROSS_BELOW',
+    CROSS_BELOW: 'CROSS_ABOVE',
+  };
+
+  if (isHistogram(left) && isZero(right) &&
+      ['GT', 'GTE', 'LT', 'LTE', 'EQ', 'CROSS_ABOVE', 'CROSS_BELOW'].includes(String(value.operator))) {
+    return Object.fromEntries(
+      Object.entries({
+        ...value,
+        left: { type: 'FIELD', value: 'macd' },
+        right: { type: 'FIELD', value: 'macd_signal' },
+      })
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, child]) => [key, normalizeEntryStructure(child)]),
+    );
+  }
+
+  if (isZero(left) && isHistogram(right) &&
+      (String(value.operator) === 'EQ' || Object.prototype.hasOwnProperty.call(reverseOperator, String(value.operator)))) {
+    return Object.fromEntries(
+      Object.entries({
+        ...value,
+        left: { type: 'FIELD', value: 'macd' },
+        right: { type: 'FIELD', value: 'macd_signal' },
+        operator: String(value.operator) === 'EQ' ? 'EQ' : reverseOperator[String(value.operator)],
+      })
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, child]) => [key, normalizeEntryStructure(child)]),
+    );
+  }
+
+  const normalized = Object.fromEntries(
     Object.entries(value)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([key, child]) => [key, normalizeEntryStructure(child)]),
   );
+
+  // Comparison direction is syntactic, not semantic: A > B is equivalent
+  // to B < A, and CROSS_ABOVE reverses to CROSS_BELOW when operands swap.
+  if (isRecord(normalized.left) && isRecord(normalized.right)) {
+    const operator = String(normalized.operator);
+    const symmetric = operator === 'EQ';
+    const reversible = Object.prototype.hasOwnProperty.call(reverseOperator, operator);
+    const shouldSwap = stableStringify(normalized.left)
+      .localeCompare(stableStringify(normalized.right)) > 0;
+
+    if (shouldSwap && (symmetric || reversible)) {
+      return {
+        ...normalized,
+        left: normalized.right,
+        right: normalized.left,
+        ...(symmetric ? {} : { operator: reverseOperator[operator] }),
+      };
+    }
+  }
+
+  return normalized;
 }
 
-function strategyFingerprint(strategy: StrategySpec): string {
-  // A new name, strategy label, numeric threshold, stop/target, or holding
-  // period does not create a new entry hypothesis. Keep the structural
-  // identity focused on regime, direction and the actual entry logic.
+function strategyFingerprint(strategy: {
+  direction: unknown;
+  targetRegime?: unknown;
+  entry: unknown;
+  exit?: unknown;
+  risk?: unknown;
+}): string {
+  // Normalize equivalent entry syntax (including MACD histogram aliases),
+  // but retain exit and risk details: identical entries with materially
+  // different exit/risk policies are distinct research candidates.
   return stableStringify({
     direction: strategy.direction,
     targetRegime: strategy.targetRegime ?? null,
     entry: normalizeEntryStructure(strategy.entry),
+    exit: strategy.exit ?? null,
+    risk: strategy.risk ?? null,
   });
 }
 
@@ -282,6 +359,7 @@ ${JSON.stringify(researchHistory)}
 - 모든 후보는 목표 레짐에 맞는 독립적인 가설을 가져야 한다. 특정 레짐에서 과거 후보가 모두 실패했다면 기존 전략을 단순 변형하지 말고 시장 구조에 기반한 다른 전략군을 탐색한다.
 - 연구 후보 수량을 채우기 위해 무의미한 조건이나 거래 빈도가 지나치게 낮은 전략을 만들지 않는다. 거래 빈도는 시장 구조에 맞는 독립적인 진입 메커니즘으로 개선하되, 단순히 거래 표본 30회를 맞추려고 RSI·가격·거래량 임계값을 낮추거나 조건을 제거하지 않는다.
 - 이전 후보와 entry의 필드·연산자·조건 그룹 구조가 같고 숫자 임계값만 다른 후보는 새 전략으로 간주하지 않는다. 같은 레짐에서는 서로 다른 진입 원리(예: 추세 지속, 눌림목 회복, 실패 돌파, 범위 경계 반전)를 사용한다.
+- MACD histogram은 MACD와 MACD signal의 차이다. 따라서 macd_histogram > 0과 macd > macd_signal처럼 수학적으로 동등한 진입 신호를 다른 표기로 제출하지 않는다. 기존 후보와 동등한 신호라면 새로운 진입 가설을 설계한다.
 - 동일 레짐에서 이미 시도한 진입 구조는 임계값 숫자만 바꿔 재제출하지 않는다. 과거 결과가 동일하거나 거의 동일하게 반복된 구조는 탐색에서 제외한다.
 - 거래 표본 부족과 PF/수익률 실패를 구분한다. 표본 부족 후보는 조건을 무작정 완화하지 말고, 해당 레짐에서 더 자주 발생하는 별도 시장 이벤트를 가설로 제시한다.
 
@@ -772,10 +850,12 @@ export async function POST(request: NextRequest) {
 
       seenNames.add(strategyName.toLowerCase());
 
-      const fingerprint = stableStringify({
+      const fingerprint = strategyFingerprint({
         direction: parameters.direction,
-        targetRegime: parameters.targetRegime ?? null,
-        entry: normalizeEntryStructure(row.entry_rules),
+        targetRegime: parameters.targetRegime,
+        entry: row.entry_rules,
+        exit: row.exit_rules,
+        risk: parameters.risk,
       });
       seenFingerprints.add(fingerprint);
       if (!fingerprintOwners.has(fingerprint)) {
@@ -1186,7 +1266,7 @@ export async function POST(request: NextRequest) {
         rejectedCandidates.push({
           index: index + 1,
           errors: [
-            `진입 구조가 기존 전략 "${duplicateOwner ?? '기존 후보'}"와 중복됩니다. targetRegime·direction·entry 구조가 다른 새로운 시장 가설을 설계해야 합니다.`,
+            `진입·청산·위험관리 구조가 기존 전략 "${duplicateOwner ?? '기존 후보'}"와 중복됩니다. MACD 등 의미상 동등한 진입 표현을 바꾸는 데 그치지 말고, 실제 시장 가설이나 청산·위험관리 정책을 바꿔야 합니다.`,
           ],
         });
         continue;
@@ -1200,7 +1280,7 @@ export async function POST(request: NextRequest) {
         specVersion: strategy.specVersion,
         generationSource: 'GEMINI',
         generationModel: geminiResponse.model,
-        generationPromptVersion: 11,
+        generationPromptVersion: GENERATION_PROMPT_VERSION,
         description: strategy.description,
         direction: strategy.direction,
         timeframe: strategy.timeframe,

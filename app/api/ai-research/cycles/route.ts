@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
 import { getResearchDataReadiness, getResearchDatasetFingerprint } from '../../../../lib/research-data-readiness';
 import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
+import { createResearchProtocolManifest, RESEARCH_CANDIDATES_PER_GENERATION } from '../../../../lib/research-protocol';
 
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
 
@@ -89,8 +90,12 @@ export async function POST(request: NextRequest) {
 
     const researchConfig = {
       ...suppliedResearchConfig,
-      candidateCount: 6,
+      candidateCount: RESEARCH_CANDIDATES_PER_GENERATION,
       researchArchitectureVersion: 8,
+      researchProtocol: createResearchProtocolManifest({
+        createdAt: new Date().toISOString(),
+        codeRevision: process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.GITHUB_SHA ?? null,
+      }),
       strategyGenerationMethod: 'GEMINI_PRIMARY',
       candidateEvidenceContext: 'ALL_GENERATIONS_TRAIN_AND_VALIDATION',
       localTemplateFallback: false,

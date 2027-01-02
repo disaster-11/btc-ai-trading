@@ -3,6 +3,7 @@ import { getDatabase } from '../../../../lib/db';
 import { REGIME_CLASSIFIER_VERSION } from '../../../../lib/regime-classifier-version';
 import { REGIME_CLASSIFIER_MARKER, STRATEGY_BACKTEST_CONFIG, STRATEGY_EVALUATION_CONFIG_VERSION, createStrategyEvaluationConfig } from '../../../../lib/strategy-evaluation-config';
 import { verifyResearchDatasetSnapshot } from '../../../../lib/research-data-readiness';
+import { RESEARCH_WALK_FORWARD } from '../../../../lib/research-protocol';
 import { validateStrategySpec, type StrategySpec } from '../../../../lib/strategy-spec';
 import { runStrategyBacktest } from '../../../../lib/strategy-backtest-engine';
 import { parseStrategyCandleRow, type StrategyCandleSnapshot } from '../../../../lib/strategy-market-data';
@@ -14,7 +15,7 @@ export const maxDuration = 180;
 
 const BATCH_SIZE = 5000;
 const MAX_CANDLES = 100000;
-const FOLD_COUNT = 4;
+const FOLD_COUNT = RESEARCH_WALK_FORWARD.folds;
 const MIN_TRADES_PER_FOLD = 5;
 const MIN_TOTAL_TRADES = 30;
 
@@ -108,6 +109,7 @@ export async function POST(request: NextRequest) {
     if (cycles.length === 0) return NextResponse.json({ success: false, error: '연구 사이클을 찾을 수 없습니다.' }, { status: 404 });
     const cycle = cycles[0];
     const researchConfig = isRecord(cycle.research_config) ? cycle.research_config : {};
+    const isFutureLockboxProtocol = isRecord(researchConfig.researchProtocol);
     const dataSnapshot = isRecord(researchConfig.dataSnapshot) ? researchConfig.dataSnapshot : {};
     const snapshotLatestCandleTime = Number(dataSnapshot.latestCandleTime);
     const architectureVersion = Number(researchConfig.researchArchitectureVersion ?? 1);
@@ -258,7 +260,7 @@ export async function POST(request: NextRequest) {
     }
 
     const candles = await loadCandles(sql, String(cycle.timeframe), snapshotLatestCandleTime);
-    const developmentEnd = Math.floor(candles.length * 0.8);
+    const developmentEnd = Math.floor(candles.length * RESEARCH_WALK_FORWARD.developmentRatio);
     const foldSize = Math.floor(developmentEnd / FOLD_COUNT);
     if (foldSize < 50) return NextResponse.json({ success: false, error: '각 WALK-FORWARD 구간에 사용할 데이터가 부족합니다.' }, { status: 422 });
     const folds = Array.from({ length: FOLD_COUNT }, (_, index) => {
@@ -339,12 +341,19 @@ export async function POST(request: NextRequest) {
           ${meanReturnPct}, ${worstDrawdownPct}, ${totalTrades > 0 ? (totalWins / totalTrades) * 100 : 0},
           ${profitFactor}, ${totalTrades}, ${totalFees}, ${slippageCost}, ${passed}, ${rejectionReason},
           ${JSON.stringify({ foldCount: FOLD_COUNT, profitableFolds, adequateFolds, totalWins, totalLosses, meanReturnPct, worstDrawdownPct, foldResults })}::jsonb,
-          ${JSON.stringify(createStrategyEvaluationConfig({ method: 'FIXED_STRATEGY_CHRONOLOGICAL_FOLDS_V2', reservedFinalHoldoutPct: 20, minimumTradesPerFold: MIN_TRADES_PER_FOLD, minimumTotalTrades: MIN_TOTAL_TRADES, regimeFilterApplied: true, targetRegime: strategy.targetRegime }))}::jsonb,
+          ${JSON.stringify(createStrategyEvaluationConfig({ method: RESEARCH_WALK_FORWARD.method, reservedFinalHoldoutPct: 20, minimumTradesPerFold: MIN_TRADES_PER_FOLD, minimumTotalTrades: MIN_TOTAL_TRADES, regimeFilterApplied: true, targetRegime: strategy.targetRegime }))}::jsonb,
           NOW()
         )
       `;
       if (!passed) {
         await sql`UPDATE ai_strategy_candidates SET status = 'REJECTED', rejection_reason = ${rejectionReason}, updated_at = NOW() WHERE id = ${candidateId} AND status = 'TESTING'`;
+      } else if (isFutureLockboxProtocol) {
+        // A successful stability check is not an independent TEST pass.
+        // Keep it explicitly eligible for a future, frozen lockbox instead
+        // of leaving it in the ambiguous generic TESTING state.
+        await sql`UPDATE ai_strategy_candidates
+          SET status = 'AWAITING_FUTURE_TEST', rejection_reason = NULL, updated_at = NOW()
+          WHERE id = ${candidateId} AND status = 'TESTING'`;
       }
       results.push({ candidateId, strategyName: candidate.strategy_name, targetRegime: strategy.targetRegime, passed, totalTrades, meanReturnPct, profitFactor, worstDrawdownPct, profitableFolds, adequateFolds, rejectionReason, folds: foldResults });
     }
