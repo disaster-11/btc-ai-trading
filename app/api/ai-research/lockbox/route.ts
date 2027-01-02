@@ -265,7 +265,7 @@ export async function POST(request: NextRequest) {
       const claimed = await sql`
         UPDATE ai_research_lockboxes SET status='RUNNING',locked_until=NOW()+INTERVAL '10 minutes',
           executed_at=COALESCE(executed_at,NOW()),last_error=NULL,updated_at=NOW()
-        WHERE id=${lockboxId} AND (status='READY' OR (status='RUNNING' AND locked_until<NOW()))
+        WHERE id=${lockboxId} AND (status IN ('READY','FAILED') OR (status='RUNNING' AND locked_until<NOW()))
         RETURNING *
       `;
       if (!claimed.length) return json({ success:false,error:'Lockbox가 READY 상태가 아니거나 다른 실행이 진행 중입니다.' },409);
@@ -327,6 +327,13 @@ export async function POST(request: NextRequest) {
             UPDATE ai_research_lockbox_candidates
             SET status='COMPLETED',evaluation_id=${String(evalRows[0].id)},completed_at=NOW()
             WHERE id=${String(candidate.id)} AND status='PENDING'
+          `;
+          await sql`
+            UPDATE ai_strategy_candidates
+            SET status=${evalRows[0].passed === true ? 'PASSED' : 'REJECTED'},
+                rejection_reason=${evalRows[0].passed === true ? null : '미래 독립 TEST 기준을 통과하지 못했습니다.'},
+                updated_at=NOW()
+            WHERE id=${String(candidate.candidate_id)} AND status='AWAITING_FUTURE_TEST'
           `;
           results.push({candidateId:String(candidate.candidate_id),evaluationId:String(evalRows[0].id),passed:evalRows[0].passed,totalTrades:evalRows[0].total_trades});
         }
