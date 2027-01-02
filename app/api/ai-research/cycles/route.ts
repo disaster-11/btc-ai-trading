@@ -12,6 +12,32 @@ export const dynamic = 'force-dynamic';
 
 const ALLOWED_TIMEFRAMES = ['1H', '4H', '1D'];
 
+export async function GET(request: NextRequest) {
+  if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
+
+  try {
+    const sql = getDatabase();
+    const rows = await sql`
+      SELECT id
+      FROM ai_research_cycles
+      ORDER BY id DESC
+      LIMIT 1
+    `;
+    const latestCycleId = rows.length > 0 ? Number(rows[0].id) : null;
+    return NextResponse.json({
+      success: true,
+      latestCycleId,
+      hasResearch: latestCycleId !== null,
+    });
+  } catch (error) {
+    console.error('Latest AI research cycle lookup failed:', error);
+    return NextResponse.json(
+      { success: false, message: '최신 연구번호를 조회하지 못했습니다.' },
+      { status: 500 },
+    );
+  }
+}
+
 export async function POST(request: NextRequest) {
   if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
 
