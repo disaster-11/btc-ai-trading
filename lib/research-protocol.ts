@@ -8,7 +8,7 @@
  */
 export const RESEARCH_PROTOCOL_VERSION = 'btc-research-protocol-v1';
 
-export const GENERATION_PROMPT_VERSION = 13;
+export const GENERATION_PROMPT_VERSION = 14;
 export const RESEARCH_GENERATION_COUNT = 6;
 export const RESEARCH_CANDIDATES_PER_GENERATION = 6;
 export const RESEARCH_CANDIDATE_BUDGET =
