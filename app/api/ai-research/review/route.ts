@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDatabase } from '../../../../lib/db';
 import { extractGeminiFinalText, requestGeminiWithFallback } from '../../../../lib/gemini-provider';
 import { isResearchAuthorized, unauthorizedResearchResponse } from '../../../../lib/research-auth';
+import { REGIME_CLASSIFIER_MARKER } from '../../../../lib/strategy-evaluation-config';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -134,7 +135,7 @@ export async function POST(request: NextRequest) {
     }
 
     const cycleRows = await sql`
-      SELECT timeframe
+      SELECT timeframe, research_config
       FROM ai_research_cycles
       WHERE id = ${cycleId}
       LIMIT 1
@@ -148,6 +149,12 @@ export async function POST(request: NextRequest) {
     }
 
     const timeframe = String(cycleRows[0].timeframe);
+    const cycleConfig = isRecord(cycleRows[0].research_config) ? cycleRows[0].research_config : {};
+    const dataSnapshot = isRecord(cycleConfig.dataSnapshot) ? cycleConfig.dataSnapshot : {};
+    const snapshotLatestCandleTime = Number(dataSnapshot.latestCandleTime);
+    if (!Number.isSafeInteger(snapshotLatestCandleTime) || snapshotLatestCandleTime <= 0) {
+      return NextResponse.json({ success: false, error: '연구 데이터 스냅샷이 없어 세대 리뷰를 실행할 수 없습니다.' }, { status: 409 });
+    }
 
     const rows = await sql`
       SELECT
@@ -259,6 +266,8 @@ export async function POST(request: NextRequest) {
         FROM market_regimes
         WHERE instrument = 'BTC-USDT'
           AND timeframe = ${timeframe}
+          AND candle_time <= ${snapshotLatestCandleTime}
+          AND reasons @> ${JSON.stringify([REGIME_CLASSIFIER_MARKER])}::jsonb
         GROUP BY trend_regime, volatility_regime
         ORDER BY trend_regime, volatility_regime
       `;
