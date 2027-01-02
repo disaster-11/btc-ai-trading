@@ -2,6 +2,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import ResearchLockboxPanel from './lockbox-panel';
 
 const GEMINI_FALLBACK_MODELS = [
   'gemini-helium',
@@ -957,6 +958,8 @@ export default function AIResearchPage() {
           </p>
         )}
       </section>}
+
+      {authenticated && <ResearchLockboxPanel cycleId={Number(cycleId)} />}
 
       {authenticated && data && (
         <>
