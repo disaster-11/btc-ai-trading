@@ -116,18 +116,26 @@ async function loadFutureDataset(sql: ReturnType<typeof getDatabase>, lockbox: R
 
 export async function GET(request: NextRequest) {
   if (!isResearchAuthorized(request)) return unauthorizedResearchResponse();
-  const sql = getDatabase();
-  const rows = await sql`
-    SELECT l.id,l.cycle_id,l.instrument,l.timeframe,l.protocol_version,l.code_revision,
-      l.status,l.frozen_at,l.freeze_candle_time,l.candidate_count,l.dataset_start_time,
-      l.dataset_end_time,l.dataset_candle_count,l.dataset_fingerprint,l.last_error,
-      l.executed_at,l.completed_at,
-      COUNT(lc.id)::int AS completed_candidates
-    FROM ai_research_lockboxes l
-    LEFT JOIN ai_research_lockbox_candidates lc ON lc.lockbox_id=l.id AND lc.status='COMPLETED'
-    GROUP BY l.id ORDER BY l.id DESC LIMIT 20
-  `;
-  return json({ success: true, lockboxes: rows });
+  try {
+    const sql = getDatabase();
+    const rows = await sql`
+      SELECT l.id,l.cycle_id,l.instrument,l.timeframe,l.protocol_version,l.code_revision,
+        l.status,l.frozen_at,l.freeze_candle_time,l.candidate_count,l.dataset_start_time,
+        l.dataset_end_time,l.dataset_candle_count,l.dataset_fingerprint,l.last_error,
+        l.executed_at,l.completed_at,
+        COUNT(lc.id)::int AS completed_candidates
+      FROM ai_research_lockboxes l
+      LEFT JOIN ai_research_lockbox_candidates lc ON lc.lockbox_id=l.id AND lc.status='COMPLETED'
+      GROUP BY l.id ORDER BY l.id DESC LIMIT 20
+    `;
+    return json({ success: true, schemaReady: true, lockboxes: rows });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (/ai_research_lockboxes|does not exist|undefined table/i.test(message)) {
+      return json({ success: true, schemaReady: false, lockboxes: [] });
+    }
+    throw error;
+  }
 }
 
 export async function POST(request: NextRequest) {
