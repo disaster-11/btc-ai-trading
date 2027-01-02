@@ -66,11 +66,30 @@ CREATE INDEX idx_research_lockboxes_status
   ON ai_research_lockboxes(status, locked_until);
 CREATE INDEX idx_lockbox_candidates_pending
   ON ai_research_lockbox_candidates(lockbox_id, status, id);
+CREATE UNIQUE INDEX idx_future_lockbox_evaluation_idempotency
+  ON ai_strategy_evaluations(candidate_id,
+    (evaluation_config->>'lockboxId'),
+    (evaluation_config->>'datasetFingerprint'))
+  WHERE dataset_role='TEST' AND evaluation_stage='FUTURE_LOCKBOX_TEST';
 
 -- Freeze identity and candidate definitions cannot be rewritten after creation.
 CREATE OR REPLACE FUNCTION protect_research_lockbox_snapshot()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF TG_OP = 'INSERT' AND TG_TABLE_NAME = 'ai_research_lockbox_candidates' THEN
+    IF (SELECT COUNT(*) FROM ai_research_lockbox_candidates WHERE lockbox_id = NEW.lockbox_id)
+      >= (SELECT candidate_count FROM ai_research_lockboxes WHERE id = NEW.lockbox_id) THEN
+      RAISE EXCEPTION 'Frozen lockbox candidate set is already complete';
+    END IF;
+    IF NOT EXISTS (
+      SELECT 1 FROM ai_research_lockboxes l
+      JOIN ai_strategy_candidates c ON c.id = NEW.candidate_id
+      WHERE l.id = NEW.lockbox_id AND c.cycle_id = l.cycle_id
+    ) THEN
+      RAISE EXCEPTION 'Candidate does not belong to the frozen research cycle';
+    END IF;
+    RETURN NEW;
+  END IF;
   IF TG_OP = 'DELETE' THEN
     RAISE EXCEPTION 'Research lockbox records are immutable and cannot be deleted';
   END IF;
@@ -82,7 +101,13 @@ BEGIN
       OR NEW.code_revision IS DISTINCT FROM OLD.code_revision
       OR NEW.frozen_at IS DISTINCT FROM OLD.frozen_at
       OR NEW.freeze_candle_time IS DISTINCT FROM OLD.freeze_candle_time
-      OR NEW.candidate_count IS DISTINCT FROM OLD.candidate_count THEN
+      OR NEW.candidate_count IS DISTINCT FROM OLD.candidate_count
+      OR (OLD.dataset_fingerprint IS NOT NULL AND (
+        NEW.dataset_start_time IS DISTINCT FROM OLD.dataset_start_time
+        OR NEW.dataset_end_time IS DISTINCT FROM OLD.dataset_end_time
+        OR NEW.dataset_candle_count IS DISTINCT FROM OLD.dataset_candle_count
+        OR NEW.dataset_fingerprint IS DISTINCT FROM OLD.dataset_fingerprint
+      )) THEN
       RAISE EXCEPTION 'Frozen lockbox identity cannot be changed';
     END IF;
   ELSIF TG_TABLE_NAME = 'ai_research_lockbox_candidates' THEN
@@ -101,5 +126,5 @@ CREATE TRIGGER trg_protect_research_lockboxes
 BEFORE UPDATE OR DELETE ON ai_research_lockboxes
 FOR EACH ROW EXECUTE FUNCTION protect_research_lockbox_snapshot();
 CREATE TRIGGER trg_protect_research_lockbox_candidates
-BEFORE UPDATE OR DELETE ON ai_research_lockbox_candidates
+BEFORE INSERT OR UPDATE OR DELETE ON ai_research_lockbox_candidates
 FOR EACH ROW EXECUTE FUNCTION protect_research_lockbox_snapshot();
