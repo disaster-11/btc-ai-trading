@@ -19,7 +19,9 @@ export interface ResearchDataReadiness {
   candleCount: number;
   oldestCandleTime: number | null;
   latestCandleTime: number | null;
+  latestObservedCandleTime: number | null;
   latestCandleCloseTime: number | null;
+  researchDataEndTime: number | null;
   ageHours: number | null;
   gapCount: number;
   indicatorCoveragePct: number;
@@ -42,6 +44,27 @@ export async function getResearchDataReadiness(
   const intervalMs = TIMEFRAME_INTERVAL_MS[timeframe];
   if (!intervalMs) throw new Error(`Unsupported timeframe: ${timeframe}`);
 
+  // Lockbox TEST data is permanently excluded from ordinary research.
+  // Use the earliest frozen candle boundary and fail closed if the lockbox
+  // schema is unavailable.
+  const lockboxRows = await sql`
+    SELECT MIN(freeze_candle_time)::text AS research_data_end_time
+    FROM ai_research_lockboxes
+    WHERE instrument = ${instrument} AND timeframe = ${timeframe}
+  `;
+  const researchDataEndTime = lockboxRows[0]?.research_data_end_time == null
+    ? null
+    : Number(lockboxRows[0].research_data_end_time);
+
+  const observedRows = await sql`
+    SELECT MAX(candle_time)::text AS latest_observed_candle_time
+    FROM market_candles
+    WHERE instrument = ${instrument} AND timeframe = ${timeframe} AND confirmed = TRUE
+  `;
+  const latestObservedCandleTime = observedRows[0]?.latest_observed_candle_time == null
+    ? null
+    : Number(observedRows[0].latest_observed_candle_time);
+
   const rows = await sql`
     WITH candle_rows AS (
       SELECT
@@ -51,6 +74,7 @@ export async function getResearchDataReadiness(
       WHERE instrument = ${instrument}
         AND timeframe = ${timeframe}
         AND confirmed = TRUE
+        AND (${researchDataEndTime}::bigint IS NULL OR candle_time <= ${researchDataEndTime})
     ),
     candle_stats AS (
       SELECT
@@ -73,6 +97,7 @@ export async function getResearchDataReadiness(
       WHERE c.instrument = ${instrument}
         AND c.timeframe = ${timeframe}
         AND c.confirmed = TRUE
+        AND (${researchDataEndTime}::bigint IS NULL OR c.candle_time <= ${researchDataEndTime})
         AND i.ema_200 IS NOT NULL
         AND i.rsi_14 IS NOT NULL
         AND i.atr_14 IS NOT NULL
@@ -88,6 +113,7 @@ export async function getResearchDataReadiness(
       WHERE c.instrument = ${instrument}
         AND c.timeframe = ${timeframe}
         AND c.confirmed = TRUE
+        AND (${researchDataEndTime}::bigint IS NULL OR c.candle_time <= ${researchDataEndTime})
     )
     SELECT
       candle_stats.candle_count,
@@ -106,7 +132,8 @@ export async function getResearchDataReadiness(
   const gapCount = Number(row.gap_count ?? 0);
   const oldestCandleTime = row.oldest_candle_time == null ? null : Number(row.oldest_candle_time);
   const latestCandleTime = row.latest_candle_time == null ? null : Number(row.latest_candle_time);
-  const latestCandleCloseTime = latestCandleTime === null ? null : latestCandleTime + intervalMs;
+  // Freshness tracks the live feed, while research history remains capped at the lockbox boundary.
+  const latestCandleCloseTime = latestObservedCandleTime === null ? null : latestObservedCandleTime + intervalMs;
   const ageHours = latestCandleCloseTime === null
     ? null
     : Math.max(0, (Date.now() - latestCandleCloseTime) / (60 * 60 * 1000));
@@ -135,7 +162,9 @@ export async function getResearchDataReadiness(
     candleCount,
     oldestCandleTime,
     latestCandleTime,
+    latestObservedCandleTime,
     latestCandleCloseTime,
+    researchDataEndTime,
     ageHours: ageHours === null ? null : Number(ageHours.toFixed(2)),
     gapCount,
     indicatorCoveragePct: Number(indicatorCoveragePct.toFixed(3)),

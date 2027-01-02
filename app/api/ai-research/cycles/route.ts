@@ -111,6 +111,8 @@ export async function POST(request: NextRequest) {
         candleCount: readiness.candleCount,
         oldestCandleTime: readiness.oldestCandleTime,
         latestCandleTime: readiness.latestCandleTime,
+        latestObservedCandleTime: readiness.latestObservedCandleTime,
+        researchDataEndTime: readiness.researchDataEndTime,
         gapCount: readiness.gapCount,
         indicatorCoveragePct: readiness.indicatorCoveragePct,
         regimeCoveragePct: readiness.regimeCoveragePct,

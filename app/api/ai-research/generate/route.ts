@@ -8,6 +8,7 @@ import {
   type StrategySpec,
 } from '../../../../lib/strategy-spec';
 import { GENERATION_PROMPT_VERSION } from '../../../../lib/research-protocol';
+import { REGIME_CLASSIFIER_MARKER } from '../../../../lib/strategy-evaluation-config';
 import {
   isResearchAuthorized,
   unauthorizedResearchResponse,
@@ -1009,6 +1010,8 @@ export async function POST(request: NextRequest) {
       FROM market_regimes
       WHERE instrument = ${cycle.instrument}
         AND timeframe = ${cycle.timeframe}
+        AND candle_time <= ${Number(config.dataSnapshot && isRecord(config.dataSnapshot) ? config.dataSnapshot.latestCandleTime : 0)}
+        AND reasons @> ${JSON.stringify([REGIME_CLASSIFIER_MARKER])}::jsonb
       GROUP BY trend_regime, volatility_regime
       ORDER BY trend_regime, volatility_regime
     `;
@@ -1141,6 +1144,7 @@ export async function POST(request: NextRequest) {
       errors: string[];
     }> = [];
     let attemptedCount = 0;
+    const savedRegimeSlots = new Set<string>();
 
     for (
       let index = 0;
@@ -1150,6 +1154,8 @@ export async function POST(request: NextRequest) {
       attemptedCount += 1;
       const expectedTargetRegime = proposalRegimeTargets[index];
       const rawItem = generatedCandidates[index];
+      const expectedSlotKey = expectedTargetRegime ? `${expectedTargetRegime.trend}|${expectedTargetRegime.volatility}` : '';
+      if (expectedSlotKey && savedRegimeSlots.has(expectedSlotKey)) continue;
 
       let rawStrategy: unknown = rawItem;
       let parentCandidateId: string | null = null;
@@ -1324,6 +1330,7 @@ export async function POST(request: NextRequest) {
 
       const saved = inserted[0];
 
+      savedRegimeSlots.add(`${strategy.targetRegime.trend}|${strategy.targetRegime.volatility}`);
       savedCandidates.push({
         id: String(saved.id),
         name: String(saved.strategy_name),
