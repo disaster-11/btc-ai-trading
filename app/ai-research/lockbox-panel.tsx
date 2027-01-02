@@ -21,6 +21,7 @@ type Props = { cycleId: number };
 
 export default function ResearchLockboxPanel({ cycleId }: Props) {
   const [lockbox, setLockbox] = useState<Lockbox | null>(null);
+  const [schemaReady, setSchemaReady] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -30,6 +31,7 @@ export default function ResearchLockboxPanel({ cycleId }: Props) {
     const response = await fetch('/api/ai-research/lockbox', { cache: 'no-store' });
     const data = await response.json();
     if (!response.ok || data.success !== true) throw new Error(data.error || 'Lockbox 상태 조회에 실패했습니다.');
+    setSchemaReady(data.schemaReady !== false);
     const current = (data.lockboxes as Lockbox[]).find((item) => Number(item.cycle_id) === cycleId) ?? null;
     setLockbox(current);
   }, [cycleId]);
@@ -66,7 +68,7 @@ export default function ResearchLockboxPanel({ cycleId }: Props) {
     }
   }
 
-  const canFreeze = !lockbox;
+  const canFreeze = schemaReady && !lockbox;
   const canRefresh = Boolean(lockbox && ['FROZEN', 'WAITING_FOR_DATA'].includes(lockbox.status));
   const canExecute = Boolean(lockbox && ['READY', 'FAILED'].includes(lockbox.status));
 
@@ -79,7 +81,9 @@ export default function ResearchLockboxPanel({ cycleId }: Props) {
       <p className="mt-2 text-sm text-gray-600">
         WALK-FORWARD 통과 후보와 전략 정의를 동결하고, 동결 시점 이후의 확정 캔들만 수집합니다. 지표·현재 레짐 분류기 커버리지 100%, 시간 누락 0건, 후보별 최소 거래 30회를 충족해야 실행할 수 있습니다.
       </p>
-      {lockbox ? (
+      {!schemaReady ? (
+        <p className="mt-4 text-sm text-amber-800">Lockbox DB 마이그레이션이 아직 이 Preview 데이터베이스에 적용되지 않았습니다. 운영 DB에는 자동으로 적용하지 않았으며, 격리 DB 검증 후 별도 배포 단계에서 적용합니다.</p>
+      ) : lockbox ? (
         <div className="mt-4 rounded-lg bg-gray-50 p-3 text-sm">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <p>Lockbox #{lockbox.id}</p>
