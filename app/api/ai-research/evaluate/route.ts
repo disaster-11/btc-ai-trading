@@ -546,36 +546,25 @@ export async function POST(request: NextRequest) {
 
     const totalCandles = dataset.candles.length;
 
-    // Chronological split: 55% TRAIN, 25% VALIDATION, 20% untouched TEST.
-    // A larger validation window gives regime-specific candidates more out-of-sample trades.
+    // The generation/evaluation phase only consumes TRAIN and VALIDATION.
+    // The historical final 20% is deliberately not sliced or inspected here;
+    // it is not a pristine independent TEST after repeated historical use.
     const split = getChronologicalSplitBoundaries(totalCandles);
-    const trainEnd = split.trainEnd;
-    const validationEnd = split.validationEnd;
-
     const trainCandles = dataset.candles.slice(split.trainStart, split.trainEnd);
     const validationCandles = dataset.candles.slice(
       split.validationStart,
       split.validationEnd,
     );
-    const testCandles = dataset.candles.slice(
-      split.historicalHoldoutStart,
-      split.historicalHoldoutEnd,
-    );
 
-    if (
-      trainCandles.length < 100 ||
-      validationCandles.length < 50 ||
-      testCandles.length < 50
-    ) {
+    if (trainCandles.length < 100 || validationCandles.length < 50) {
       return jsonResponse(
         {
           success: false,
-          error: '학습, 검증, 테스트 데이터가 충분하지 않습니다.',
+          error: '학습 및 검증 데이터가 충분하지 않습니다.',
           dataInfo: {
             totalCandles,
             train: trainCandles.length,
             validation: validationCandles.length,
-            test: testCandles.length,
           },
         },
         422,
